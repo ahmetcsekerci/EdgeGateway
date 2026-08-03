@@ -122,3 +122,4 @@
 /Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/Prometheus.AspNetCore.dll
 /Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/System.IdentityModel.Tokens.Jwt.dll
 /Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/obj/Debug/net8.0/EdgeGateway.Host.MvcApplicationPartsAssemblyInfo.cs
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/obj/Debug/net8.0/EdgeGateway.Host.sourcelink.json

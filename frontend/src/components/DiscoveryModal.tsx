@@ -47,6 +47,38 @@ const ADAPTER_OPTIONS = [
   },
 ] as const;
 
+// --------------- Input Normalization ---------------
+
+/** Map UI-friendly protocol names to backend adapterType values. */
+function normalizeAdapterType(uiType: string): string {
+  const map: Record<string, string> = {
+    "OPC-UA": "opcua",
+    Modbus: "modbus",
+    MQTT: "mqtt",
+  };
+  return map[uiType] ?? uiType.toLowerCase();
+}
+
+/** Auto-prepend protocol scheme (e.g., "opc.tcp://") for OPC UA endpoints,
+ *  so users can type "opc-plc:50000" without the full URL. */
+function normalizeConnectionString(adapterType: string, raw: string): string {
+  if (!raw) return raw;
+
+  // Already a full URL — pass through unchanged
+  if (raw.includes("://")) return raw;
+
+  // Strip any whitespace the user might have accidentally added
+  const trimmed = raw.trim();
+
+  // OPC UA: auto-prepend opc.tcp://
+  if (adapterType === "OPC-UA") {
+    return `opc.tcp://${trimmed}`;
+  }
+
+  // Modbus & MQTT pass through as-is (host:port)
+  return trimmed;
+}
+
 // --------------- Component ---------------
 interface Props {
   open: boolean;
@@ -107,11 +139,18 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
     setDiscoveredTags([]);
     setStep("scanning");
 
+    // Normalize input before sending to backend
+    const normalizedType = normalizeAdapterType(adapterType);
+    const normalizedConnection = normalizeConnectionString(
+      adapterType,
+      connectionString,
+    );
+
     try {
       // Kick off the async discovery
       const initial = await discoverTags({
-        adapterType,
-        connectionString: connectionString || undefined,
+        adapterType: normalizedType,
+        connectionString: normalizedConnection || undefined,
       });
       setProgress(initial.progress);
       setDiscoveredTags(initial.tags);
@@ -133,10 +172,10 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
             // Poll once more for final tags
             stopPolling();
 
-            // Fetch final discovered tags
+            // Fetch final discovered tags (use normalized values)
             const final = await discoverTags({
-              adapterType,
-              connectionString: connectionString || undefined,
+              adapterType: normalizedType,
+              connectionString: normalizedConnection || undefined,
             });
             setDiscoveredTags(final.tags);
             setStep("review");
@@ -146,6 +185,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
         }
       }, 1500);
     } catch (err) {
+      console.error("Discovery API Error:", err);
       stopPolling();
       setScanError(
         err instanceof Error ? err.message : "Discovery request failed",
@@ -399,20 +439,31 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
           )}
 
           {/* ===================== STEP 3: Review discovered tags ===================== */}
-          {step === "review" && discoveredTags.length === 0 && (
-            <div className="text-center py-8 space-y-3">
-              <AlertTriangle size={36} className="mx-auto text-yellow-500" />
-              <p className="text-gray-400 text-sm">
-                No tags were discovered on the {adapterType} network.
-              </p>
-              <button
-                onClick={() => setStep("select")}
-                className="text-industrial-400 text-sm underline hover:text-industrial-300"
-              >
-                Try a different protocol
-              </button>
-            </div>
-          )}
+          {step === "review" &&
+            discoveredTags.length === 0 &&
+            ((() => {
+              console.error(
+                "Discovery: No tags found for protocol",
+                adapterType,
+                "endpoint",
+                connectionString || "(not specified)",
+              );
+              return null;
+            })(),
+            (
+              <div className="text-center py-8 space-y-3">
+                <AlertTriangle size={36} className="mx-auto text-yellow-500" />
+                <p className="text-gray-400 text-sm">
+                  No tags were discovered on the {adapterType} network.
+                </p>
+                <button
+                  onClick={() => setStep("select")}
+                  className="text-industrial-400 text-sm underline hover:text-industrial-300"
+                >
+                  Try a different protocol
+                </button>
+              </div>
+            ))}
 
           {step === "review" && discoveredTags.length > 0 && (
             <>

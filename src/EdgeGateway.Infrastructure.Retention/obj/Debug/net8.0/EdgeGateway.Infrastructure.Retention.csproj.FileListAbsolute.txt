@@ -15,3 +15,4 @@
 /Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Infrastructure.Retention/bin/Debug/net8.0/EdgeGateway.Infrastructure.Sqlite.pdb
 /Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Infrastructure.Retention/obj/Debug/net8.0/EdgeGateway.Infrastructure.Retention.csproj.AssemblyReference.cache
 /Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Infrastructure.Retention/obj/Debug/net8.0/EdgeGate.2B7187BF.Up2Date
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Infrastructure.Retention/obj/Debug/net8.0/EdgeGateway.Infrastructure.Retention.sourcelink.json

@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 
 namespace EdgeGateway.Host.Api;
@@ -149,6 +150,7 @@ public static class ApiEndpoints
     private static async Task<IResult> DiscoverTags(
         IDiscoveryScanner scanner,
         DiscoveryRequest request,
+        ILoggerFactory loggerFactory,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.AdapterType))
@@ -156,7 +158,19 @@ public static class ApiEndpoints
             return Results.BadRequest("AdapterType zorunludur.");
         }
 
+        var logger = loggerFactory.CreateLogger("EdgeGateway.Api.Discovery");
+        logger.LogInformation(
+            "Tag discovery requested: adapterType={AdapterType}, connectionString={ConnectionString}",
+            request.AdapterType,
+            request.ConnectionString ?? "(default)");
+
         var tags = await scanner.DiscoverAsync(request.AdapterType, request.ConnectionString ?? "", ct);
+
+        logger.LogInformation(
+            "Tag discovery completed: {TagCount} tags found, errors={ErrorCount}",
+            tags.Count,
+            scanner.CurrentProgress.Errors);
+
         return Results.Ok(new DiscoveryResponse
         {
             Tags = tags,

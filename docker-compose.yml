@@ -3,7 +3,21 @@ services:
   opc-plc:
     image: mcr.microsoft.com/iotedge/opc-plc:latest
     container_name: opc-plc
-    command: --pn=50000 --aa --nd=100 --fr=100
+    command: --pn=50000
+      --autoaccept
+      --sph
+      --sn=5
+      --sr=10
+      --st=uint
+      --fn=5
+      --fr=1
+      --ft=uint
+      --ctb
+      --scn
+      --lid
+      --lsn
+      --ref
+      --gn=5
     ports:
       - "50000:50000"
     networks:

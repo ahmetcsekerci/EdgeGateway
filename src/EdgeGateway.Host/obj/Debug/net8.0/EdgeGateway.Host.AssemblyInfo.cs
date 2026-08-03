@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("EdgeGateway.Host")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+72c31809ffdc968d996ade5559d38bf501be11d7")]
 [assembly: System.Reflection.AssemblyProductAttribute("EdgeGateway.Host")]
 [assembly: System.Reflection.AssemblyTitleAttribute("EdgeGateway.Host")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

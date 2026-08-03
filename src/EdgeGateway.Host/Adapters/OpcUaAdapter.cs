@@ -210,7 +210,9 @@ public sealed class OpcUaAdapter : IProtocolAdapter
                         StoreType = CertificateStoreType.Directory,
                         StorePath = $"/data/certificates/{InstanceName}/trusted"
                     },
-                    AutoAcceptUntrustedCertificates = !_useSecurity
+                    AutoAcceptUntrustedCertificates = true,
+                    RejectSHA1SignedCertificates = false,
+                    AddAppCertToTrustedStore = true
                 },
                 TransportConfigurations = new TransportConfigurationCollection(),
                 TransportQuotas = new TransportQuotas { OperationTimeout = _sessionTimeoutMs },
@@ -219,18 +221,54 @@ public sealed class OpcUaAdapter : IProtocolAdapter
 
             await appConfig.Validate(ApplicationType.Client).ConfigureAwait(false);
 
-            var application = new ApplicationInstance(appConfig);
-            var hasAppCertificate = await application.CheckApplicationInstanceCertificate(false, 0).ConfigureAwait(false);
-            if (!hasAppCertificate)
+            // Auto-accept all server certificates (dev/test mode)
+            appConfig.CertificateValidator.CertificateValidation += (validator, e) =>
             {
-                throw new InvalidOperationException("OPC UA uygulama sertifikası eksik.");
+                _logger.LogDebug(
+                    "OpcUa '{Name}': Otomatik sertifika kabulü — {Endpoint}, subject: {Subject}",
+                    InstanceName, _endpointUrl, e.Certificate?.Subject ?? "(bilinmiyor)");
+                e.Accept = true;
+            };
+
+            var application = new ApplicationInstance(appConfig);
+
+            // İstemci sertifikasını otomatik oluştur (2048-bit RSA, Basic256Sha256 için gerekli)
+            bool hasAppCertificate;
+            try
+            {
+                hasAppCertificate = await application.CheckApplicationInstanceCertificate(false, 2048)
+                    .ConfigureAwait(false);
+
+                if (!hasAppCertificate)
+                {
+                    _logger.LogWarning(
+                        "OpcUa '{Name}': İstemci sertifikası oluşturulamadı. Bağlantı denenecek.",
+                        InstanceName);
+                }
+                else
+                {
+                    _logger.LogInformation(
+                        "OpcUa '{Name}': İstemci sertifikası hazır (2048-bit).",
+                        InstanceName);
+                }
+            }
+            catch (Exception certEx)
+            {
+                _logger.LogWarning(certEx,
+                    "OpcUa '{Name}': Sertifika işlemi başarısız, güvenliksiz devam ediliyor.",
+                    InstanceName);
+                hasAppCertificate = false;
             }
 
             _application = application;
 
-            var selectedEndpoint = CoreClientUtils.SelectEndpoint(_endpointUrl, _useSecurity, 15000);
-            var endpointConfiguration = EndpointConfiguration.Create(appConfig);
-            var configuredEndpoint = new ConfiguredEndpoint(null, selectedEndpoint, endpointConfiguration);
+            // Robust endpoint seçimi: None → Basic256Sha256 → Basic128Rsa15
+            var configuredEndpoint = SelectBestEndpoint(appConfig);
+            if (configuredEndpoint is null)
+            {
+                throw new InvalidOperationException(
+                    $"OPC UA '{InstanceName}': Uygun uç nokta bulunamadı ({_endpointUrl})");
+            }
 
             UserIdentity userIdentity = _username is not null
                 ? new UserIdentity(_username, _password ?? string.Empty)
@@ -486,6 +524,89 @@ public sealed class OpcUaAdapter : IProtocolAdapter
     }
 
     // -------- Yardımcılar --------
+
+    /// <summary>
+    /// Sağlam uç nokta seçimi: None → Basic256Sha256 → Basic128Rsa15 → ilk bulunan.
+    /// Sunucudan keşfedilen tüm uç noktalar arasından en uygun security policy ile eşleşeni seçer.
+    /// </summary>
+    private ConfiguredEndpoint? SelectBestEndpoint(ApplicationConfiguration appConfig)
+    {
+        var endpointConfig = EndpointConfiguration.Create(appConfig);
+        var endpointDescription = DiscoverBestEndpointDescription();
+
+        if (endpointDescription is null)
+        {
+            _logger.LogError("OpcUa '{Name}': Sunucudan uç nokta keşfi başarısız ({Endpoint}).",
+                InstanceName, _endpointUrl);
+            return null;
+        }
+
+        var endpoint = new ConfiguredEndpoint(null, endpointDescription, endpointConfig);
+
+        _logger.LogInformation(
+            "OpcUa '{Name}': Seçilen uç nokta — {SecurityPolicy}, {SecurityMode}",
+            InstanceName,
+            endpointDescription.SecurityPolicyUri ?? "None",
+            endpointDescription.SecurityMode);
+
+        return endpoint;
+    }
+
+    /// <summary>
+    /// Sunucudaki uç noktaları keşfeder ve tercih sırasına göre en uygun olanı seçer:
+    /// None → Basic256Sha256 → Basic128Rsa15 → ilk bulunan.
+    /// </summary>
+    private EndpointDescription? DiscoverBestEndpointDescription()
+    {
+        var preferredSecurityPolicies = new[]
+        {
+            SecurityPolicies.None,
+            SecurityPolicies.Basic256Sha256,
+            SecurityPolicies.Basic128Rsa15,
+        };
+
+        EndpointDescriptionCollection? discoveredEndpoints;
+        using (var discoveryClient = DiscoveryClient.Create(new Uri(_endpointUrl)))
+        {
+            discoveredEndpoints = discoveryClient.GetEndpoints(null);
+        }
+
+        if (discoveredEndpoints is null || discoveredEndpoints.Count == 0)
+            return null;
+
+        _logger.LogDebug(
+            "OpcUa '{Name}': {Count} uç nokta keşfedildi — {Endpoints}",
+            InstanceName,
+            discoveredEndpoints.Count,
+            string.Join(", ", discoveredEndpoints.Select(e =>
+                $"{e.SecurityPolicyUri?.Split('#').LastOrDefault() ?? "None"}/{e.SecurityMode}")));
+
+        // Sırasıyla tercih edilen security policy'leri dene
+        foreach (var policy in preferredSecurityPolicies)
+        {
+            // Önce SignAndEncrypt dene (sunucu destekliyorsa)
+            var bestMatch = discoveredEndpoints
+                .Where(e => e.SecurityPolicyUri == policy)
+                .OrderByDescending(e => e.SecurityMode)
+                .FirstOrDefault();
+
+            if (bestMatch is not null)
+                return bestMatch;
+
+            // None policy için sadece None security mode geçerli
+            if (policy == SecurityPolicies.None)
+            {
+                var noneMatch = discoveredEndpoints
+                    .FirstOrDefault(e => e.SecurityPolicyUri == SecurityPolicies.None
+                        && e.SecurityMode == MessageSecurityMode.None);
+                if (noneMatch is not null)
+                    return noneMatch;
+            }
+        }
+
+        // Hiçbiri eşleşmezse bulunan ilk uç noktayı döndür
+        return discoveredEndpoints[0];
+    }
 
     private static double ConvertOpcValue(Variant value)
     {
