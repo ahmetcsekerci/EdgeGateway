@@ -1,0 +1,117 @@
+services:
+  # ---------- Microsoft OPC UA PLC Simulator ----------
+  opc-plc:
+    image: mcr.microsoft.com/iotedge/opc-plc:latest
+    container_name: opc-plc
+    command: --pn=50000 --aa --nd=100 --fr=100
+    ports:
+      - "50000:50000"
+    networks:
+      - edge-net
+    restart: unless-stopped
+    # NOT: opc-plc imajı slim .NET runtime kullanır; curl/nc gibi araçlar yoktur.
+    # edge-gateway service_started ile başlar ve kendi içinde retry yapar.
+
+  # ---------- IIoT Edge Gateway ----------
+  edge-gateway:
+    build:
+      context: .
+      dockerfile: src/EdgeGateway.Host/Dockerfile
+    image: edgegateway:latest
+    container_name: edge-gateway
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      opc-plc:
+        condition: service_started
+      mosquitto:
+        condition: service_started
+    # Kalıcı veri (SQLite veritabanı ve yapılandırma) birimi.
+    volumes:
+      - edge-data:/data
+    # Gerekirse endüstriyel seri cihaz eşlemesi (Raspberry Pi vb. üzerinde).
+    # NOT: macOS/Docker Desktop test ortamında /dev/ttyAMA0 bulunmadığı için
+    # bu blok devre dışıdır; ARM Linux cihazlarda (örn. Raspberry Pi) açılabilir.
+    # devices:
+    #   - /dev/ttyAMA0:/dev/ttyAMA0
+    environment:
+      - ASPNETCORE_URLS=http://0.0.0.0:8080
+      - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+      - Sqlite__ConnectionString=Data Source=/data/edgegateway.db
+      - Purge__DiskPath=/data
+      - Purge__CheckInterval=00:00:30   # test amacıyla kısa aralık (üretimde 00:10:00)
+      - MQTT__Host=mosquitto
+      - MQTT__Port=1883
+      - MQTT__Topic=sensors/#
+      - OpcUa__DefaultEndpoint=opc.tcp://opc-plc:50000
+    networks:
+      - edge-net
+    # NOT: Chiseled runtime-deps görüntüsünde /bin/sh YOKTUR,
+    # bu nedenle shell-based Docker healthcheck çalışmaz.
+    # Sağlık durumu, dışarıdan curl ile test edilmelidir.
+
+  # ---------- MQTT Broker (Eclipse Mosquitto) ----------
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: mosquitto
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - mosquitto-config:/mosquitto/config
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-log:/mosquitto/log
+    networks:
+      - edge-net
+
+  # ---------- Cloudflare Tunnel (ZTNA — Zero Trust Network Access) ----------
+  # Reverse tunnel: dışarıdan hiçbir port açmadan güvenli uzak erişim sağlar.
+  # Kullanım adımları:
+  #   1. cloudflared tunnel create edgegateway  → cloudflared/credentials.json
+  #   2. cp cloudflared/config.yml.example cloudflared/config.yml
+  #   3. TUNNEL_UUID ve hostname değerlerini config.yml içinde güncelleyin.
+  #   4. docker compose up -d cloudflared
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    restart: unless-stopped
+    # NOT: macOS Docker Desktop'ta network_mode: "service:..." desteklenmez.
+    # Üretim (ARM Linux / x86 IPC) cihazda network_mode: "service:edge-gateway"
+    # kullanarak 8080 portu cloudflared'e doğrudan ulaşabilir.
+    # Geliştirme/test için ayrı bir ağ üzerinden edge-gateway:8080 rotası kullanılır.
+    networks:
+      - edge-net
+    depends_on:
+      - edge-gateway
+    volumes:
+      - ./cloudflared/config.yml:/etc/cloudflared/config.yml:ro
+      - ./cloudflared/credentials.json:/etc/cloudflared/credentials.json:ro
+    command:
+      - tunnel
+      - --config
+      - /etc/cloudflared/config.yml
+      - --no-autoupdate
+      - run
+    # Cloudflared healthcheck: metrik endpoint'i ile canlılık kontrolü
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --timeout=5 http://localhost:49312/ready || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    profiles:
+      - tunnel
+      - production
+
+volumes:
+  edge-data:
+  mosquitto-config:
+  mosquitto-data:
+  mosquitto-log:
+
+networks:
+  edge-net:
+    driver: bridge
+

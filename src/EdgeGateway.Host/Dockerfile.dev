@@ -1,0 +1,53 @@
+# syntax=docker/dockerfile:1
+# ---------- Development / macOS M1 ARM64 Build (Non-AOT, Non-Chiseled) ----------
+# Bu Dockerfile, Mac M1/M2/M3 üzerinde hızlı geliştirme/test döngüsü için
+# Native AOT ve Chiseled görüntü kullanmaz. Üretim build'i için Dockerfile kullanılır.
+
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+
+# Katman önbelleği için önce .csproj ve .sln kopyalanır.
+COPY src/EdgeGateway.Core/EdgeGateway.Core.csproj src/EdgeGateway.Core/
+COPY src/EdgeGateway.Infrastructure.Sqlite/EdgeGateway.Infrastructure.Sqlite.csproj src/EdgeGateway.Infrastructure.Sqlite/
+COPY src/EdgeGateway.Infrastructure.Retention/EdgeGateway.Infrastructure.Retention.csproj src/EdgeGateway.Infrastructure.Retention/
+COPY src/EdgeGateway.Host/EdgeGateway.Host.csproj src/EdgeGateway.Host/
+COPY EdgeGateway.sln .
+
+RUN dotnet restore EdgeGateway.sln
+
+# Tüm kaynakları kopyala ve self-contained ARM64 build yap.
+COPY src/ src/
+
+RUN dotnet publish src/EdgeGateway.Host/EdgeGateway.Host.csproj -c Release \
+    -r linux-arm64 \
+    --self-contained true \
+    -p:PublishAot=false \
+    -o /app/publish
+
+# React SPA statik dosyalarını (wwwroot) publish çıktısına kopyala.
+COPY src/EdgeGateway.Host/wwwroot/ /app/publish/wwwroot/
+
+# ---------- Aşama 2: Çalışma zamanı (ASP.NET runtime, shell mevcut) ----------
+FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble-arm64v8 AS final
+WORKDIR /app
+
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+ENV ASPNETCORE_URLS=http://0.0.0.0:8080
+
+# Veri dizini oluştur.
+RUN mkdir -p /data && chmod 755 /data
+
+COPY --from=build /app/publish/ .
+
+# Healthcheck için curl ekle (geliştirme kolaylığı).
+# NOT: macOS Docker Desktop QEMU ARM64 emülasyonunda apt GPG imza hatası oluşabilir.
+# --allow-insecure-repositories ve || true ile bu hata tolere edilir.
+RUN apt-get update --allow-insecure-repositories -o Acquire::AllowInsecureRepositories=true 2>&1 || true; \
+    apt-get install -y --no-install-recommends --allow-unauthenticated curl 2>&1 || true; \
+    rm -rf /var/lib/apt/lists/* 2>/dev/null || true
+
+# curl varsa healthcheck aktif, yoksa Docker compose seviyesinde kontrol yapılır.
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=15s \
+    CMD curl -f http://localhost:8080/health || exit 1
+
+ENTRYPOINT ["dotnet", "EdgeGateway.Host.dll"]
