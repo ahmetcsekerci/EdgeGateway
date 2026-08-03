@@ -1,0 +1,45 @@
+{
+  "Files": [
+    {
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/assets/index-BeMDekFw.js",
+      "PackagePath": "staticwebassets/assets/index-BeMDekFw.js"
+    },
+    {
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/assets/index-BeMDekFw.js.map",
+      "PackagePath": "staticwebassets/assets/index-BeMDekFw.js.map"
+    },
+    {
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/assets/index-_bySl0BX.css",
+      "PackagePath": "staticwebassets/assets/index-_bySl0BX.css"
+    },
+    {
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/favicon.svg",
+      "PackagePath": "staticwebassets/favicon.svg"
+    },
+    {
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/icons.svg",
+      "PackagePath": "staticwebassets/icons.svg"
+    },
+    {
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/index.html",
+      "PackagePath": "staticwebassets/index.html"
+    },
+    {
+      "Id": "obj/Debug/net8.0/staticwebassets/msbuild.EdgeGateway.Host.Microsoft.AspNetCore.StaticWebAssets.props",
+      "PackagePath": "build\\Microsoft.AspNetCore.StaticWebAssets.props"
+    },
+    {
+      "Id": "obj/Debug/net8.0/staticwebassets/msbuild.build.EdgeGateway.Host.props",
+      "PackagePath": "build\\EdgeGateway.Host.props"
+    },
+    {
+      "Id": "obj/Debug/net8.0/staticwebassets/msbuild.buildMultiTargeting.EdgeGateway.Host.props",
+      "PackagePath": "buildMultiTargeting\\EdgeGateway.Host.props"
+    },
+    {
+      "Id": "obj/Debug/net8.0/staticwebassets/msbuild.buildTransitive.EdgeGateway.Host.props",
+      "PackagePath": "buildTransitive\\EdgeGateway.Host.props"
+    }
+  ],
+  "ElementsToRemove": []
+}

@@ -1,0 +1,63 @@
+using System.Globalization;
+using EdgeGateway.Core.Models;
+
+namespace EdgeGateway.Infrastructure.Sqlite;
+
+/// <summary>
+/// Native AOT üretimi Dapper row factory'si <c>string → DateTimeOffset</c> dönüşümünü
+/// (Convert.DefaultToType) desteklemediği için <see cref="InvalidCastException"/> üretir.
+/// Bu nedenle okuma sorgularında zaman damgaları TEXT olarak string DTO'lara alınır ve
+/// <see cref="SqliteTimestampParser"/> ile <see cref="DateTimeOffset"/>'a çevrilir.
+/// </summary>
+public sealed class SensorRowDto
+{
+    public long Id { get; set; }
+    public string TagId { get; set; } = string.Empty;
+    public string Timestamp { get; set; } = string.Empty;
+    public double Value { get; set; }
+    public int Quality { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+}
+
+/// <summary>Zaman serisi okuma DTO'su (AOT güvenli).</summary>
+public sealed class DataPointRowDto
+{
+    public string Timestamp { get; set; } = string.Empty;
+    public double Value { get; set; }
+}
+
+/// <summary>Etiket tanımı okuma DTO'su (AOT güvenli; zaman damgaları TEXT okunur).</summary>
+public sealed class TagRowDto
+{
+    public long Id { get; set; }
+    public string TagId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Unit { get; set; } = string.Empty;
+    public bool Enabled { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public string UpdatedAt { get; set; } = string.Empty;
+}
+
+/// <summary>Senkronizasyon durumu okuma DTO'su (NULL'a duyarlı, AOT güvenli).</summary>
+public sealed class SyncStatusRowDto
+{
+    public string TableName { get; set; } = string.Empty;
+    public string? LastAcknowledgedTimestamp { get; set; }
+    public string? LastSyncAttempt { get; set; }
+    public bool LastSyncSuccess { get; set; }
+}
+
+/// <summary>
+/// ISO 8601 ("O" round-trip) metin zaman damgalarını <see cref="DateTimeOffset"/>'a
+/// çeviren yardımcı. Invariant kültür + RoundtripKind, AOT/host invariant globalization
+/// (DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1) ile uyumludur.
+/// </summary>
+public static class SqliteTimestampParser
+{
+    public static DateTimeOffset Parse(string value)
+        => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+    public static DateTimeOffset? ParseOrDefault(string? value)
+        => value is null ? null : Parse(value);
+}

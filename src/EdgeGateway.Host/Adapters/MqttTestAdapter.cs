@@ -1,0 +1,272 @@
+using System.Globalization;
+using System.Text;
+using System.Threading.Channels;
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Core.Models;
+using Microsoft.Extensions.Logging;
+using MQTTnet;
+using MQTTnet.Client;
+using MQTTnet.Protocol;
+
+namespace EdgeGateway.Host.Adapters;
+
+/// <summary>
+/// Test/ornek MQTT protokol adaptoru: bir MQTT broker'a abone olur, gelen
+/// payload'lari sayisal deger olarak cozumleyip veri hattina
+/// (<see cref="ChannelWriter{TagValue}"/>) <see cref="TagValue"/> olarak iletir.
+/// Uretimde sektore ozel adaptorler bu sozlesmeyi izleyerek benzer sekilde veri uretir.
+/// </summary>
+public sealed class MqttTestAdapter : IProtocolAdapter
+{
+    private readonly ILogger<MqttTestAdapter> _logger;
+
+    private IMqttClient? _client;
+    private ChannelWriter<TagValue>? _output;
+    private long _successfulReadCount;
+    private long _failedReadCount;
+    private CancellationTokenSource? _connectionCts;
+
+    // Baglanti parametreleri (Configuration.Parameters > env vars fallback)
+    private string _brokerHost = "mosquitto";
+    private int _brokerPort = 1883;
+    private string _subscribeTopic = "sensors/#";
+
+    public MqttTestAdapter(AdapterConfiguration configuration, ILogger<MqttTestAdapter> logger)
+    {
+        Configuration = configuration;
+        _logger = logger;
+        ParseParameters(configuration.Parameters);
+    }
+
+    // -------- IProtocolAdapter --------
+
+    public string InstanceName => Configuration.InstanceName;
+    public string AdapterType => "MqttTest";
+    public AdapterHealth Health { get; private set; } = AdapterHealth.Stopped;
+    public DateTime? LastSuccessfulRead { get; private set; }
+    public long SuccessfulReadCount => Interlocked.Read(ref _successfulReadCount);
+    public long FailedReadCount => Interlocked.Read(ref _failedReadCount);
+    public AdapterConfiguration Configuration { get; }
+
+    // -------- Yasam dongusu --------
+
+    public Task StartAsync(ChannelWriter<TagValue> output, CancellationToken cancellationToken = default)
+    {
+        _output = output;
+
+        var factory = new MqttFactory();
+        _client = factory.CreateMqttClient();
+
+        var options = new MqttClientOptionsBuilder()
+            .WithTcpServer(_brokerHost, _brokerPort)
+            .WithClientId($"edge-gateway-{Guid.NewGuid():N}")
+            .WithCleanSession()
+            .WithKeepAlivePeriod(TimeSpan.FromSeconds(30))
+            .Build();
+
+        _client.ApplicationMessageReceivedAsync += OnMessageReceivedAsync;
+
+        // Baglanti ve abonelik arka planda kurulur; hata durumunda yeniden denenir.
+        _connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _ = Task.Run(() => ConnectAndSubscribeAsync(options, _connectionCts.Token), _connectionCts.Token);
+
+        Health = AdapterHealth.Healthy;
+        _logger.LogInformation(
+            "MqttTestAdapter baslatildi: {Host}:{Port}, topic={Topic}",
+            _brokerHost, _brokerPort, _subscribeTopic);
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync()
+    {
+        try { _connectionCts?.Cancel(); } catch { /* yut */ }
+
+        if (_client is not null)
+        {
+            _client.ApplicationMessageReceivedAsync -= OnMessageReceivedAsync;
+            try { _client.Dispose(); } catch { /* yut */ }
+            _client = null;
+        }
+
+        _connectionCts?.Dispose();
+        _connectionCts = null;
+        _output = null;
+        Health = AdapterHealth.Stopped;
+
+        return Task.CompletedTask;
+    }
+
+    public Task ReconnectAsync(CancellationToken cancellationToken = default)
+    {
+        // Stop the current connection cycle
+        try { _connectionCts?.Cancel(); } catch { /* yut */ }
+        _connectionCts?.Dispose();
+        _connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        if (_client is not null && _client.IsConnected)
+        {
+            _logger.LogInformation("MqttTestAdapter '{Name}' zaten bagli, yeniden baglanmaya gerek yok.", InstanceName);
+            return Task.CompletedTask;
+        }
+
+        var factory = new MqttFactory();
+        try { _client?.Dispose(); } catch { /* yut */ }
+        _client = factory.CreateMqttClient();
+        _client.ApplicationMessageReceivedAsync += OnMessageReceivedAsync;
+
+        var options = new MqttClientOptionsBuilder()
+            .WithTcpServer(_brokerHost, _brokerPort)
+            .WithClientId($"edge-gateway-{Guid.NewGuid():N}")
+            .WithCleanSession()
+            .WithKeepAlivePeriod(TimeSpan.FromSeconds(30))
+            .Build();
+
+        _ = Task.Run(() => ConnectAndSubscribeAsync(options, _connectionCts.Token), _connectionCts.Token);
+        _logger.LogInformation("MqttTestAdapter '{Name}' yeniden baglanma baslatildi.", InstanceName);
+
+        return Task.CompletedTask;
+    }
+
+    public Task UpdateTagMappingsAsync(IReadOnlyList<TagDefinition> tags, CancellationToken cancellationToken = default)
+    {
+        // MQTT adapteri topic uzerinden esnek calistigi icin TagDefinition listesini
+        // dogrudan kullanmaz. Gerekirse topic guncellenebilir.
+        if (tags.Count > 0)
+        {
+            _logger.LogInformation("MqttTestAdapter '{Name}' etiket eslemeleri guncellendi ({Count}). Konu: {Topic}",
+                InstanceName, tags.Count, _subscribeTopic);
+        }
+        return Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync();
+    }
+
+    // -------- Ozel metotlar --------
+
+    private void ParseParameters(System.Text.Json.Nodes.JsonObject? parameters)
+    {
+        // Once environment variable fallback
+        _brokerHost = Environment.GetEnvironmentVariable("MQTT__Host") ?? "mosquitto";
+        _brokerPort = int.TryParse(Environment.GetEnvironmentVariable("MQTT__Port"), out var p) ? p : 1883;
+        _subscribeTopic = Environment.GetEnvironmentVariable("MQTT__Topic") ?? "sensors/#";
+
+        if (parameters is null) return;
+
+        if (parameters.TryGetPropertyValue("Host", out var hostNode) && hostNode is not null)
+            _brokerHost = hostNode.GetValue<string>() ?? _brokerHost;
+        if (parameters.TryGetPropertyValue("Port", out var portNode) && portNode is not null)
+            _brokerPort = portNode.GetValue<int>();
+        if (parameters.TryGetPropertyValue("Topic", out var topicNode) && topicNode is not null)
+            _subscribeTopic = topicNode.GetValue<string>() ?? _subscribeTopic;
+    }
+
+    private async Task ConnectAndSubscribeAsync(MqttClientOptions options, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                if (_client is null)
+                {
+                    return;
+                }
+
+                if (!_client.IsConnected)
+                {
+                    await _client.ConnectAsync(options, cancellationToken);
+                    _logger.LogInformation("MqttTestAdapter mosquitto'ya baglandi.");
+                }
+
+                await _client.SubscribeAsync(
+                    new MqttTopicFilterBuilder()
+                        .WithTopic(_subscribeTopic)
+                        .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
+                        .Build(),
+                    cancellationToken);
+                _logger.LogInformation("MqttTestAdapter abone oldu: {Topic}", _subscribeTopic);
+
+                Health = AdapterHealth.Healthy;
+
+                // Baglanti kopana kadar bekle; koparsa dongu basa doner ve yeniden baglanir.
+                while (!cancellationToken.IsCancellationRequested && _client.IsConnected)
+                {
+                    await Task.Delay(2000, cancellationToken);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Health = AdapterHealth.Degraded;
+                _logger.LogWarning(ex, "MQTT baglanti/abonelik hatasi; 5 sn sonra yeniden deneniyor.");
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    private Task OnMessageReceivedAsync(MqttApplicationMessageReceivedEventArgs args)
+    {
+        try
+        {
+            if (_output is null)
+            {
+                return Task.CompletedTask;
+            }
+
+            var topic = args.ApplicationMessage.Topic;
+            var payload = args.ApplicationMessage.PayloadSegment;
+            var text = payload.Count == 0 ? string.Empty : Encoding.UTF8.GetString(payload);
+
+            // Payload formati: yalnizca sayisal deger (orn. "25.5") ya da "deger=25.5".
+            if (!TryParseValue(text, out var value))
+            {
+                _logger.LogDebug("MQTT mesaji sayisal deger icermiyor, atlandi. Topic={Topic}, Payload={Payload}", topic, text);
+                return Task.CompletedTask;
+            }
+
+            var tagValue = new TagValue(topic, DateTimeOffset.UtcNow, value, Quality.Good);
+            if (!_output.TryWrite(tagValue))
+            {
+                Interlocked.Increment(ref _failedReadCount);
+                _logger.LogWarning("Veri hatti dolu; mesaj atlandi. Topic={Topic}", topic);
+            }
+            else
+            {
+                Interlocked.Increment(ref _successfulReadCount);
+                LastSuccessfulRead = DateTime.UtcNow;
+                _logger.LogDebug("MQTT mesaji hatta iletildi. TagId={TagId}, Value={Value}", topic, value);
+            }
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Increment(ref _failedReadCount);
+            _logger.LogError(ex, "MQTT mesaji islenirken hata olustu.");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static bool TryParseValue(string text, out double value)
+    {
+        var candidate = text.Trim();
+        var eq = candidate.IndexOf('=');
+        if (eq >= 0)
+        {
+            candidate = candidate[(eq + 1)..];
+        }
+
+        return double.TryParse(candidate.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+    }
+}

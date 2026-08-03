@@ -1,0 +1,26 @@
+# Cloudflare Tunnel Configuration
+# Rename to config.yml and fill in your tunnel details.
+# https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
+
+# Tunnel UUID (generated via: cloudflared tunnel create <TUNNEL_NAME>)
+tunnel: YOUR_TUNNEL_UUID_HERE
+
+# Path to the credentials file downloaded from Cloudflare Zero Trust dashboard
+credentials-file: /etc/cloudflared/credentials.json
+
+# Ingress rules: route requests to the EdgeGateway backend
+ingress:
+  # Route everything to the Edge Gateway host via internal Docker network
+  - hostname: edgegateway.yourdomain.com
+    service: http://edge-gateway:8080
+  # Catch-all: return 404 for unmatched hostnames
+  - service: http_status:404
+
+# Logging
+loglevel: info
+
+# Grace period for shutdown
+grace-period: 30s
+
+# Metrics server (internal only, for health checks within Docker network)
+metrics: 0.0.0.0:49312

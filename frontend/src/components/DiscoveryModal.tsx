@@ -1,0 +1,591 @@
+// =====================================================
+// EdgeGateway — Tag Discovery Scanner Modal (Wizard)
+// =====================================================
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  discoverTags,
+  getDiscoveryProgress,
+  importDiscoveredTags,
+} from "@/api/client";
+import type { TagDefinition, DiscoveryProgress } from "@/api/types";
+import {
+  Loader2,
+  Search,
+  X,
+  CheckCircle,
+  AlertTriangle,
+  Server,
+  ChevronRight,
+  ChevronLeft,
+  Radio,
+  Wifi,
+  Cpu,
+} from "lucide-react";
+
+// --------------- Constants ---------------
+type WizardStep = "select" | "scanning" | "review" | "done";
+
+const ADAPTER_OPTIONS = [
+  {
+    value: "OPC-UA",
+    label: "OPC UA",
+    icon: Server,
+    hint: "opc.tcp://<host>:4840 — Browse UA server address space",
+  },
+  {
+    value: "Modbus",
+    label: "Modbus TCP",
+    icon: Cpu,
+    hint: "<host>:502 — Scan Modbus coils & holding registers",
+  },
+  {
+    value: "MQTT",
+    label: "MQTT Broker",
+    icon: Wifi,
+    hint: "<host>:1883 — Subscribe to discover reported topics",
+  },
+] as const;
+
+// --------------- Component ---------------
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  onImported: () => void; // callback to refresh tag list
+}
+
+export default function DiscoveryModal({ open, onClose, onImported }: Props) {
+  // Step state
+  const [step, setStep] = useState<WizardStep>("select");
+
+  // Step 1 — adapter selection
+  const [adapterType, setAdapterType] = useState("OPC-UA");
+  const [connectionString, setConnectionString] = useState("");
+
+  // Step 2 — scan progress
+  const [progress, setProgress] = useState<DiscoveryProgress | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Step 3 — discovered tags & selection
+  const [discoveredTags, setDiscoveredTags] = useState<TagDefinition[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [importing, setImporting] = useState(false);
+
+  // Step 4 — result
+  const [importResult, setImportResult] = useState<{
+    imported: number;
+    failed: number;
+  } | null>(null);
+
+  // ---------- Reset on close/open ----------
+  const reset = useCallback(() => {
+    setStep("select");
+    setProgress(null);
+    setScanError(null);
+    setDiscoveredTags([]);
+    setSelectedIds(new Set());
+    setImportResult(null);
+    if (pollingRef.current) clearInterval(pollingRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!open) reset();
+  }, [open, reset]);
+
+  // Cleanup polling on unmount
+  useEffect(() => {
+    return () => {
+      if (pollingRef.current) clearInterval(pollingRef.current);
+    };
+  }, []);
+
+  // ---------- Step 1 → 2: Start discovery ----------
+  const startDiscovery = async () => {
+    setScanError(null);
+    setProgress(null);
+    setDiscoveredTags([]);
+    setStep("scanning");
+
+    try {
+      // Kick off the async discovery
+      const initial = await discoverTags({
+        adapterType,
+        connectionString: connectionString || undefined,
+      });
+      setProgress(initial.progress);
+      setDiscoveredTags(initial.tags);
+
+      if (!initial.progress.isScanning) {
+        // Already complete (small network)
+        stopPolling();
+        setStep("review");
+        return;
+      }
+
+      // Start polling for progress
+      pollingRef.current = setInterval(async () => {
+        try {
+          const p = await getDiscoveryProgress();
+          setProgress(p);
+
+          if (!p.isScanning) {
+            // Poll once more for final tags
+            stopPolling();
+
+            // Fetch final discovered tags
+            const final = await discoverTags({
+              adapterType,
+              connectionString: connectionString || undefined,
+            });
+            setDiscoveredTags(final.tags);
+            setStep("review");
+          }
+        } catch {
+          // keep polling silently
+        }
+      }, 1500);
+    } catch (err) {
+      stopPolling();
+      setScanError(
+        err instanceof Error ? err.message : "Discovery request failed",
+      );
+    }
+  };
+
+  const stopPolling = () => {
+    if (pollingRef.current) {
+      clearInterval(pollingRef.current);
+      pollingRef.current = null;
+    }
+  };
+
+  // ---------- Step 3 → 4: Import selected ----------
+  const handleImport = async () => {
+    const tagsToImport = discoveredTags.filter((t) => selectedIds.has(t.tagId));
+    if (tagsToImport.length === 0) return;
+
+    setImporting(true);
+    try {
+      const result = await importDiscoveredTags(tagsToImport);
+      setImportResult({
+        imported: result.imported,
+        failed: tagsToImport.length - result.imported,
+      });
+      setStep("done");
+    } catch (err) {
+      setImportResult({
+        imported: 0,
+        failed: tagsToImport.length,
+      });
+      setStep("done");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  // ---------- Selection helpers ----------
+  const toggleSelect = (tagId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(tagId)) next.delete(tagId);
+      else next.add(tagId);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    if (selectedIds.size === discoveredTags.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(discoveredTags.map((t) => t.tagId)));
+    }
+  };
+
+  // ---------- Not open → nothing ----------
+  if (!open) return null;
+
+  // ---------- Render ----------
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+      <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-2xl mx-4 max-h-[90vh] flex flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-3 border-b border-gray-800 shrink-0">
+          <div className="flex items-center gap-2">
+            <Search size={18} className="text-industrial-400" />
+            <h3 className="text-sm font-semibold text-white">
+              Tag Discovery Scanner
+            </h3>
+          </div>
+          <button
+            onClick={() => {
+              stopPolling();
+              onClose();
+            }}
+            className="text-gray-500 hover:text-white"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Body — scrollable */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* ===================== STEP 1: Select adapter ===================== */}
+          {step === "select" && (
+            <>
+              <p className="text-gray-400 text-sm">
+                Select the protocol and connection details to scan your
+                industrial network for available tags.
+              </p>
+
+              {/* Adapter type cards */}
+              <div className="grid gap-2">
+                {ADAPTER_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = adapterType === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      onClick={() => setAdapterType(opt.value)}
+                      className={`flex items-start gap-3 p-3 rounded-lg border text-left transition-all ${
+                        active
+                          ? "border-industrial-500 bg-industrial-500/10"
+                          : "border-gray-700 bg-gray-800/50 hover:border-gray-600"
+                      }`}
+                    >
+                      <Radio
+                        size={16}
+                        className={`mt-0.5 shrink-0 ${
+                          active ? "text-industrial-400" : "text-gray-600"
+                        }`}
+                      />
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2">
+                          <Icon
+                            size={16}
+                            className={
+                              active ? "text-industrial-400" : "text-gray-500"
+                            }
+                          />
+                          <span className="text-sm font-medium text-gray-200">
+                            {opt.label}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500 mt-0.5">
+                          {opt.hint}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Connection string */}
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">
+                  Connection Host:Port (optional)
+                </label>
+                <input
+                  type="text"
+                  value={connectionString}
+                  onChange={(e) => setConnectionString(e.target.value)}
+                  placeholder={
+                    adapterType === "OPC-UA"
+                      ? "localhost:4840"
+                      : adapterType === "Modbus"
+                        ? "192.168.1.100:502"
+                        : "localhost:1883"
+                  }
+                  className="w-full px-3 py-2 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 placeholder-gray-600 focus:outline-none focus:border-industrial-600"
+                />
+              </div>
+
+              {/* Start button */}
+              <div className="flex justify-end pt-2">
+                <button
+                  onClick={startDiscovery}
+                  className="flex items-center gap-2 px-5 py-2 rounded text-sm bg-industrial-600 text-white hover:bg-industrial-500"
+                >
+                  <Search size={14} />
+                  Start Scan
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* ===================== STEP 2: Scanning ===================== */}
+          {step === "scanning" && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <Loader2
+                  size={20}
+                  className="animate-spin text-industrial-400"
+                />
+                <span className="text-sm text-gray-200">
+                  Scanning{" "}
+                  <span className="text-industrial-400 font-mono">
+                    {adapterType}
+                  </span>{" "}
+                  network...
+                </span>
+              </div>
+
+              {/* Progress bar */}
+              <div className="w-full bg-gray-800 rounded-full h-2 overflow-hidden">
+                <div
+                  className="bg-industrial-500 h-2 rounded-full transition-all duration-500"
+                  style={{
+                    width: progress
+                      ? `${Math.min(
+                          100,
+                          Math.round(
+                            (progress.tagsDiscovered /
+                              Math.max(1, progress.totalScanned || 50)) *
+                              100,
+                          ),
+                        )}%`
+                      : "0%",
+                  }}
+                />
+              </div>
+
+              {/* Stats grid */}
+              {progress && (
+                <div className="grid grid-cols-3 gap-3">
+                  <StatBadge
+                    label="Tags Found"
+                    value={progress.tagsDiscovered}
+                    color="industrial"
+                  />
+                  <StatBadge
+                    label="Nodes Scanned"
+                    value={progress.totalScanned}
+                    color="gray"
+                  />
+                  <StatBadge
+                    label="Errors"
+                    value={progress.errors}
+                    color={progress.errors > 0 ? "red" : "gray"}
+                  />
+                </div>
+              )}
+
+              {/* Current address */}
+              {progress?.currentAddress && (
+                <p className="text-xs text-gray-500 font-mono truncate">
+                  Current: {progress.currentAddress}
+                </p>
+              )}
+
+              {/* Error */}
+              {scanError && (
+                <div className="px-4 py-2 rounded bg-red-900/40 border border-red-800 text-red-300 text-sm flex items-center justify-between">
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle size={14} />
+                    {scanError}
+                  </span>
+                  <button
+                    onClick={() => {
+                      setScanError(null);
+                      setStep("select");
+                    }}
+                    className="text-xs underline hover:text-white"
+                  >
+                    Back
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ===================== STEP 3: Review discovered tags ===================== */}
+          {step === "review" && discoveredTags.length === 0 && (
+            <div className="text-center py-8 space-y-3">
+              <AlertTriangle size={36} className="mx-auto text-yellow-500" />
+              <p className="text-gray-400 text-sm">
+                No tags were discovered on the {adapterType} network.
+              </p>
+              <button
+                onClick={() => setStep("select")}
+                className="text-industrial-400 text-sm underline hover:text-industrial-300"
+              >
+                Try a different protocol
+              </button>
+            </div>
+          )}
+
+          {step === "review" && discoveredTags.length > 0 && (
+            <>
+              <div className="flex items-center justify-between">
+                <p className="text-sm text-gray-300">
+                  Found{" "}
+                  <span className="text-industrial-400 font-semibold">
+                    {discoveredTags.length}
+                  </span>{" "}
+                  tags. Select the tags you want to import.
+                </p>
+                <button
+                  onClick={toggleAll}
+                  className="text-xs text-industrial-400 hover:text-industrial-300 underline"
+                >
+                  {selectedIds.size === discoveredTags.length
+                    ? "Deselect All"
+                    : "Select All"}
+                </button>
+              </div>
+
+              {/* Tag table */}
+              <div className="border border-gray-700 rounded-lg overflow-hidden max-h-64 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-gray-950 text-gray-400 sticky top-0">
+                    <tr>
+                      <th className="px-3 py-2 w-8 text-center">✓</th>
+                      <th className="px-3 py-2 text-left">Tag ID</th>
+                      <th className="px-3 py-2 text-left">Name</th>
+                      <th className="px-3 py-2 text-left">Type</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-800">
+                    {discoveredTags.map((t) => (
+                      <tr
+                        key={t.tagId}
+                        className={`hover:bg-gray-800/40 cursor-pointer ${
+                          selectedIds.has(t.tagId) ? "bg-industrial-500/10" : ""
+                        }`}
+                        onClick={() => toggleSelect(t.tagId)}
+                      >
+                        <td className="px-3 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(t.tagId)}
+                            onChange={() => toggleSelect(t.tagId)}
+                            className="rounded bg-gray-800 border-gray-600 accent-industrial-500"
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-gray-200 font-mono">
+                          {t.tagId}
+                        </td>
+                        <td className="px-3 py-2 text-gray-400">
+                          {t.tagName || "—"}
+                        </td>
+                        <td className="px-3 py-2 text-gray-500">
+                          {t.dataType}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Action buttons */}
+              <div className="flex justify-between pt-2">
+                <button
+                  onClick={() => {
+                    stopPolling();
+                    setStep("select");
+                  }}
+                  className="flex items-center gap-1 px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700"
+                >
+                  <ChevronLeft size={14} />
+                  New Scan
+                </button>
+                <button
+                  onClick={handleImport}
+                  disabled={selectedIds.size === 0 || importing}
+                  className="flex items-center gap-2 px-5 py-2 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-50"
+                >
+                  {importing && <Loader2 size={12} className="animate-spin" />}
+                  Import {selectedIds.size} Tag
+                  {selectedIds.size !== 1 ? "s" : ""}
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* ===================== STEP 4: Done ===================== */}
+          {step === "done" && importResult && (
+            <div className="text-center py-6 space-y-4">
+              <CheckCircle size={44} className="mx-auto text-green-400" />
+              <div>
+                <p className="text-lg font-semibold text-white">
+                  Import Complete
+                </p>
+                <p className="text-sm text-gray-400 mt-1">
+                  {importResult.imported} tag
+                  {importResult.imported !== 1 ? "s" : ""} imported
+                  {importResult.failed > 0
+                    ? `, ${importResult.failed} failed`
+                    : ""}
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  stopPolling();
+                  onImported();
+                  onClose();
+                }}
+                className="px-5 py-2 rounded text-sm bg-industrial-600 text-white hover:bg-industrial-500"
+              >
+                Done
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Footer — step indicators */}
+        <div className="px-5 py-2.5 border-t border-gray-800 shrink-0 flex items-center justify-center gap-2">
+          {(["select", "scanning", "review", "done"] as WizardStep[]).map(
+            (s, i) => {
+              let color = "bg-gray-700 text-gray-500";
+              if (s === step) color = "bg-industrial-600 text-white";
+              else if (
+                (step === "review" && (s === "select" || s === "scanning")) ||
+                (step === "done" && s !== "done")
+              ) {
+                color = "bg-green-700 text-green-300";
+              }
+              return (
+                <div
+                  key={s}
+                  className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-medium ${color}`}
+                >
+                  {step === "done" && s !== "done" ? (
+                    <CheckCircle size={12} />
+                  ) : (
+                    i + 1
+                  )}
+                </div>
+              );
+            },
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Tiny stat badge ----------
+function StatBadge({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: number;
+  color: "industrial" | "gray" | "red";
+}) {
+  const colorMap = {
+    industrial: "border-industrial-700 text-industrial-300",
+    gray: "border-gray-700 text-gray-300",
+    red: "border-red-700 text-red-300",
+  };
+  return (
+    <div className={`px-3 py-2 rounded border text-center ${colorMap[color]}`}>
+      <div className="text-lg font-semibold">{value}</div>
+      <div className="text-[10px] uppercase tracking-wider opacity-70">
+        {label}
+      </div>
+    </div>
+  );
+}

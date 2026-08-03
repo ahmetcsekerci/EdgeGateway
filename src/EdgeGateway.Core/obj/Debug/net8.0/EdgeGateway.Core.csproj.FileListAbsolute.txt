@@ -1,0 +1,11 @@
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/bin/Debug/net8.0/EdgeGateway.Core.deps.json
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/bin/Debug/net8.0/EdgeGateway.Core.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/bin/Debug/net8.0/EdgeGateway.Core.pdb
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/obj/Debug/net8.0/EdgeGateway.Core.GeneratedMSBuildEditorConfig.editorconfig
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/obj/Debug/net8.0/EdgeGateway.Core.AssemblyInfoInputs.cache
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/obj/Debug/net8.0/EdgeGateway.Core.AssemblyInfo.cs
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/obj/Debug/net8.0/EdgeGateway.Core.csproj.CoreCompileInputs.cache
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/obj/Debug/net8.0/EdgeGateway.Core.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/obj/Debug/net8.0/refint/EdgeGateway.Core.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/obj/Debug/net8.0/EdgeGateway.Core.pdb
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/obj/Debug/net8.0/ref/EdgeGateway.Core.dll
