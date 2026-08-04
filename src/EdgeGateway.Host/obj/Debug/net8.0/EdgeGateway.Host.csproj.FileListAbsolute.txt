@@ -256,3 +256,4 @@
 /Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/RBush.dll
 /Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/SixLabors.Fonts.dll
 /Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/System.IO.Packaging.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/CsvHelper.dll

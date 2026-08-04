@@ -39,6 +39,10 @@ public static class ApiEndpoints
         tags.MapGet("/export/excel", ExportTagsToExcel);
         tags.MapGet("/template/excel", GetExcelTemplate);
         tags.MapPost("/import/excel", ImportTagsFromExcel);
+        tags.MapGet("/export/csv", ExportTagsToCsv);
+        tags.MapGet("/template/csv", GetCsvTemplate);
+        tags.MapPost("/import/csv", ImportTagsFromCsv);
+        tags.MapGet("/export/history/raw", ExportRawHistoryCsv);
         tags.MapPost("/discover", DiscoverTags);
         tags.MapGet("/discover/progress", DiscoveryProgress);
         tags.MapPost("/discover/import", ImportDiscoveredTags);
@@ -269,6 +273,99 @@ public static class ApiEndpoints
             Updated = result.Updated,
             Errors = result.Errors
         });
+    }
+
+    // ------------------------------------------------------------ CSV import/export
+
+    private static async Task<IResult> ExportTagsToCsv(
+        CsvService csvService,
+        CancellationToken ct)
+    {
+        var bytes = await csvService.ExportToCsvAsync(ct);
+        return Results.File(bytes, "text/csv; charset=utf-8", "tags.csv");
+    }
+
+    private static IResult GetCsvTemplate(
+        CsvService csvService)
+    {
+        var bytes = csvService.CreateTemplate();
+        return Results.File(bytes, "text/csv; charset=utf-8", "tag_template.csv");
+    }
+
+    private static async Task<IResult> ImportTagsFromCsv(
+        CsvService csvService,
+        AdapterTagSynchronizer synchronizer,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        HttpContext httpContext,
+        ILoggerFactory loggerFactory,
+        CancellationToken ct)
+    {
+        var file = httpContext.Request.Form.Files.GetFile("file");
+        if (file is null || file.Length == 0)
+        {
+            return Results.BadRequest("'file' alanında bir CSV dosyası zorunludur.");
+        }
+
+        using var stream = file.OpenReadStream();
+        var (imported, updated, errors, errorMessages) = await csvService.ImportFromCsvAsync(stream, ct);
+
+        try
+        {
+            await synchronizer.SynchronizeAsync(ct);
+            await calculated.ReloadAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            var logger = loggerFactory.CreateLogger("EdgeGateway.Api.Csv");
+            logger.LogError(ex, "CSV içe aktarımı sonrası adaptör senkronizasyonu başarısız.");
+        }
+
+        return Results.Ok(new CsvImportResponse
+        {
+            Imported = imported,
+            Updated = updated,
+            Errors = errors,
+            ErrorMessages = errorMessages
+        });
+    }
+
+    private static async Task<IResult> ExportRawHistoryCsv(
+        EdgeGateway.Host.Scada.HistoryQueryService historyService,
+        HttpContext httpContext,
+        ILoggerFactory loggerFactory,
+        CancellationToken ct)
+    {
+        var tagIds = httpContext.Request.Query["tagIds"].ToString();
+        var fromParam = httpContext.Request.Query["from"].ToString();
+        var toParam = httpContext.Request.Query["to"].ToString();
+
+        if (string.IsNullOrWhiteSpace(tagIds))
+        {
+            return Results.BadRequest("tagIds query parameter is required (comma-separated).");
+        }
+
+        var tags = tagIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tags.Length == 0)
+        {
+            return Results.BadRequest("At least one tagId is required.");
+        }
+
+        DateTimeOffset from = string.IsNullOrWhiteSpace(fromParam)
+            ? DateTimeOffset.UtcNow.AddHours(-1)
+            : DateTimeOffset.TryParse(fromParam, out var f) ? f : DateTimeOffset.UtcNow.AddHours(-1);
+
+        DateTimeOffset to = string.IsNullOrWhiteSpace(toParam)
+            ? DateTimeOffset.UtcNow
+            : DateTimeOffset.TryParse(toParam, out var t) ? t : DateTimeOffset.UtcNow;
+
+        var logger = loggerFactory.CreateLogger("EdgeGateway.Api.CsvHistory");
+        logger.LogInformation(
+            "Raw history CSV export requested: tags={Tags}, from={From}, to={To}",
+            tagIds, from, to);
+
+        var csvBytes = await historyService.ExportRawHistoryCsvAsync(tags, from, to, ct);
+        var fileName = $"history_{DateTimeOffset.UtcNow:yyyyMMddHHmmss}.csv";
+        return Results.File(csvBytes, "text/csv; charset=utf-8", fileName);
     }
 
     // ------------------------------------------------------------ Discovery
@@ -739,6 +836,14 @@ public static class ApiEndpoints
 // ----------------------------------------------------------- Request / Response DTOs
 
 /// <summary>Excel içe aktarım yanıtı.</summary>
+public sealed class CsvImportResponse
+{
+    public int Imported { get; set; }
+    public int Updated { get; set; }
+    public int Errors { get; set; }
+    public List<string> ErrorMessages { get; set; } = new();
+}
+
 public sealed class ExcelImportResponse
 {
     public int Imported { get; set; }

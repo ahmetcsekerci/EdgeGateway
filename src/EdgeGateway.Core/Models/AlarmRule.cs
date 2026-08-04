@@ -30,7 +30,7 @@ public sealed class AlarmRule
     /// <summary>Alarm tetiklenmeden önce koşulun bu saniye boyunca sürekli geçerli olması gerekir.</summary>
     public int DelaySeconds { get; set; }
 
-    /// <summary>Önem seviyesi: Info=0, Warning=1, Critical=2.</summary>
+    /// <summary>Önem seviyesi: 0=Info, 1000=Warning, 2000=Critical, 3000=Safety.</summary>
     public int Severity { get; set; } = 1; // 0=Info, 1=Warning, 2=Critical
 
     /// <summary>Kuralın etkin olup olmadığı.</summary>
@@ -38,6 +38,34 @@ public sealed class AlarmRule
 
     /// <summary>Opsiyonel açıklama / not.</summary>
     public string Description { get; set; } = string.Empty;
+
+    // ----------------------------------------------------------------
+    // Alarm eskalasyon (yükseltme) yapılandırması
+    // ----------------------------------------------------------------
+
+    /// <summary>
+    /// Eskalasyon etkin mi? false ise alarm süresiz olarak mevcut seviyesinde kalır.
+    /// </summary>
+    public bool EscalationEnabled { get; set; }
+
+    /// <summary>
+    /// Alarm bu süre (saniye) boyunca onaylanmadan (ACK) kalırsa
+    /// bir üst seviyeye yükseltilir. 0 = eskalasyon yok.
+    /// </summary>
+    public int EscalationDelaySeconds { get; set; }
+
+    /// <summary>
+    /// Eskalasyon sonrası tekrar bildirim (re-notify) aralığı (saniye).
+    /// Alarm onaylanmadığı sürece bu aralıkla operatöre yeniden bildirilir.
+    /// 0 = tekrar bildirim yok.
+    /// </summary>
+    public int ReNotifyIntervalSeconds { get; set; }
+
+    /// <summary>
+    /// Maksimum eskalasyon seviyesi. Bu seviyeye ulaşıldığında daha fazla yükseltilmez.
+    /// Varsayılan: 3000 (Safety).
+    /// </summary>
+    public int MaxEscalationSeverity { get; set; } = 3000;
 
     /// <summary>Oluşturulma zamanı.</summary>
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

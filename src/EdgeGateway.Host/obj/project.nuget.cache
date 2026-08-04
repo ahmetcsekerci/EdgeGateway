@@ -1,12 +1,13 @@
 {
   "version": 2,
-  "dgSpecHash": "6VQfvEBuoCA=",
+  "dgSpecHash": "sAUrrF546uM=",
   "success": true,
   "projectFilePath": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/EdgeGateway.Host.csproj",
   "expectedPackageFiles": [
     "/Users/ahmetsekerci/.nuget/packages/bouncycastle.cryptography/2.2.1/bouncycastle.cryptography.2.2.1.nupkg.sha512",
     "/Users/ahmetsekerci/.nuget/packages/closedxml/0.104.2/closedxml.0.104.2.nupkg.sha512",
     "/Users/ahmetsekerci/.nuget/packages/closedxml.parser/1.2.0/closedxml.parser.1.2.0.nupkg.sha512",
+    "/Users/ahmetsekerci/.nuget/packages/csvhelper/31.0.2/csvhelper.31.0.2.nupkg.sha512",
     "/Users/ahmetsekerci/.nuget/packages/dapper/2.1.79/dapper.2.1.79.nupkg.sha512",
     "/Users/ahmetsekerci/.nuget/packages/dapper.aot/1.0.52/dapper.aot.1.0.52.nupkg.sha512",
     "/Users/ahmetsekerci/.nuget/packages/documentformat.openxml/3.1.1/documentformat.openxml.3.1.1.nupkg.sha512",
