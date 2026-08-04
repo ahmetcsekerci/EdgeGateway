@@ -1,46 +1,68 @@
-# ---- .NET build artifacts ----
-# NOT: Bu dizinler halihazırda depoya işlenmiş durumda (844 dosya).
-# Takipten çıkarmak için:  git rm -r --cached '**/bin' '**/obj'
+# ==========================================
+# 1. .NET Build Artifacts & Output
+# ==========================================
 [Bb]in/
 [Oo]bj/
+**/[Bb]in/
+**/[Oo]bj/
 *.user
 *.suo
 *.userprefs
+*.sln.docstates
 .vs/
+.idea/
+.vscode/
 
-# ---- Node / frontend ----
+# Build çıktı uzantıları
+*.dll
+*.pdb
+*.exe
+*.cache
+*.json
+!appsettings.json
+!appsettings.*.json
+!package.json
+!tsconfig.json
+
+# ==========================================
+# 2. Node.js & React Frontend
+# ==========================================
 node_modules/
+**/node_modules/
 frontend/.vite/
 frontend/dist/
+**/dist/
+**/build/
+.npm
+.eslintcache
 
-# ---- Çalışma zamanı verisi ----
-# SQLite veritabanı, günlükler, sertifikalar ve yedekler kalıcı birimde tutulur;
-# asla depoya girmemelidir.
+# ==========================================
+# 3. Runtime Data & Storage (Kalıcı Veriler)
+# ==========================================
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
 data/
+**/data/
 **/logs/
 **/certificates/
 **/backups/
 .restore_marker
 
-# ---- Sırlar ----
+# ==========================================
+# 4. Secrets & Configuration
+# ==========================================
 .env
 .env.*
 !.env.example
 cloudflared/config.yml
 cloudflared/credentials.json
 
-# ---- IDE / OS ----
-.idea/
-.vscode/
+# ==========================================
+# 5. OS Generated Files
+# ==========================================
 .DS_Store
+Thumbs.db
 *.swp
-/src/EdgeGateway.Infrastructure.Retention/obj
-/src/EdgeGateway.Infrastructure.Sqlite/obj
-/src/EdgeGateway.Infrastructure.Retention/obj
-/src/EdgeGateway.Host/obj
-/src/EdgeGateway.Core/obj
-/src/EdgeGateway.Infrastructure.Retention/obj
-/src/EdgeGateway.Infrastructure.Sqlite/obj

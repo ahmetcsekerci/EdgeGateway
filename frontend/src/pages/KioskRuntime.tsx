@@ -11,21 +11,92 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Maximize2, Minimize2, Play, Pause, ChevronLeft, ChevronRight,
-  Settings2, Loader2, AlertTriangle, MonitorPlay, Save, Trash2, X, Check,
+  Maximize2,
+  Minimize2,
+  Play,
+  Pause,
+  ChevronLeft,
+  ChevronRight,
+  Settings2,
+  Loader2,
+  AlertTriangle,
+  MonitorPlay,
+  Save,
+  Trash2,
+  X,
+  Check,
 } from "lucide-react";
 import {
-  type LayoutType, type ScadaLayout, type KioskConfig, type KioskMode,
-  getLayouts, getKioskConfigs, saveKioskConfig, deleteKioskConfig,
+  type LayoutType,
+  type ScadaLayout,
+  type KioskConfig,
+  type KioskMode,
+  getLayouts,
+  getKioskConfigs,
+  saveKioskConfig,
+  deleteKioskConfig,
 } from "@/api/scada";
 import { getTags } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
-import { parseLayout, type LayoutDocument } from "@/components/scada-widgets/types";
-import { getWidgetDefinition, UnknownWidget } from "@/components/scada-widgets/registry";
 import {
-  ControlProvider, ControlConfirmModal, type PendingCommand,
+  parseLayout,
+  type LayoutDocument,
+} from "@/components/scada-widgets/types";
+import {
+  getWidgetDefinition,
+  UnknownWidget,
+} from "@/components/scada-widgets/registry";
+import {
+  ControlProvider,
+  ControlConfirmModal,
+  type PendingCommand,
 } from "@/components/scada-widgets/ControlWidgets";
 import { useTelemetryConnected } from "@/telemetry/useTelemetry";
+import { telemetryStore } from "@/telemetry/TelemetryStore";
+
+// ── Kiosk Health Monitor ──────────────────────────────────────────────────
+/** Tag'lerden gelen son güncellemenin üzerinden STALE_DURATION_THRESHOLD_MS geçmişse "stale" sayılır. */
+const STALE_THRESHOLD_MS = 10_000; // 10 saniye
+
+function useKioskHealth(widgetTagIds: string[]) {
+  const connected = useTelemetryConnected();
+  const [staleCount, setStaleCount] = useState(0);
+
+  useEffect(() => {
+    if (!connected || widgetTagIds.length === 0) {
+      setStaleCount(0);
+      return;
+    }
+
+    const check = () => {
+      const now = Date.now();
+      const stale = widgetTagIds.filter((id) => {
+        const v = telemetryStore.getValue(id);
+        if (!v || !v.timestamp) return true; // hiç gelmemiş → stale
+        return now - new Date(v.timestamp).getTime() > STALE_THRESHOLD_MS;
+      });
+      setStaleCount(stale.length);
+    };
+
+    check();
+    const timer = setInterval(check, 5000);
+    return () => clearInterval(timer);
+  }, [connected, widgetTagIds]);
+
+  return { connected, staleCount, total: widgetTagIds.length };
+}
+
+/** Bağlantı + veri yeniliği durumunu gösteren 4-seviyeli LED. */
+function HealthLED({ level }: { level: "off" | "green" | "amber" | "red" }) {
+  const map = {
+    off: "bg-slate-700",
+    green: "bg-emerald-400 shadow-[0_0_6px_#34d399]",
+    amber: "bg-amber-400 shadow-[0_0_6px_#fbbf24] animate-pulse",
+    red: "bg-red-500 shadow-[0_0_6px_#ef4444] animate-pulse",
+  } as const;
+
+  return <span className={`inline-block w-2 h-2 rounded-full ${map[level]}`} />;
+}
 
 interface Props {
   /** Bu çalışma zamanı hangi ekran tipini gösterir. */
@@ -55,7 +126,6 @@ export default function KioskRuntime({ layoutType }: Props) {
 
   const rootRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const connected = useTelemetryConnected();
 
   // ------------------------------------------------------------- yükleme
 
@@ -87,18 +157,23 @@ export default function KioskRuntime({ layoutType }: Props) {
           setSelectedIds(first ? [first.id] : []);
         }
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Kiosk yüklenemedi");
+        if (!cancelled)
+          setError(e instanceof Error ? e.message : "Kiosk yüklenemedi");
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [layoutType]);
 
   const applyConfig = (cfg: KioskConfig, available: ScadaLayout[]) => {
     // Silinmiş ekranları ayıkla — profil bayat olabilir.
-    const valid = cfg.layoutIds.filter((id) => available.some((l) => l.id === id));
+    const valid = cfg.layoutIds.filter((id) =>
+      available.some((l) => l.id === id),
+    );
     setMode(cfg.mode);
     setSelectedIds(valid);
     setIntervalSec(cfg.rotationIntervalSeconds);
@@ -114,6 +189,39 @@ export default function KioskRuntime({ layoutType }: Props) {
         .filter((l): l is ScadaLayout => !!l),
     [selectedIds, layouts],
   );
+
+  // Tüm aktif ekranlardaki widget etiketlerini topla.
+  const widgetTagIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const layout of activeLayouts) {
+      const doc = parseLayout(layout.layoutJson);
+      for (const w of doc.widgets) {
+        if (w.binding?.tagId) ids.add(w.binding.tagId);
+        if (w.binding?.tagIds) for (const tid of w.binding.tagIds) ids.add(tid);
+      }
+    }
+    return [...ids];
+  }, [activeLayouts]);
+
+  const {
+    connected,
+    staleCount,
+    total: tagCount,
+  } = useKioskHealth(widgetTagIds);
+
+  const healthLevel: "off" | "green" | "amber" | "red" = !connected
+    ? "off"
+    : staleCount === 0
+      ? "green"
+      : staleCount < tagCount
+        ? "amber"
+        : "red";
+
+  const healthLabel = !connected
+    ? "OFFLINE"
+    : staleCount === 0
+      ? "LIVE"
+      : `${staleCount}/${tagCount} bayat`;
 
   useEffect(() => {
     if (mode !== "carousel" || paused || activeLayouts.length < 2) return;
@@ -164,10 +272,14 @@ export default function KioskRuntime({ layoutType }: Props) {
         e.preventDefault();
         setPaused((p) => !p);
       } else if (e.key === "ArrowRight") {
-        setIndex((i) => (activeLayouts.length ? (i + 1) % activeLayouts.length : 0));
+        setIndex((i) =>
+          activeLayouts.length ? (i + 1) % activeLayouts.length : 0,
+        );
       } else if (e.key === "ArrowLeft") {
         setIndex((i) =>
-          activeLayouts.length ? (i - 1 + activeLayouts.length) % activeLayouts.length : 0,
+          activeLayouts.length
+            ? (i - 1 + activeLayouts.length) % activeLayouts.length
+            : 0,
         );
       }
     };
@@ -211,7 +323,10 @@ export default function KioskRuntime({ layoutType }: Props) {
       setConfigs(await getKioskConfigs(layoutType));
       setToast({ ok: true, msg: `Profil kaydedildi: ${saved.name}` });
     } catch (e) {
-      setToast({ ok: false, msg: e instanceof Error ? e.message : "Profil kaydedilemedi" });
+      setToast({
+        ok: false,
+        msg: e instanceof Error ? e.message : "Profil kaydedilemedi",
+      });
     }
   };
 
@@ -223,7 +338,10 @@ export default function KioskRuntime({ layoutType }: Props) {
     <div
       ref={rootRef}
       className="relative w-full bg-[#0b1220] overflow-hidden"
-      style={{ height: fullscreen ? "100vh" : "calc(100vh - 8rem)", minHeight: 480 }}
+      style={{
+        height: fullscreen ? "100vh" : "calc(100vh - 8rem)",
+        minHeight: 480,
+      }}
       onMouseMove={showBar}
     >
       {/* ---------- otomatik gizlenen kontrol barı ---------- */}
@@ -246,12 +364,16 @@ export default function KioskRuntime({ layoutType }: Props) {
 
           <span
             className={`text-[10px] flex items-center gap-1 ${
-              connected ? "text-emerald-400" : "text-amber-400"
+              healthLevel === "green"
+                ? "text-emerald-400"
+                : healthLevel === "off"
+                  ? "text-slate-500"
+                  : "text-amber-400"
             }`}
-            title="SignalR telemetri bağlantısı"
+            title={`Telemetri: ${!connected ? "bağlı değil" : `bağlı, ${staleCount}/${tagCount} etiket bayat (>${STALE_THRESHOLD_MS / 1000}s)`}`}
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${connected ? "bg-emerald-400" : "bg-amber-400"}`} />
-            {connected ? "LIVE" : "OFFLINE"}
+            <HealthLED level={healthLevel} />
+            {healthLabel}
           </span>
 
           <div className="flex-1" />
@@ -269,7 +391,8 @@ export default function KioskRuntime({ layoutType }: Props) {
               <option value="">profil seç…</option>
               {configs.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.isDefault ? "★ " : ""}{c.name} ({c.mode})
+                  {c.isDefault ? "★ " : ""}
+                  {c.name} ({c.mode})
                 </option>
               ))}
             </select>
@@ -277,19 +400,37 @@ export default function KioskRuntime({ layoutType }: Props) {
 
           {mode === "carousel" && activeLayouts.length > 1 && (
             <>
-              <IconBtn title="Önceki (←)" onClick={() => setIndex((i) => (i - 1 + activeLayouts.length) % activeLayouts.length)}>
+              <IconBtn
+                title="Önceki (←)"
+                onClick={() =>
+                  setIndex(
+                    (i) =>
+                      (i - 1 + activeLayouts.length) % activeLayouts.length,
+                  )
+                }
+              >
                 <ChevronLeft size={14} />
               </IconBtn>
-              <IconBtn title={paused ? "Devam (Space)" : "Duraklat (Space)"} onClick={() => setPaused((p) => !p)}>
+              <IconBtn
+                title={paused ? "Devam (Space)" : "Duraklat (Space)"}
+                onClick={() => setPaused((p) => !p)}
+              >
                 {paused ? <Play size={14} /> : <Pause size={14} />}
               </IconBtn>
-              <IconBtn title="Sonraki (→)" onClick={() => setIndex((i) => (i + 1) % activeLayouts.length)}>
+              <IconBtn
+                title="Sonraki (→)"
+                onClick={() => setIndex((i) => (i + 1) % activeLayouts.length)}
+              >
                 <ChevronRight size={14} />
               </IconBtn>
             </>
           )}
 
-          <IconBtn title="Görüntü ayarları" onClick={() => setSettingsOpen((v) => !v)} active={settingsOpen}>
+          <IconBtn
+            title="Görüntü ayarları"
+            onClick={() => setSettingsOpen((v) => !v)}
+            active={settingsOpen}
+          >
             <Settings2 size={14} />
           </IconBtn>
           <IconBtn title="Tam ekran (F11 / F)" onClick={toggleFullscreen}>
@@ -319,9 +460,13 @@ export default function KioskRuntime({ layoutType }: Props) {
 
       {/* ---------- ekran alanı ---------- */}
       {loading ? (
-        <Centered><Loader2 size={20} className="animate-spin" /> Yükleniyor…</Centered>
+        <Centered>
+          <Loader2 size={20} className="animate-spin" /> Yükleniyor…
+        </Centered>
       ) : error ? (
-        <Centered><AlertTriangle size={18} className="text-red-400" /> {error}</Centered>
+        <Centered>
+          <AlertTriangle size={18} className="text-red-400" /> {error}
+        </Centered>
       ) : activeLayouts.length === 0 ? (
         <Centered>
           <div className="text-center">
@@ -344,7 +489,11 @@ export default function KioskRuntime({ layoutType }: Props) {
             korunur) ve çapraz geçiş titremesiz olur.
           */}
           {activeLayouts.map((layout, i) => (
-            <ScreenLayer key={layout.id} layout={layout} visible={i === index} />
+            <ScreenLayer
+              key={layout.id}
+              layout={layout}
+              visible={i === index}
+            />
           ))}
         </ControlProvider>
       )}
@@ -355,7 +504,9 @@ export default function KioskRuntime({ layoutType }: Props) {
           <div
             key={`${index}-${intervalSec}`}
             className="h-full bg-cyan-500"
-            style={{ animation: `edge-kiosk-progress ${Math.max(2, intervalSec)}s linear forwards` }}
+            style={{
+              animation: `edge-kiosk-progress ${Math.max(2, intervalSec)}s linear forwards`,
+            }}
           />
         </div>
       )}
@@ -378,9 +529,18 @@ export default function KioskRuntime({ layoutType }: Props) {
 // ------------------------------------------------------------- alt bileşenler
 
 /** Tek bir ekranın widget katmanı. Görünmezken de monte kalır. */
-function ScreenLayer({ layout, visible }: { layout: ScadaLayout; visible: boolean }) {
+function ScreenLayer({
+  layout,
+  visible,
+}: {
+  layout: ScadaLayout;
+  visible: boolean;
+}) {
   // layout_json yalnızca içerik değiştiğinde yeniden çözülür.
-  const doc: LayoutDocument = useMemo(() => parseLayout(layout.layoutJson), [layout.layoutJson]);
+  const doc: LayoutDocument = useMemo(
+    () => parseLayout(layout.layoutJson),
+    [layout.layoutJson],
+  );
   const canvas = doc.canvas ?? {};
 
   return (
@@ -390,7 +550,9 @@ function ScreenLayer({ layout, visible }: { layout: ScadaLayout; visible: boolea
         opacity: visible ? 1 : 0,
         pointerEvents: visible ? "auto" : "none",
         background: canvas.background ?? "#0b1220",
-        backgroundImage: canvas.backgroundImage ? `url(${canvas.backgroundImage})` : undefined,
+        backgroundImage: canvas.backgroundImage
+          ? `url(${canvas.backgroundImage})`
+          : undefined,
         backgroundSize: "cover",
         backgroundPosition: "center",
       }}
@@ -405,9 +567,19 @@ function ScreenLayer({ layout, visible }: { layout: ScadaLayout; visible: boolea
             <div
               key={w.id}
               className="absolute"
-              style={{ left: w.x, top: w.y, width: w.w, height: w.h, zIndex: w.z ?? 0 }}
+              style={{
+                left: w.x,
+                top: w.y,
+                width: w.w,
+                height: w.h,
+                zIndex: w.z ?? 0,
+              }}
             >
-              {Component ? <Component widget={w} /> : <UnknownWidget type={w.type} />}
+              {Component ? (
+                <Component widget={w} />
+              ) : (
+                <UnknownWidget type={w.type} />
+              )}
             </div>
           );
         })}
@@ -416,8 +588,17 @@ function ScreenLayer({ layout, visible }: { layout: ScadaLayout; visible: boolea
 }
 
 function KioskSettings({
-  layouts, configs, mode, selectedIds, intervalSec,
-  onMode, onSelected, onInterval, onSave, onDeleteConfig, onClose,
+  layouts,
+  configs,
+  mode,
+  selectedIds,
+  intervalSec,
+  onMode,
+  onSelected,
+  onInterval,
+  onSave,
+  onDeleteConfig,
+  onClose,
 }: {
   layouts: ScadaLayout[];
   configs: KioskConfig[];
@@ -450,7 +631,9 @@ function KioskSettings({
     <div className="bg-slate-950/95 backdrop-blur border-b border-slate-800 px-4 py-3 space-y-3 max-h-[65vh] overflow-y-auto">
       <div className="flex items-center justify-between">
         <h3 className="text-xs font-semibold text-white">Görüntü Ayarları</h3>
-        <button onClick={onClose} className="text-slate-500 hover:text-white"><X size={14} /></button>
+        <button onClick={onClose} className="text-slate-500 hover:text-white">
+          <X size={14} />
+        </button>
       </div>
 
       {/* mod */}
@@ -462,10 +645,13 @@ function KioskSettings({
               key={m}
               onClick={() => {
                 onMode(m);
-                if (m === "single" && selectedIds.length > 1) onSelected([selectedIds[0]]);
+                if (m === "single" && selectedIds.length > 1)
+                  onSelected([selectedIds[0]]);
               }}
               className={`px-3 py-1 text-[11px] ${
-                mode === m ? "bg-cyan-600 text-white" : "bg-slate-900 text-slate-400 hover:text-slate-200"
+                mode === m
+                  ? "bg-cyan-600 text-white"
+                  : "bg-slate-900 text-slate-400 hover:text-slate-200"
               }`}
             >
               {m === "single" ? "Tek ekran" : "Karusel"}
@@ -484,7 +670,9 @@ function KioskSettings({
                 key={s}
                 onClick={() => onInterval(s)}
                 className={`px-2 py-1 rounded text-[11px] ${
-                  intervalSec === s ? "bg-cyan-600 text-white" : "bg-slate-900 text-slate-400 hover:text-slate-200"
+                  intervalSec === s
+                    ? "bg-cyan-600 text-white"
+                    : "bg-slate-900 text-slate-400 hover:text-slate-200"
                 }`}
               >
                 {s}s
@@ -496,7 +684,9 @@ function KioskSettings({
             min={2}
             max={3600}
             value={intervalSec}
-            onChange={(e) => onInterval(Math.max(2, Number(e.target.value) || 10))}
+            onChange={(e) =>
+              onInterval(Math.max(2, Number(e.target.value) || 10))
+            }
             className="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
           />
           <span className="text-[10px] text-slate-500">saniye</span>
@@ -508,7 +698,9 @@ function KioskSettings({
         <span className="text-[11px] text-slate-400">
           Ekranlar ({selectedIds.length} seçili)
           {mode === "carousel" && selectedIds.length < 2 && (
-            <span className="text-amber-400 ml-2">karusel için en az 2 ekran gerekir</span>
+            <span className="text-amber-400 ml-2">
+              karusel için en az 2 ekran gerekir
+            </span>
           )}
         </span>
         <div className="mt-1 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
@@ -536,7 +728,8 @@ function KioskSettings({
           })}
           {layouts.length === 0 && (
             <p className="text-[11px] text-slate-600 col-span-full">
-              Bu kategoride kayıtlı ekran yok — önce tasarımcıda ekran oluşturun.
+              Bu kategoride kayıtlı ekran yok — önce tasarımcıda ekran
+              oluşturun.
             </p>
           )}
         </div>
@@ -563,7 +756,9 @@ function KioskSettings({
           varsayılan yap
         </label>
         <button
-          onClick={() => profileName.trim() && onSave(profileName.trim(), makeDefault)}
+          onClick={() =>
+            profileName.trim() && onSave(profileName.trim(), makeDefault)
+          }
           disabled={!profileName.trim() || selectedIds.length === 0}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded text-[11px] bg-cyan-600 text-white hover:bg-cyan-500 disabled:opacity-40"
         >
@@ -579,11 +774,19 @@ function KioskSettings({
               key={c.id}
               className="flex items-center gap-1 px-2 py-1 rounded bg-slate-900 border border-slate-800 text-[10px] text-slate-300"
             >
-              {c.isDefault && "★ "}{c.name}
+              {c.isDefault && "★ "}
+              {c.name}
               <span className="text-slate-600">
-                ({c.mode === "carousel" ? `${c.layoutIds.length}×${c.rotationIntervalSeconds}s` : "tek"})
+                (
+                {c.mode === "carousel"
+                  ? `${c.layoutIds.length}×${c.rotationIntervalSeconds}s`
+                  : "tek"}
+                )
               </span>
-              <button onClick={() => onDeleteConfig(c.id)} className="text-slate-600 hover:text-red-400">
+              <button
+                onClick={() => onDeleteConfig(c.id)}
+                className="text-slate-600 hover:text-red-400"
+              >
                 <Trash2 size={10} />
               </button>
             </span>
@@ -595,16 +798,24 @@ function KioskSettings({
 }
 
 function IconBtn({
-  children, onClick, title, active,
+  children,
+  onClick,
+  title,
+  active,
 }: {
-  children: React.ReactNode; onClick: () => void; title: string; active?: boolean;
+  children: React.ReactNode;
+  onClick: () => void;
+  title: string;
+  active?: boolean;
 }) {
   return (
     <button
       title={title}
       onClick={onClick}
       className={`p-1.5 rounded border border-slate-700 ${
-        active ? "bg-cyan-600 text-white" : "bg-slate-900 text-slate-300 hover:bg-slate-800"
+        active
+          ? "bg-cyan-600 text-white"
+          : "bg-slate-900 text-slate-300 hover:bg-slate-800"
       }`}
     >
       {children}
@@ -621,9 +832,11 @@ function Centered({ children }: { children: React.ReactNode }) {
 }
 
 function Toast({
-  toast, onDone,
+  toast,
+  onDone,
 }: {
-  toast: { ok: boolean; msg: string }; onDone: () => void;
+  toast: { ok: boolean; msg: string };
+  onDone: () => void;
 }) {
   useEffect(() => {
     const t = setTimeout(onDone, 4000);

@@ -232,6 +232,7 @@ try
     builder.Services.AddSingleton<AlarmEvaluatorService>();
     builder.Services.AddSingleton<HistoryQueryService>();
     builder.Services.AddHostedService<AlarmEvaluatorBootstrap>();
+    builder.Services.AddHostedService<AlarmEscalationService>();
 
     // --- Hesaplanan (türetilmiş) etiket motoru ---
     builder.Services.AddSingleton<CalculatedTagEvaluator>();
@@ -274,8 +275,9 @@ try
     builder.Services.AddSingleton<IOeeEngine, OeeEngine>();
     builder.Services.AddSingleton<IEnergyEngine, EnergyEngine>();
 
-    // --- Excel içe/dışa aktarım servisi (ClosedXML) ---
+    // --- Excel ve CSV içe/dışa aktarım servisleri ---
     builder.Services.AddSingleton<ExcelService>();
+    builder.Services.AddSingleton<CsvService>();
 
     // --- Etiket keşif tarayıcısı ---
     builder.Services.AddSingleton<IDiscoveryScanner, DiscoveryScanner>();
@@ -370,8 +372,12 @@ try
     app.UseAuthorization();
 
     // --- Güvenlik ara katmanları ---
+    app.UseSecurityHeaders();    // HSTS, CSP, X-Frame-Options, X-Content-Type-Options
     app.UseRateLimiting();       // IP tabanlı rate limiting (429)
-    app.UseJwtAuth();            // JWT Bearer token doğrulama (özel middleware)
+    app.UseJwtAuth();            // JWT Bearer token doğrulama + RBAC (özel middleware)
+
+    // --- Sağlık denetimi uç noktaları (K8s / Docker healthcheck) ---
+    app.MapHealthChecks();
 
     // --- Yönetim/izleme API uç noktaları ---
     app.MapEdgeGatewayApi();

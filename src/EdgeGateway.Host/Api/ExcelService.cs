@@ -1,6 +1,6 @@
 using ClosedXML.Excel;
+using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
-using EdgeGateway.Infrastructure.Sqlite;
 using Microsoft.Extensions.Logging;
 
 namespace EdgeGateway.Host.Api;
@@ -11,10 +11,10 @@ namespace EdgeGateway.Host.Api;
 /// </summary>
 public sealed class ExcelService
 {
-    private readonly SqliteTagRepository _tagRepository;
+    private readonly ITagRepository _tagRepository;
     private readonly ILogger<ExcelService> _logger;
 
-    public ExcelService(SqliteTagRepository tagRepository, ILogger<ExcelService> logger)
+    public ExcelService(ITagRepository tagRepository, ILogger<ExcelService> logger)
     {
         _tagRepository = tagRepository;
         _logger = logger;

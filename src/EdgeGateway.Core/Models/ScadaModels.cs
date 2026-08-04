@@ -151,6 +151,15 @@ public sealed class ScadaAlarmEvent
     public DateTimeOffset? ClearedAt { get; set; }
     public DateTimeOffset? AcknowledgedAt { get; set; }
     public string? AcknowledgedBy { get; set; }
+
+    /// <summary>Zamana bağlı eskalasyon uygulanmış mı?</summary>
+    public bool Escalated { get; set; }
+
+    /// <summary>Son eskalasyon tetiklenme zamanı.</summary>
+    public DateTimeOffset? EscalatedAt { get; set; }
+
+    /// <summary>Kaç kez eskalasyon tetiklendi (Critical alarm tekrar bildirim).</summary>
+    public int EscalationCount { get; set; }
 }
 
 /// <summary>

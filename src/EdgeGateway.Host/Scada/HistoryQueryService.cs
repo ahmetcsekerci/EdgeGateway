@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Infrastructure.Sqlite;
 
@@ -85,6 +86,68 @@ public sealed class HistoryQueryService
         }
 
         return series;
+    }
+
+    /// <summary>
+    /// Exports raw telemetry data for the requested tags and time range as a CSV byte array.
+    /// No LTTB downsampling — returns all raw rows up to MaxRawRows per tag.
+    /// Columns: TagId, Timestamp (ISO 8601), Value, Quality
+    /// </summary>
+    public async Task<byte[]> ExportRawHistoryCsvAsync(
+        string[] tagIds,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        CancellationToken ct = default)
+    {
+        var sb = new StringBuilder();
+        sb.Append('\uFEFF'); // BOM
+        sb.AppendLine("TagId,Timestamp,Value,Quality");
+
+        foreach (var tagId in tagIds)
+        {
+            using var conn = _db.CreateConnection();
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"""
+                SELECT Timestamp, Value, Quality
+                FROM SensorData
+                WHERE TagId = @TagId AND Timestamp >= @From AND Timestamp <= @To
+                ORDER BY Timestamp ASC
+                LIMIT {MaxRawRows}
+                """;
+            cmd.Parameters.AddWithValue("@TagId", tagId);
+            cmd.Parameters.AddWithValue("@From", from.ToString("O", CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("@To", to.ToString("O", CultureInfo.InvariantCulture));
+
+            using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var timestamp = DateTimeOffset.Parse(
+                    reader.GetString(0), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                var value = reader.GetDouble(1);
+                var quality = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+
+                // Escape CSV fields properly
+                sb.Append(EscapeCsvField(tagId)).Append(',');
+                sb.Append(EscapeCsvField(timestamp.ToString("O"))).Append(',');
+                sb.Append(value.ToString("G", CultureInfo.InvariantCulture)).Append(',');
+                sb.AppendLine(EscapeCsvField(quality));
+            }
+        }
+
+        _logger.LogInformation(
+            "Raw history CSV exported: {TagCount} tags, {From}..{To}",
+            tagIds.Length, from, to);
+
+        return Encoding.UTF8.GetBytes(sb.ToString());
+    }
+
+    private static string EscapeCsvField(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        var needsQuoting = value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r');
+        if (needsQuoting) return $"\"{value.Replace("\"", "\"\"")}\"";
+        return value;
     }
 }
 
