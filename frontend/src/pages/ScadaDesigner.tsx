@@ -1,0 +1,425 @@
+// =====================================================
+// EdgeGateway — SCADA / HMI tasarım stüdyosu
+//
+// Tek sayfa hem SCADA süreç ekranlarını hem yönetici panolarını yönetir:
+//   • Üst çubuk: ekran tipi sekmeleri + düzen seçici + Tasarım/Çalışma modu
+//   • Sol: bileşen paleti (yalnızca tasarım modunda)
+//   • Orta: sürükle-bırak tuvali
+//   • Sağ: özellik/bağlama denetçisi (yalnızca tasarım modunda)
+// =====================================================
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Save, Plus, Copy, Trash2, Star, Play, Pencil, Loader2, AlertTriangle, Check,
+} from "lucide-react";
+import {
+  LAYOUT_TYPES, type LayoutType, type ScadaLayout,
+  getLayouts, saveLayout, deleteLayout, setDefaultLayout,
+} from "@/api/scada";
+import { getTags } from "@/api/client";
+import type { TagDefinition } from "@/api/types";
+import DesignerCanvas from "@/components/designer/Canvas";
+import Palette from "@/components/designer/Palette";
+import Inspector from "@/components/designer/Inspector";
+import {
+  createWidget, parseLayout, serializeLayout,
+  type CanvasSettings, type WidgetModel, type WidgetType,
+} from "@/components/scada-widgets/types";
+
+export default function ScadaDesigner() {
+  const [layoutType, setLayoutType] = useState<LayoutType>(LAYOUT_TYPES.ScadaProcess);
+  const [layouts, setLayouts] = useState<ScadaLayout[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+
+  const [widgets, setWidgets] = useState<WidgetModel[]>([]);
+  const [canvas, setCanvas] = useState<CanvasSettings>({});
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const [designMode, setDesignMode] = useState(true);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+
+  const [tags, setTags] = useState<TagDefinition[]>([]);
+
+  // Düzen değiştirilirken "dirty" bayrağının tetiklenmesini engellemek için.
+  const loadingLayoutRef = useRef(false);
+
+  // ---------------------------------------------------------------- yükleme
+
+  const loadLayouts = useCallback(
+    async (type: LayoutType, preferId?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const list = await getLayouts(type);
+        setLayouts(list);
+
+        const next =
+          list.find((l) => l.id === preferId) ??
+          list.find((l) => l.isDefault) ??
+          list[0];
+
+        if (next) {
+          openLayout(next);
+        } else {
+          loadingLayoutRef.current = true;
+          setActiveId(null);
+          setWidgets([]);
+          setCanvas({});
+          setDirty(false);
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Düzenler yüklenemedi");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  const openLayout = (layout: ScadaLayout) => {
+    loadingLayoutRef.current = true;
+    const doc = parseLayout(layout.layoutJson);
+    setActiveId(layout.id);
+    setWidgets(doc.widgets);
+    setCanvas(doc.canvas ?? {});
+    setSelectedId(null);
+    setDirty(false);
+  };
+
+  useEffect(() => {
+    loadLayouts(layoutType);
+  }, [layoutType, loadLayouts]);
+
+  useEffect(() => {
+    getTags()
+      .then(setTags)
+      .catch(() => setTags([]));
+  }, []);
+
+  // Düzen yüklendikten sonraki ilk değişimde dirty bayrağını serbest bırak.
+  useEffect(() => {
+    if (loadingLayoutRef.current) {
+      loadingLayoutRef.current = false;
+      return;
+    }
+    setDirty(true);
+  }, [widgets, canvas]);
+
+  // -------------------------------------------------------------- eylemler
+
+  const activeLayout = layouts.find((l) => l.id === activeId) ?? null;
+  const selectedWidget = useMemo(
+    () => widgets.find((w) => w.id === selectedId) ?? null,
+    [widgets, selectedId],
+  );
+
+  const maxZ = widgets.reduce((m, w) => Math.max(m, w.z ?? 0), 0);
+
+  /**
+   * Palete tıklayarak eklenen bileşenler basamaklandırılır; aksi halde hepsi
+   * aynı noktaya yığılıp birbirini gizler. Sürükle-bırakta konum imleçten gelir.
+   */
+  const addWidget = (type: WidgetType, x?: number, y?: number) => {
+    let px = x;
+    let py = y;
+
+    if (px == null || py == null) {
+      const step = 28;
+      const perRow = 6;
+      const i = widgets.length;
+      px = 60 + (i % perRow) * step;
+      py = 60 + Math.floor(i / perRow) * step;
+
+      // Boş bir yer bul: aynı konumda bileşen varsa kaydır.
+      let guard = 0;
+      while (widgets.some((w) => w.x === px && w.y === py) && guard++ < 50) {
+        px += step;
+        py += step;
+      }
+    }
+
+    const w = createWidget(type, px, py, maxZ + 1);
+    setWidgets((prev) => [...prev, w]);
+    setSelectedId(w.id);
+  };
+
+  const updateWidget = (updated: WidgetModel) =>
+    setWidgets((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+
+  const deleteSelected = () => {
+    if (!selectedId) return;
+    setWidgets((prev) => prev.filter((w) => w.id !== selectedId));
+    setSelectedId(null);
+  };
+
+  const duplicateSelected = () => {
+    if (!selectedWidget) return;
+    const copy: WidgetModel = {
+      ...structuredClone(selectedWidget),
+      id: `w_${Math.random().toString(36).slice(2, 10)}`,
+      x: selectedWidget.x + 20,
+      y: selectedWidget.y + 20,
+      z: maxZ + 1,
+    };
+    setWidgets((prev) => [...prev, copy]);
+    setSelectedId(copy.id);
+  };
+
+  const layerSelected = (direction: "front" | "back") => {
+    if (!selectedWidget) return;
+    const minZ = widgets.reduce((m, w) => Math.min(m, w.z ?? 0), 0);
+    updateWidget({
+      ...selectedWidget,
+      z: direction === "front" ? maxZ + 1 : minZ - 1,
+    });
+  };
+
+  const handleSave = async () => {
+    if (!activeLayout) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await saveLayout({
+        ...activeLayout,
+        layoutJson: serializeLayout({ widgets, canvas }),
+      });
+      setLayouts((prev) => prev.map((l) => (l.id === saved.id ? saved : l)));
+      loadingLayoutRef.current = true;
+      setDirty(false);
+      setSavedAt(new Date().toLocaleTimeString());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Kaydedilemedi");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleNew = async () => {
+    const name = window.prompt(
+      layoutType === LAYOUT_TYPES.ScadaProcess
+        ? "Yeni süreç ekranı adı:"
+        : "Yeni pano adı:",
+      layoutType === LAYOUT_TYPES.ScadaProcess ? "New Process Screen" : "New Dashboard",
+    );
+    if (!name?.trim()) return;
+
+    try {
+      const created = await saveLayout({
+        name: name.trim(),
+        type: layoutType,
+        isDefault: layouts.length === 0,
+        layoutJson: serializeLayout({ widgets: [], canvas: {} }),
+      });
+      await loadLayouts(layoutType, created.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Ekran oluşturulamadı");
+    }
+  };
+
+  const handleDuplicateLayout = async () => {
+    if (!activeLayout) return;
+    try {
+      const created = await saveLayout({
+        name: `${activeLayout.name} (copy)`,
+        type: activeLayout.type,
+        isDefault: false,
+        layoutJson: serializeLayout({ widgets, canvas }),
+      });
+      await loadLayouts(layoutType, created.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Kopyalanamadı");
+    }
+  };
+
+  const handleDeleteLayout = async () => {
+    if (!activeLayout) return;
+    if (!window.confirm(`"${activeLayout.name}" ekranı silinsin mi?`)) return;
+    try {
+      await deleteLayout(activeLayout.id);
+      await loadLayouts(layoutType);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Silinemedi");
+    }
+  };
+
+  const handleSetDefault = async () => {
+    if (!activeLayout) return;
+    try {
+      await setDefaultLayout(activeLayout.id);
+      await loadLayouts(layoutType, activeLayout.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Varsayılan yapılamadı");
+    }
+  };
+
+  // ---------------------------------------------------------------- render
+
+  return (
+    <div className="flex flex-col h-[calc(100vh-8rem)] min-h-[520px]">
+      {/* ---------- üst çubuk ---------- */}
+      <div className="flex items-center gap-2 flex-wrap px-1 pb-2 border-b border-slate-800">
+        {/* ekran tipi */}
+        <div className="flex rounded-md overflow-hidden border border-slate-700">
+          {(
+            [
+              [LAYOUT_TYPES.ScadaProcess, "SCADA Process"],
+              [LAYOUT_TYPES.ExecutiveDashboard, "Executive"],
+            ] as const
+          ).map(([type, label]) => (
+            <button
+              key={type}
+              onClick={() => setLayoutType(type)}
+              className={`px-3 py-1.5 text-xs font-medium transition-colors ${
+                layoutType === type
+                  ? "bg-cyan-600 text-white"
+                  : "bg-slate-900 text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* düzen seçici */}
+        <select
+          value={activeId ?? ""}
+          onChange={(e) => {
+            const l = layouts.find((x) => x.id === e.target.value);
+            if (l) openLayout(l);
+          }}
+          className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs text-slate-200 min-w-[160px]"
+        >
+          {layouts.length === 0 && <option value="">— ekran yok —</option>}
+          {layouts.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.isDefault ? "★ " : ""}
+              {l.name}
+            </option>
+          ))}
+        </select>
+
+        <ToolBtn onClick={handleNew} title="Yeni ekran"><Plus size={13} /></ToolBtn>
+        <ToolBtn onClick={handleDuplicateLayout} title="Ekranı çoğalt" disabled={!activeLayout}><Copy size={13} /></ToolBtn>
+        <ToolBtn onClick={handleSetDefault} title="Varsayılan yap" disabled={!activeLayout || activeLayout.isDefault}><Star size={13} /></ToolBtn>
+        <ToolBtn onClick={handleDeleteLayout} title="Ekranı sil" disabled={!activeLayout} danger><Trash2 size={13} /></ToolBtn>
+
+        <div className="flex-1" />
+
+        {dirty && <span className="text-[10px] text-amber-400">kaydedilmemiş değişiklik</span>}
+        {!dirty && savedAt && (
+          <span className="text-[10px] text-emerald-400 flex items-center gap-1">
+            <Check size={11} /> {savedAt}
+          </span>
+        )}
+
+        {/* mod anahtarı */}
+        <div className="flex rounded-md overflow-hidden border border-slate-700">
+          <button
+            onClick={() => setDesignMode(true)}
+            className={`px-3 py-1.5 text-xs flex items-center gap-1.5 ${
+              designMode ? "bg-cyan-600 text-white" : "bg-slate-900 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <Pencil size={12} /> Design
+          </button>
+          <button
+            onClick={() => { setDesignMode(false); setSelectedId(null); }}
+            className={`px-3 py-1.5 text-xs flex items-center gap-1.5 ${
+              !designMode ? "bg-emerald-600 text-white" : "bg-slate-900 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <Play size={12} /> Runtime
+          </button>
+        </div>
+
+        <button
+          onClick={handleSave}
+          disabled={!activeLayout || saving || !dirty}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-cyan-600 text-white hover:bg-cyan-500 disabled:opacity-40"
+        >
+          {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+          Save
+        </button>
+      </div>
+
+      {error && (
+        <div className="mx-1 mt-2 px-3 py-1.5 rounded bg-red-900/40 border border-red-800 text-red-300 text-xs flex items-center gap-2">
+          <AlertTriangle size={13} /> {error}
+        </div>
+      )}
+
+      {/* ---------- gövde ---------- */}
+      <div className="flex-1 min-h-0 flex mt-2 border border-slate-800 rounded-lg overflow-hidden">
+        {designMode && <Palette layoutType={layoutType} onAdd={(t) => addWidget(t)} />}
+
+        <div className="flex-1 min-w-0 relative">
+          {loading ? (
+            <div className="absolute inset-0 flex items-center justify-center text-slate-500 gap-2 text-sm">
+              <Loader2 size={16} className="animate-spin" /> Yükleniyor…
+            </div>
+          ) : !activeLayout ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
+              <p className="text-slate-400 text-sm">
+                Bu kategoride henüz ekran yok.
+              </p>
+              <button
+                onClick={handleNew}
+                className="flex items-center gap-1.5 px-4 py-2 rounded text-xs bg-cyan-600 text-white hover:bg-cyan-500"
+              >
+                <Plus size={13} /> İlk ekranı oluştur
+              </button>
+            </div>
+          ) : (
+            <DesignerCanvas
+              widgets={widgets}
+              canvas={canvas}
+              designMode={designMode}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              onChange={setWidgets}
+              onDropWidget={(type, x, y) => addWidget(type as WidgetType, x, y)}
+            />
+          )}
+        </div>
+
+        {designMode && (
+          <Inspector
+            widget={selectedWidget}
+            tags={tags}
+            onChange={updateWidget}
+            onDelete={deleteSelected}
+            onDuplicate={duplicateSelected}
+            onLayer={layerSelected}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ToolBtn({
+  children, onClick, title, disabled, danger,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  title: string;
+  disabled?: boolean;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      title={title}
+      onClick={onClick}
+      disabled={disabled}
+      className={`p-1.5 rounded border border-slate-700 bg-slate-900 disabled:opacity-30 ${
+        danger ? "text-red-400 hover:bg-red-950" : "text-slate-300 hover:bg-slate-800"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}

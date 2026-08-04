@@ -2,7 +2,7 @@
 // EdgeGateway — Tag Discovery Scanner Modal (Wizard)
 // =====================================================
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   discoverTags,
   getDiscoveryProgress,
@@ -47,6 +47,38 @@ const ADAPTER_OPTIONS = [
   },
 ] as const;
 
+// --------------- Input Normalization ---------------
+
+/** Map UI-friendly protocol names to backend adapterType values. */
+function normalizeAdapterType(uiType: string): string {
+  const map: Record<string, string> = {
+    "OPC-UA": "opcua",
+    Modbus: "modbus",
+    MQTT: "mqtt",
+  };
+  return map[uiType] ?? uiType.toLowerCase();
+}
+
+/** Auto-prepend protocol scheme (e.g., "opc.tcp://") for OPC UA endpoints,
+ *  so users can type "opc-plc:50000" without the full URL. */
+function normalizeConnectionString(adapterType: string, raw: string): string {
+  if (!raw) return raw;
+
+  // Already a full URL — pass through unchanged
+  if (raw.includes("://")) return raw;
+
+  // Strip any whitespace the user might have accidentally added
+  const trimmed = raw.trim();
+
+  // OPC UA: auto-prepend opc.tcp://
+  if (adapterType === "OPC-UA") {
+    return `opc.tcp://${trimmed}`;
+  }
+
+  // Modbus & MQTT pass through as-is (host:port)
+  return trimmed;
+}
+
 // --------------- Component ---------------
 interface Props {
   open: boolean;
@@ -70,12 +102,29 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
   // Step 3 — discovered tags & selection
   const [discoveredTags, setDiscoveredTags] = useState<TagDefinition[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [tagFilter, setTagFilter] = useState("");
   const [importing, setImporting] = useState(false);
+
+  // Filtrelenmiş görünüm — bir OPC UA sunucusu yüzlerce düğüm döndürebilir.
+  const visibleTags = useMemo(() => {
+    const q = tagFilter.trim().toLowerCase();
+    if (!q) return discoveredTags;
+    return discoveredTags.filter(
+      (t) =>
+        t.tagId.toLowerCase().includes(q) ||
+        (t.name ?? "").toLowerCase().includes(q),
+    );
+  }, [discoveredTags, tagFilter]);
+
+  const allVisibleSelected =
+    visibleTags.length > 0 && visibleTags.every((t) => selectedIds.has(t.tagId));
 
   // Step 4 — result
   const [importResult, setImportResult] = useState<{
     imported: number;
     failed: number;
+    subscribed: number;
+    error?: string;
   } | null>(null);
 
   // ---------- Reset on close/open ----------
@@ -85,6 +134,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
     setScanError(null);
     setDiscoveredTags([]);
     setSelectedIds(new Set());
+    setTagFilter("");
     setImportResult(null);
     if (pollingRef.current) clearInterval(pollingRef.current);
   }, []);
@@ -101,55 +151,59 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
   }, []);
 
   // ---------- Step 1 → 2: Start discovery ----------
+  //
+  // Backend /api/tags/discover SENKRONDUR: tarama bitince sonucu döndürür.
+  // Bu yüzden tek bir POST atılır ve istek uçuştayken ilerleme uç noktası
+  // yalnızca GÖRSEL geri bildirim için yoklanır. (Önceki sürüm tarama bitince
+  // ikinci bir POST atarak taramayı baştan çalıştırıyordu.)
   const startDiscovery = async () => {
     setScanError(null);
     setProgress(null);
     setDiscoveredTags([]);
+    setSelectedIds(new Set());
+    setTagFilter("");
     setStep("scanning");
 
-    try {
-      // Kick off the async discovery
-      const initial = await discoverTags({
-        adapterType,
-        connectionString: connectionString || undefined,
-      });
-      setProgress(initial.progress);
-      setDiscoveredTags(initial.tags);
+    // Normalize input before sending to backend
+    const normalizedType = normalizeAdapterType(adapterType);
+    const normalizedConnection = normalizeConnectionString(
+      adapterType,
+      connectionString,
+    );
 
-      if (!initial.progress.isScanning) {
-        // Already complete (small network)
-        stopPolling();
-        setStep("review");
-        return;
+    // Canlı ilerleme göstergesi (tarama sürerken).
+    pollingRef.current = setInterval(async () => {
+      try {
+        setProgress(await getDiscoveryProgress());
+      } catch (err) {
+        // İlerleme yoklaması kritik değil — taramayı bozmasın.
+        console.debug("Discovery progress poll failed:", err);
+      }
+    }, 1000);
+
+    try {
+      const result = await discoverTags({
+        adapterType: normalizedType,
+        connectionString: normalizedConnection || undefined,
+      });
+
+      stopPolling();
+      setProgress(result.progress);
+      setDiscoveredTags(result.tags);
+
+      // Sunucu taradı ama hiçbir şey bulamadıysa NEDENİNİ göster.
+      if (result.tags.length === 0 && result.progress?.errorMessage) {
+        setScanError(result.progress.errorMessage);
       }
 
-      // Start polling for progress
-      pollingRef.current = setInterval(async () => {
-        try {
-          const p = await getDiscoveryProgress();
-          setProgress(p);
-
-          if (!p.isScanning) {
-            // Poll once more for final tags
-            stopPolling();
-
-            // Fetch final discovered tags
-            const final = await discoverTags({
-              adapterType,
-              connectionString: connectionString || undefined,
-            });
-            setDiscoveredTags(final.tags);
-            setStep("review");
-          }
-        } catch {
-          // keep polling silently
-        }
-      }, 1500);
+      setStep("review");
     } catch (err) {
+      console.error("Discovery API Error:", err);
       stopPolling();
       setScanError(
         err instanceof Error ? err.message : "Discovery request failed",
       );
+      // "scanning" adımında kal ki hata mesajı ve "Back" düğmesi görünsün.
     }
   };
 
@@ -170,13 +224,17 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
       const result = await importDiscoveredTags(tagsToImport);
       setImportResult({
         imported: result.imported,
-        failed: tagsToImport.length - result.imported,
+        failed: Math.max(0, tagsToImport.length - result.imported),
+        subscribed: result.subscribed,
       });
       setStep("done");
     } catch (err) {
+      console.error("Tag import failed:", err);
       setImportResult({
         imported: 0,
         failed: tagsToImport.length,
+        subscribed: 0,
+        error: err instanceof Error ? err.message : "Import request failed",
       });
       setStep("done");
     } finally {
@@ -194,12 +252,17 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
     });
   };
 
-  const toggleAll = () => {
-    if (selectedIds.size === discoveredTags.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(discoveredTags.map((t) => t.tagId)));
-    }
+  /** Yalnızca görünen (filtrelenmiş) etiketleri toplu seçer/kaldırır. */
+  const toggleAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const t of visibleTags) next.delete(t.tagId);
+      } else {
+        for (const t of visibleTags) next.add(t.tagId);
+      }
+      return next;
+    });
   };
 
   // ---------- Not open → nothing ----------
@@ -405,6 +468,27 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
               <p className="text-gray-400 text-sm">
                 No tags were discovered on the {adapterType} network.
               </p>
+
+              {/* Sunucunun bildirdiği gerçek hata — teşhis için kritik. */}
+              {scanError && (
+                <p className="text-red-300 text-xs font-mono px-4 break-words">
+                  {scanError}
+                </p>
+              )}
+
+              <p className="text-gray-600 text-xs font-mono">
+                {normalizeAdapterType(adapterType)} ·{" "}
+                {normalizeConnectionString(adapterType, connectionString) ||
+                  "(default endpoint)"}
+              </p>
+
+              {progress && (
+                <p className="text-gray-600 text-xs">
+                  {progress.totalScanned} nodes scanned · {progress.errors}{" "}
+                  errors
+                </p>
+              )}
+
               <button
                 onClick={() => setStep("select")}
                 className="text-industrial-400 text-sm underline hover:text-industrial-300"
@@ -416,37 +500,66 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
 
           {step === "review" && discoveredTags.length > 0 && (
             <>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
                 <p className="text-sm text-gray-300">
                   Found{" "}
                   <span className="text-industrial-400 font-semibold">
                     {discoveredTags.length}
                   </span>{" "}
-                  tags. Select the tags you want to import.
+                  tags
+                  {tagFilter && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <span className="text-industrial-400 font-semibold">
+                        {visibleTags.length}
+                      </span>{" "}
+                      shown
+                    </>
+                  )}
+                  . Select the tags you want to import.
                 </p>
                 <button
-                  onClick={toggleAll}
-                  className="text-xs text-industrial-400 hover:text-industrial-300 underline"
+                  onClick={toggleAllVisible}
+                  className="text-xs text-industrial-400 hover:text-industrial-300 underline shrink-0"
                 >
-                  {selectedIds.size === discoveredTags.length
-                    ? "Deselect All"
-                    : "Select All"}
+                  {allVisibleSelected ? "Deselect All" : "Select All"}
+                  {tagFilter ? " (filtered)" : ""}
                 </button>
               </div>
 
-              {/* Tag table */}
-              <div className="border border-gray-700 rounded-lg overflow-hidden max-h-64 overflow-y-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-gray-950 text-gray-400 sticky top-0">
+              {/* Filter — 500+ düğüm dönebilir; aranmadan seçim yapmak pratik değil. */}
+              <div className="relative">
+                <Search
+                  size={13}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500"
+                />
+                <input
+                  type="text"
+                  value={tagFilter}
+                  onChange={(e) => setTagFilter(e.target.value)}
+                  placeholder="Filter by name or node id (e.g. FastUInt, Boiler)…"
+                  className="w-full pl-8 pr-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-xs text-gray-200 placeholder-gray-600 focus:outline-none focus:border-industrial-600"
+                />
+              </div>
+
+              {/* Tag table.
+                  table-fixed + break-all ZORUNLU: OPC UA NodeId'leri çok uzun
+                  olabilir (opc-plc'de özel karakterli bir düğüm var) ve sabit
+                  yerleşim olmadan tablo ~29000px genişleyip Name/Type
+                  sütunlarını ekranın dışına itiyordu. */}
+              <div className="border border-gray-700 rounded-lg max-h-64 overflow-y-auto overflow-x-hidden">
+                <table className="w-full table-fixed text-xs">
+                  <thead className="bg-gray-950 text-gray-400 sticky top-0 z-10">
                     <tr>
-                      <th className="px-3 py-2 w-8 text-center">✓</th>
-                      <th className="px-3 py-2 text-left">Tag ID</th>
-                      <th className="px-3 py-2 text-left">Name</th>
-                      <th className="px-3 py-2 text-left">Type</th>
+                      <th className="px-2 py-2 w-8 text-center">✓</th>
+                      <th className="px-2 py-2 text-left w-[45%]">Tag ID</th>
+                      <th className="px-2 py-2 text-left w-[35%]">Name</th>
+                      <th className="px-2 py-2 text-left w-[15%]">Type</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800">
-                    {discoveredTags.map((t) => (
+                    {visibleTags.map((t) => (
                       <tr
                         key={t.tagId}
                         className={`hover:bg-gray-800/40 cursor-pointer ${
@@ -454,27 +567,40 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
                         }`}
                         onClick={() => toggleSelect(t.tagId)}
                       >
-                        <td className="px-3 py-2 text-center">
+                        <td className="px-2 py-2 text-center align-top">
                           <input
                             type="checkbox"
                             checked={selectedIds.has(t.tagId)}
                             onChange={() => toggleSelect(t.tagId)}
+                            onClick={(e) => e.stopPropagation()}
                             className="rounded bg-gray-800 border-gray-600 accent-industrial-500"
                           />
                         </td>
-                        <td className="px-3 py-2 text-gray-200 font-mono">
+                        <td
+                          className="px-2 py-2 text-gray-200 font-mono break-all align-top"
+                          title={t.tagId}
+                        >
                           {t.tagId}
                         </td>
-                        <td className="px-3 py-2 text-gray-400">
-                          {t.tagName || "—"}
+                        <td
+                          className="px-2 py-2 text-gray-300 break-all align-top"
+                          title={t.name}
+                        >
+                          {t.name || "—"}
                         </td>
-                        <td className="px-3 py-2 text-gray-500">
+                        <td className="px-2 py-2 text-gray-500 align-top">
                           {t.dataType}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+
+                {visibleTags.length === 0 && (
+                  <div className="px-3 py-6 text-center text-gray-500 text-xs">
+                    No discovered tags match “{tagFilter}”.
+                  </div>
+                )}
               </div>
 
               {/* Action buttons */}
@@ -506,10 +632,16 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
           {/* ===================== STEP 4: Done ===================== */}
           {step === "done" && importResult && (
             <div className="text-center py-6 space-y-4">
-              <CheckCircle size={44} className="mx-auto text-green-400" />
+              {importResult.imported > 0 ? (
+                <CheckCircle size={44} className="mx-auto text-green-400" />
+              ) : (
+                <AlertTriangle size={44} className="mx-auto text-red-400" />
+              )}
               <div>
                 <p className="text-lg font-semibold text-white">
-                  Import Complete
+                  {importResult.imported > 0
+                    ? "Import Complete"
+                    : "Import Failed"}
                 </p>
                 <p className="text-sm text-gray-400 mt-1">
                   {importResult.imported} tag
@@ -518,6 +650,18 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
                     ? `, ${importResult.failed} failed`
                     : ""}
                 </p>
+                {importResult.imported > 0 && (
+                  <p className="text-xs text-industrial-400 mt-1">
+                    {importResult.subscribed} tag
+                    {importResult.subscribed !== 1 ? "s" : ""} now subscribed on
+                    the live pipeline
+                  </p>
+                )}
+                {importResult.error && (
+                  <p className="text-xs text-red-300 font-mono mt-2 px-4 break-words">
+                    {importResult.error}
+                  </p>
+                )}
               </div>
               <button
                 onClick={() => {

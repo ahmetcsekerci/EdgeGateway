@@ -1,0 +1,181 @@
+namespace EdgeGateway.Core.Models;
+
+/// <summary>Ekran tipleri: operatör süreç ekranı veya yönetici panosu.</summary>
+public static class LayoutTypes
+{
+    public const string ScadaProcess = "scada_process";
+    public const string ExecutiveDashboard = "executive_dashboard";
+
+    public static bool IsValid(string? value) =>
+        value is ScadaProcess or ExecutiveDashboard;
+}
+
+/// <summary>Alarm önem dereceleri.</summary>
+public static class AlarmSeverities
+{
+    public const string Info = "Info";
+    public const string Warning = "Warning";
+    public const string Critical = "Critical";
+
+    public static bool IsValid(string? value) =>
+        value is Info or Warning or Critical;
+
+    /// <summary>Sıralama için sayısal ağırlık (yüksek = daha kritik).</summary>
+    public static int Rank(string? severity) => severity switch
+    {
+        Critical => 3,
+        Warning => 2,
+        Info => 1,
+        _ => 0
+    };
+}
+
+/// <summary>Alarm koşul tipleri (ISA-18.2 tarzı seviye alarmları).</summary>
+public static class AlarmTypes
+{
+    public const string HighHigh = "HighHigh";
+    public const string High = "High";
+    public const string Low = "Low";
+    public const string LowLow = "LowLow";
+    public const string DigitalMatch = "DigitalMatch";
+
+    public static bool IsValid(string? value) =>
+        value is HighHigh or High or Low or LowLow or DigitalMatch;
+}
+
+/// <summary>
+/// Alarm yaşam döngüsü durumları.
+/// Aktif/temizlenmiş × onaylanmış/onaylanmamış dört durumu kapsar.
+/// </summary>
+public static class AlarmStates
+{
+    public const string ActiveUnack = "ActiveUnack";
+    public const string ActiveAck = "ActiveAck";
+    public const string ClearedUnack = "ClearedUnack";
+    public const string ClearedAck = "ClearedAck";
+
+    /// <summary>Alarm hâlâ devam ediyor mu?</summary>
+    public static bool IsActive(string? state) =>
+        state is ActiveUnack or ActiveAck;
+
+    /// <summary>Operatör onayı bekliyor mu? (Alarm bandında gösterilir.)</summary>
+    public static bool IsUnacknowledged(string? state) =>
+        state is ActiveUnack or ClearedUnack;
+}
+
+/// <summary>
+/// Kaydedilmiş bir SCADA süreç ekranı veya yönetici panosu.
+/// <see cref="LayoutJson"/> tasarımcı tarafından üretilen widget dizisini taşır;
+/// backend içeriği yorumlamaz (şema ön yüzde evrilebilir).
+/// </summary>
+public sealed class ScadaLayout
+{
+    /// <summary>GUID (metin).</summary>
+    public string Id { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary><see cref="LayoutTypes"/> değerlerinden biri.</summary>
+    public string Type { get; set; } = LayoutTypes.ScadaProcess;
+
+    /// <summary>Bu tip için açılışta gösterilecek varsayılan ekran.</summary>
+    public bool IsDefault { get; set; }
+
+    /// <summary>Widget dizisi (JSON). Ön yüz tasarımcısı üretir/tüketir.</summary>
+    public string LayoutJson { get; set; } = "[]";
+
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// SCADA alarm kuralı: bir etiketi belirli bir eşiğe göre izler.
+/// </summary>
+public sealed class ScadaAlarmRule
+{
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>İzlenen etiketin TagId'si.</summary>
+    public string TagId { get; set; } = string.Empty;
+
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary><see cref="AlarmSeverities"/>.</summary>
+    public string Severity { get; set; } = AlarmSeverities.Warning;
+
+    /// <summary><see cref="AlarmTypes"/>.</summary>
+    public string AlarmType { get; set; } = AlarmTypes.High;
+
+    /// <summary>Eşik değeri. DigitalMatch için eşleşecek değer (örn. 1).</summary>
+    public double ThresholdValue { get; set; }
+
+    /// <summary>
+    /// Ölü bant. Alarmın temizlenmesi için değerin eşiği bu kadar aşması gerekir;
+    /// eşik civarında salınan sinyallerde alarm yağmurunu (chattering) engeller.
+    /// </summary>
+    public double Deadband { get; set; }
+
+    public bool IsEnabled { get; set; } = true;
+
+    /// <summary>Tetiklendiğinde e-posta gönderilsin mi?</summary>
+    public bool NotifyEmail { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// Tetiklenmiş bir alarm olayı ve yaşam döngüsü durumu.
+/// Kural bilgileri (ad, önem, tip) olay anında kopyalanır; kural sonradan
+/// değişse veya silinse bile geçmiş kayıt anlamlı kalır.
+/// </summary>
+public sealed class ScadaAlarmEvent
+{
+    public long Id { get; set; }
+
+    public string RuleId { get; set; } = string.Empty;
+    public string TagId { get; set; } = string.Empty;
+
+    /// <summary>Olay anındaki kural adı (denormalize).</summary>
+    public string RuleName { get; set; } = string.Empty;
+
+    public string Severity { get; set; } = AlarmSeverities.Warning;
+    public string AlarmType { get; set; } = AlarmTypes.High;
+
+    /// <summary><see cref="AlarmStates"/>.</summary>
+    public string State { get; set; } = AlarmStates.ActiveUnack;
+
+    public double ValueAtTrigger { get; set; }
+    public double ThresholdValue { get; set; }
+
+    public DateTimeOffset TriggeredAt { get; set; }
+    public DateTimeOffset? ClearedAt { get; set; }
+    public DateTimeOffset? AcknowledgedAt { get; set; }
+    public string? AcknowledgedBy { get; set; }
+}
+
+/// <summary>
+/// SMTP sunucu ayarları (tek satır, Id = 1).
+/// Parola diskte şifreli tutulur ve API yanıtlarında ASLA döndürülmez.
+/// </summary>
+public sealed class SmtpSettings
+{
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; } = 587;
+    public bool UseSsl { get; set; } = true;
+    public string Username { get; set; } = string.Empty;
+
+    /// <summary>AES-GCM ile şifrelenmiş parola (base64). API'ye çıkmaz.</summary>
+    public string PasswordEncrypted { get; set; } = string.Empty;
+
+    public string FromEmail { get; set; } = string.Empty;
+    public string FromName { get; set; } = "EdgeGateway";
+
+    /// <summary>
+    /// Alarm e-postalarının gideceği adresler (virgülle ayrılmış).
+    /// NOT: Şartnamedeki tabloda yoktu; alıcı olmadan bildirim gönderilemediği
+    /// için eklendi.
+    /// </summary>
+    public string Recipients { get; set; } = string.Empty;
+
+    public bool Enabled { get; set; }
+}

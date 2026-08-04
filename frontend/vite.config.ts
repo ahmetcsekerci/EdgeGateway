@@ -28,6 +28,9 @@ export default defineConfig({
   build: {
     outDir: "../src/EdgeGateway.Host/wwwroot",
     emptyOutDir: true,
-    sourcemap: true,
+    // Kaynak haritaları üretim imajına dahil edilmez: ~3.2 MB'lık .map dosyası
+    // kenar cihazlarda (Raspberry Pi vb.) gereksiz yer kaplar ve kaynak kodu ifşa eder.
+    // Hata ayıklama için: npm run build -- --sourcemap
+    sourcemap: false,
   },
 });

@@ -28,10 +28,15 @@ public sealed class JwtAuthMiddleware
         _next = next;
         _logger = logger;
 
+        // Boş dizge (tanımsız ortam değişkeni) null değildir — '??' onu yakalamaz
+        // ve sıfır uzunluklu anahtar token doğrulamasını çökertir.
+        static string Or(string? value, string fallback)
+            => string.IsNullOrWhiteSpace(value) ? fallback : value;
+
         var jwtSection = configuration.GetSection("Jwt");
-        _secret = jwtSection.GetValue<string>("Secret") ?? "EdgeGateway-DefaultSecret-ChangeMe!";
-        _issuer = jwtSection.GetValue<string>("Issuer") ?? "EdgeGateway";
-        _audience = jwtSection.GetValue<string>("Audience") ?? "EdgeGatewayApi";
+        _secret = Or(jwtSection["Secret"], "EdgeGateway-DefaultSecret-ChangeMe!");
+        _issuer = Or(jwtSection["Issuer"], "EdgeGateway");
+        _audience = Or(jwtSection["Audience"], "EdgeGatewayApi");
 
         _protectedPaths =
         [

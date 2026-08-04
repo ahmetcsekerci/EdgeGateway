@@ -6,7 +6,8 @@ import type {
   GatewayStatus,
   TagDefinition,
   TagSnapshot,
-  PurgeOptions,
+  DataPoint,
+  PurgeConfig,
   RuntimeConfig,
   AlarmRule,
   AlarmInstance,
@@ -22,6 +23,7 @@ import type {
   DiscoveryRequest,
   DiscoveryResponse,
   DiscoveryProgress,
+  ImportResult,
 } from "./types";
 
 const BASE = "/api";
@@ -84,9 +86,29 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const text = await res.text().catch(() => "Unknown error");
-    throw new Error(`API ${res.status} (${path}): ${text}`);
+    const message = `API ${res.status} (${path}): ${text}`;
+    // Ağ/sunucu hatalarını her zaman konsola yaz — sessiz başarısızlık
+    // hata ayıklamayı imkânsız kılıyordu.
+    console.error(message);
+    throw new Error(message);
   }
-  return res.json() as Promise<T>;
+
+  // 204 No Content ve boş gövdeli yanıtlarda res.json() patlar.
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await res.text();
+  if (!text) {
+    return undefined as T;
+  }
+
+  try {
+    return JSON.parse(text) as T;
+  } catch (err) {
+    console.error(`API ${path}: geçersiz JSON yanıtı`, text, err);
+    throw new Error(`Invalid JSON response from ${path}`);
+  }
 }
 
 // =====================================================
@@ -100,26 +122,49 @@ export async function getTagSnapshots(): Promise<TagSnapshot[]> {
   return request<TagSnapshot[]>("/monitoring/snapshots");
 }
 
+export async function getTagSeries(
+  tagId: string,
+  limit = 1000,
+): Promise<DataPoint[]> {
+  return request<DataPoint[]>(
+    `/monitoring/series/${encodeURIComponent(tagId)}?limit=${limit}`,
+  );
+}
+
 // =====================================================
 // Tags CRUD
+// Backend: GET/POST /api/tags, PUT/DELETE /api/tags/{id:long}
 // =====================================================
 export async function getTags(): Promise<TagDefinition[]> {
   return request<TagDefinition[]>("/tags");
 }
 
-export async function getTag(tagId: string): Promise<TagDefinition> {
-  return request<TagDefinition>(`/tags/${encodeURIComponent(tagId)}`);
+export async function getTag(id: number): Promise<TagDefinition> {
+  return request<TagDefinition>(`/tags/${id}`);
 }
 
+/** Yeni etiket oluşturur (POST). Var olanı güncellemek için updateTag kullanın. */
 export async function createTag(tag: TagDefinition): Promise<TagDefinition> {
   return request<TagDefinition>("/tags", {
+    method: "POST",
+    body: JSON.stringify(tag),
+  });
+}
+
+/** Mevcut etiketi veritabanı satır kimliğiyle günceller. */
+export async function updateTag(
+  id: number,
+  tag: TagDefinition,
+): Promise<TagDefinition> {
+  return request<TagDefinition>(`/tags/${id}`, {
     method: "PUT",
     body: JSON.stringify(tag),
   });
 }
 
-export async function deleteTag(tagId: string): Promise<void> {
-  await request<void>(`/tags/${encodeURIComponent(tagId)}`, {
+/** Etiketi veritabanı satır kimliğiyle siler (tagId ile değil). */
+export async function deleteTag(id: number): Promise<void> {
+  await request<void>(`/tags/${id}`, {
     method: "DELETE",
   });
 }
@@ -143,14 +188,14 @@ export async function updateRuntimeConfig(
 // =====================================================
 // Purge
 // =====================================================
-export async function getPurgeOptions(): Promise<PurgeOptions> {
-  return request<PurgeOptions>("/config/purge");
+export async function getPurgeOptions(): Promise<PurgeConfig> {
+  return request<PurgeConfig>("/config/purge");
 }
 
 export async function updatePurgeOptions(
-  opts: PurgeOptions,
-): Promise<PurgeOptions> {
-  return request<PurgeOptions>("/config/purge", {
+  opts: PurgeConfig,
+): Promise<PurgeConfig> {
+  return request<PurgeConfig>("/config/purge", {
     method: "PUT",
     body: JSON.stringify(opts),
   });
@@ -181,13 +226,23 @@ export async function getAlarmRule(id: string): Promise<AlarmRule> {
 
 export async function createAlarmRule(rule: AlarmRule): Promise<AlarmRule> {
   return request<AlarmRule>("/alarms/rules", {
+    method: "POST",
+    body: JSON.stringify(rule),
+  });
+}
+
+export async function updateAlarmRule(
+  id: number,
+  rule: AlarmRule,
+): Promise<AlarmRule> {
+  return request<AlarmRule>(`/alarms/rules/${id}`, {
     method: "PUT",
     body: JSON.stringify(rule),
   });
 }
 
-export async function deleteAlarmRule(id: string): Promise<void> {
-  await request<void>(`/alarms/rules/${encodeURIComponent(id)}`, {
+export async function deleteAlarmRule(id: number): Promise<void> {
+  await request<void>(`/alarms/rules/${id}`, {
     method: "DELETE",
   });
 }
@@ -207,12 +262,14 @@ export async function getAlarmHistory(
   );
 }
 
+/** Birden fazla alarmı onaylar ve güncel aktif alarm listesini döndürür. */
 export async function acknowledgeAlarms(
-  alarmIds: string[],
+  alarmIds: number[],
+  acknowledgedBy?: string,
 ): Promise<AlarmInstance[]> {
   return request<AlarmInstance[]>("/alarms/acknowledge", {
     method: "POST",
-    body: JSON.stringify({ alarmIds }),
+    body: JSON.stringify({ alarmIds, acknowledgedBy }),
   });
 }
 
@@ -268,17 +325,19 @@ export async function getPrivateAlarmSummary(): Promise<AlarmSummary> {
 
 // =====================================================
 // Backup & Restore
+// Backend: /api/admin/* — JwtAuthMiddleware tarafından korunur,
+// bu çağrılar geçerli bir Bearer token gerektirir (önce login()).
 // =====================================================
 export async function getBackups(): Promise<BackupInfo[]> {
-  return request<BackupInfo[]>("/backups");
+  return request<BackupInfo[]>("/admin/backups");
 }
 
 export async function createBackup(): Promise<BackupResult> {
-  return request<BackupResult>("/backups", { method: "POST" });
+  return request<BackupResult>("/admin/backup", { method: "POST" });
 }
 
 export async function restoreBackup(fileName: string): Promise<void> {
-  await request<void>("/backups/restore", {
+  await request<void>("/admin/restore", {
     method: "POST",
     body: JSON.stringify({ fileName }),
   });
@@ -314,8 +373,8 @@ export async function getDiscoveryProgress(): Promise<DiscoveryProgress> {
 
 export async function importDiscoveredTags(
   tags: TagDefinition[],
-): Promise<{ imported: number }> {
-  return request<{ imported: number }>("/tags/discover/import", {
+): Promise<ImportResult> {
+  return request<ImportResult>("/tags/discover/import", {
     method: "POST",
     body: JSON.stringify({ tags }),
   });

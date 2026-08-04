@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Filters;
 using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Adapters;
 using EdgeGateway.Host.Config;
 using EdgeGateway.Host.Workers;
 using EdgeGateway.Infrastructure.Retention;
@@ -12,6 +14,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 
 namespace EdgeGateway.Host.Api;
@@ -44,6 +47,10 @@ public static class ApiEndpoints
         var config = app.MapGroup("/api/config");
         config.MapGet("/", GetConfig);
         config.MapPut("/", UpdateConfig);
+        config.MapGet("/purge", GetPurgeConfig);
+        config.MapPut("/purge", UpdatePurgeConfig);
+        config.MapPut("/deadband", UpdateDeadband);
+        config.MapPut("/retention", UpdateRetention);
 
         var alarms = app.MapGroup("/api/alarms");
         alarms.MapGet("/rules", GetAllAlarmRules);
@@ -53,6 +60,8 @@ public static class ApiEndpoints
         alarms.MapDelete("/rules/{id:long}", DeleteAlarmRule);
         alarms.MapGet("/active", GetActiveAlarms);
         alarms.MapGet("/history", GetAlarmHistory);
+        alarms.MapGet("/summary", GetAlarmSummaryEndpoint);
+        alarms.MapPost("/acknowledge", AcknowledgeAlarms);
         alarms.MapGet("/{id:long}", GetAlarmById);
         alarms.MapPost("/{id:long}/acknowledge", AcknowledgeAlarm);
 
@@ -149,6 +158,7 @@ public static class ApiEndpoints
     private static async Task<IResult> DiscoverTags(
         IDiscoveryScanner scanner,
         DiscoveryRequest request,
+        ILoggerFactory loggerFactory,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.AdapterType))
@@ -156,10 +166,22 @@ public static class ApiEndpoints
             return Results.BadRequest("AdapterType zorunludur.");
         }
 
+        var logger = loggerFactory.CreateLogger("EdgeGateway.Api.Discovery");
+        logger.LogInformation(
+            "Tag discovery requested: adapterType={AdapterType}, connectionString={ConnectionString}",
+            request.AdapterType,
+            request.ConnectionString ?? "(default)");
+
         var tags = await scanner.DiscoverAsync(request.AdapterType, request.ConnectionString ?? "", ct);
+
+        logger.LogInformation(
+            "Tag discovery completed: {TagCount} tags found, errors={ErrorCount}",
+            tags.Count,
+            scanner.CurrentProgress.Errors);
+
         return Results.Ok(new DiscoveryResponse
         {
-            Tags = tags,
+            Tags = tags.ToList(),
             Progress = scanner.CurrentProgress
         });
     }
@@ -172,7 +194,9 @@ public static class ApiEndpoints
     private static async Task<IResult> ImportDiscoveredTags(
         IDiscoveryScanner scanner,
         ITagRepository repo,
+        AdapterTagSynchronizer synchronizer,
         ImportTagsRequest request,
+        ILoggerFactory loggerFactory,
         CancellationToken ct)
     {
         if (request.Tags.Count == 0)
@@ -180,8 +204,26 @@ public static class ApiEndpoints
             return Results.BadRequest("En az bir etiket gönderilmelidir.");
         }
 
+        var logger = loggerFactory.CreateLogger("EdgeGateway.Api.Discovery");
         var count = await scanner.ImportDiscoveredAsync(request.Tags, repo, ct);
-        return Results.Ok(new { Imported = count });
+
+        // İçe aktarılan etiketleri ANINDA canlı adaptörlere bağla; böylece
+        // yeniden başlatmadan abonelik kurulur ve telemetri akmaya başlar.
+        var subscribed = 0;
+        try
+        {
+            subscribed = await synchronizer.SynchronizeAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "İçe aktarım sonrası adaptör senkronizasyonu başarısız.");
+        }
+
+        logger.LogInformation(
+            "Etiket içe aktarımı: {Imported} kaydedildi, {Subscribed} etiket adaptörlere abone edildi.",
+            count, subscribed);
+
+        return Results.Ok(new ImportResultResponse { Imported = count, Subscribed = subscribed });
     }
 
     // ---------------------------------------------------------- Monitoring
@@ -216,6 +258,7 @@ public static class ApiEndpoints
         IngestionWorker worker,
         PurgeBackgroundService purge,
         IDiskMonitor diskMonitor,
+        ProtocolAdapterRegistry registry,
         RuntimeConfig config,
         CancellationToken ct)
     {
@@ -226,6 +269,25 @@ public static class ApiEndpoints
         status.LastPurgeRun = purge.LastRunAt;
         status.LastPurgeDeletedRows = purge.LastDeletedRows;
         status.LastPurgeRule = purge.LastRule;
+
+        status.Uptime = GatewayRuntime.Uptime.ToString(@"dd\.hh\:mm\:ss");
+        status.IngestRate = worker.IngestRatePerSecond;
+
+        // Canlı adaptör sağlığı — yönetim panosundaki "Adapter Health" tablosu.
+        status.AdapterHealths = registry.GetAll()
+            .Select(entry => new AdapterStatus
+            {
+                InstanceName = entry.Configuration.InstanceName,
+                AdapterType = entry.Adapter.AdapterType,
+                Health = entry.Adapter.Health.ToString(),
+                LastSuccessfulRead = entry.Adapter.LastSuccessfulRead,
+                SuccessfulReadCount = entry.Adapter.SuccessfulReadCount,
+                FailedReadCount = entry.Adapter.FailedReadCount,
+                SubscribedTags = entry.Configuration.Tags?.Count ?? 0
+            })
+            .OrderBy(a => a.InstanceName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
         return Results.Ok(status);
     }
 
@@ -234,7 +296,7 @@ public static class ApiEndpoints
     private static async Task<IResult> GetAllAlarmRules(IAlarmEngine engine, CancellationToken ct)
     {
         var rules = await engine.GetAllRulesAsync(ct);
-        return Results.Ok(rules);
+        return Results.Ok(rules.ToList());
     }
 
     private static async Task<IResult> GetAlarmRuleById(IAlarmEngine engine, long id, CancellationToken ct)
@@ -269,13 +331,13 @@ public static class ApiEndpoints
     private static async Task<IResult> GetActiveAlarms(IAlarmEngine engine, CancellationToken ct)
     {
         var alarms = await engine.GetActiveAlarmsAsync(ct);
-        return Results.Ok(alarms);
+        return Results.Ok(alarms.ToList());
     }
 
     private static async Task<IResult> GetAlarmHistory(IAlarmEngine engine, int? limit, CancellationToken ct)
     {
         var alarms = await engine.GetAlarmHistoryAsync(limit ?? 100, ct);
-        return Results.Ok(alarms);
+        return Results.Ok(alarms.ToList());
     }
 
     private static async Task<IResult> GetAlarmById(IAlarmEngine engine, long id, CancellationToken ct)
@@ -288,6 +350,31 @@ public static class ApiEndpoints
     {
         var ok = await engine.AcknowledgeAlarmAsync(id, request?.AcknowledgedBy, ct);
         return ok ? Results.Ok() : Results.NotFound();
+    }
+
+    /// <summary>Birden fazla alarmı tek istekte onaylar (alarm merkezi toplu işlem).</summary>
+    private static async Task<IResult> AcknowledgeAlarms(
+        IAlarmEngine engine,
+        BulkAcknowledgeRequest request,
+        CancellationToken ct)
+    {
+        if (request.AlarmIds.Count == 0)
+        {
+            return Results.BadRequest("En az bir alarm kimliği gönderilmelidir.");
+        }
+
+        var acknowledged = 0;
+        foreach (var id in request.AlarmIds)
+        {
+            if (await engine.AcknowledgeAlarmAsync(id, request.AcknowledgedBy, ct))
+            {
+                acknowledged++;
+            }
+        }
+
+        // Onay sonrası güncel aktif alarm listesini döndür (UI doğrudan kullanır).
+        var active = await engine.GetActiveAlarmsAsync(ct);
+        return Results.Ok(active.ToList());
     }
 
     // ---------------------------------------------------------------- KPI
@@ -328,6 +415,83 @@ public static class ApiEndpoints
         return Results.Ok(config);
     }
 
+    /// <summary>Veri saklama (purge) ayarlarını döndürür.</summary>
+    private static IResult GetPurgeConfig(RuntimeConfig config) => Results.Ok(new PurgeConfigDto
+    {
+        CheckInterval = config.PurgeCheckInterval,
+        DiskPath = config.PurgeDiskPath,
+        MaxAgeDays = config.PurgeMaxAgeDays
+    });
+
+    /// <summary>Veri saklama (purge) ayarlarını günceller ve diske kalıcı yazar.</summary>
+    private static IResult UpdatePurgeConfig(RuntimeConfig config, PurgeConfigDto incoming)
+    {
+        if (!TimeSpan.TryParse(incoming.CheckInterval, CultureInfo.InvariantCulture, out _))
+        {
+            return Results.BadRequest("CheckInterval 'hh:mm:ss' biçiminde olmalıdır.");
+        }
+
+        if (incoming.MaxAgeDays <= 0)
+        {
+            return Results.BadRequest("MaxAgeDays 0'dan büyük olmalıdır.");
+        }
+
+        config.PurgeCheckInterval = incoming.CheckInterval;
+        config.PurgeMaxAgeDays = incoming.MaxAgeDays;
+        if (!string.IsNullOrWhiteSpace(incoming.DiskPath))
+        {
+            config.PurgeDiskPath = incoming.DiskPath;
+        }
+
+        RuntimeConfigStore.Save(config);
+        return Results.Ok(new PurgeConfigDto
+        {
+            CheckInterval = config.PurgeCheckInterval,
+            DiskPath = config.PurgeDiskPath,
+            MaxAgeDays = config.PurgeMaxAgeDays
+        });
+    }
+
+    /// <summary>Global deadband eşiğini canlı olarak günceller.</summary>
+    private static IResult UpdateDeadband(RuntimeConfig config, ITagFilter tagFilter, DeadbandDto incoming)
+    {
+        if (incoming.Deadband < 0)
+        {
+            return Results.BadRequest("Deadband negatif olamaz.");
+        }
+
+        if (tagFilter is DeadbandFilter deadbandFilter)
+        {
+            deadbandFilter.Deadband = incoming.Deadband;
+        }
+
+        config.Deadband = incoming.Deadband;
+        RuntimeConfigStore.Save(config);
+        return Results.Ok(new DeadbandDto { Deadband = config.Deadband });
+    }
+
+    /// <summary>Veri saklama süresi ve izlenen disk yolunu günceller.</summary>
+    private static IResult UpdateRetention(RuntimeConfig config, RetentionDto incoming)
+    {
+        if (incoming.RetentionDays <= 0)
+        {
+            return Results.BadRequest("RetentionDays 0'dan büyük olmalıdır.");
+        }
+
+        config.PurgeMaxAgeDays = incoming.RetentionDays;
+        if (!string.IsNullOrWhiteSpace(incoming.DiskPath))
+        {
+            config.PurgeDiskPath = incoming.DiskPath;
+        }
+
+        RuntimeConfigStore.Save(config);
+        return Results.Ok(new RetentionDto
+        {
+            RetentionDays = config.PurgeMaxAgeDays,
+            DiskPath = config.PurgeDiskPath
+        });
+    }
+
     // --------------------------------------------------------------- Auth
 
     private static IResult Login(IConfiguration configuration, LoginRequest request)
@@ -335,17 +499,21 @@ public static class ApiEndpoints
         if (string.IsNullOrWhiteSpace(request.Username) ||
             string.IsNullOrWhiteSpace(request.Password))
         {
-            return Results.BadRequest(new { Error = "Username and password are required." });
+            return Results.BadRequest(new ErrorResponse { Error = "Username and password are required." });
         }
 
-        var jwtSection = configuration.GetSection("Jwt");
-        var secret = jwtSection.GetValue<string>("Secret") ?? "EdgeGateway-DefaultSecret-ChangeMe!";
-        var issuer = jwtSection.GetValue<string>("Issuer") ?? "EdgeGateway";
-        var audience = jwtSection.GetValue<string>("Audience") ?? "EdgeGatewayApi";
+        // Boş dizge (tanımsız ortam değişkeni) null değildir — '??' onu yakalamaz.
+        static string Or(string? value, string fallback)
+            => string.IsNullOrWhiteSpace(value) ? fallback : value;
 
-        // Validate credentials (hardcoded for edge devices, config-driven in production)
-        var validUsername = jwtSection.GetValue<string>("Username") ?? "admin";
-        var validPassword = jwtSection.GetValue<string>("Password") ?? "edgegateway";
+        var jwtSection = configuration.GetSection("Jwt");
+        var secret = Or(jwtSection["Secret"], "EdgeGateway-DefaultSecret-ChangeMe!");
+        var issuer = Or(jwtSection["Issuer"], "EdgeGateway");
+        var audience = Or(jwtSection["Audience"], "EdgeGatewayApi");
+
+        // Kimlik bilgileri: yapılandırmadan gelir, yoksa geliştirme varsayılanı.
+        var validUsername = Or(jwtSection["Username"], "admin");
+        var validPassword = Or(jwtSection["Password"], "edgegateway");
 
         if (!string.Equals(request.Username, validUsername, StringComparison.Ordinal) ||
             !string.Equals(request.Password, validPassword, StringComparison.Ordinal))
@@ -376,7 +544,7 @@ public static class ApiEndpoints
         var token = tokenHandler.CreateToken(tokenDescriptor);
         var tokenString = tokenHandler.WriteToken(token);
 
-        return Results.Ok(new
+        return Results.Ok(new LoginResponse
         {
             Token = tokenString,
             ExpiresAt = DateTime.UtcNow.AddHours(8),
@@ -417,7 +585,11 @@ public static class ApiEndpoints
 
     // --------------------------------------------------------------- Health
 
-    private static IResult Health() => Results.Ok(new { Status = "Healthy", Timestamp = DateTime.UtcNow });
+    private static IResult Health() => Results.Ok(new HealthResponse
+    {
+        Status = "Healthy",
+        Timestamp = DateTime.UtcNow
+    });
 
     private static async Task<IResult> Ready(ISqliteConnectionFactory db, IDiskMonitor disk, RuntimeConfig config, CancellationToken ct)
     {
@@ -435,7 +607,7 @@ public static class ApiEndpoints
                 return Results.StatusCode(503);
             }
 
-            return Results.Ok(new { Status = "Ready", Timestamp = DateTime.UtcNow });
+            return Results.Ok(new HealthResponse { Status = "Ready", Timestamp = DateTime.UtcNow });
         }
         catch
         {
@@ -470,8 +642,69 @@ public sealed class DiscoveryRequest
 
 public sealed class DiscoveryResponse
 {
-    public IReadOnlyList<TagDefinition> Tags { get; set; } = Array.Empty<TagDefinition>();
+    // NOT: Native AOT altında source-generated JSON bağlamı somut tip ister;
+    // IReadOnlyList<T> serileştirilemez.
+    public List<TagDefinition> Tags { get; set; } = new();
     public DiscoveryProgress Progress { get; set; } = new();
+}
+
+/// <summary>Keşif içe aktarım sonucu.</summary>
+public sealed class ImportResultResponse
+{
+    /// <summary>Veritabanına yazılan (eklenen veya güncellenen) etiket sayısı.</summary>
+    public int Imported { get; set; }
+
+    /// <summary>İçe aktarım sonrası adaptörlere abone edilen toplam etiket sayısı.</summary>
+    public int Subscribed { get; set; }
+}
+
+/// <summary>Toplu alarm onaylama isteği.</summary>
+public sealed class BulkAcknowledgeRequest
+{
+    public List<long> AlarmIds { get; set; } = new();
+    public string? AcknowledgedBy { get; set; }
+}
+
+/// <summary>Veri saklama (purge) ayarları kablo formatı.</summary>
+public sealed class PurgeConfigDto
+{
+    public string CheckInterval { get; set; } = "00:10:00";
+    public string DiskPath { get; set; } = "/data";
+    public int MaxAgeDays { get; set; } = 30;
+}
+
+/// <summary>Global deadband eşiği kablo formatı.</summary>
+public sealed class DeadbandDto
+{
+    public double Deadband { get; set; }
+}
+
+/// <summary>Veri saklama süresi kablo formatı.</summary>
+public sealed class RetentionDto
+{
+    public int RetentionDays { get; set; } = 30;
+    public string DiskPath { get; set; } = "/data";
+}
+
+/// <summary>JWT oturum açma yanıtı.</summary>
+public sealed class LoginResponse
+{
+    public string Token { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+    public string TokenType { get; set; } = "Bearer";
+}
+
+/// <summary>Sağlık / hazırlık probu yanıtı.</summary>
+public sealed class HealthResponse
+{
+    public string Status { get; set; } = string.Empty;
+    public DateTime Timestamp { get; set; }
+}
+
+/// <summary>Genel hata yanıtı (anonim tip yerine — AOT güvenli).</summary>
+public sealed class ErrorResponse
+{
+    public string Error { get; set; } = string.Empty;
 }
 
 public sealed class DashboardSummaryResponse

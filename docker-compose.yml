@@ -3,7 +3,21 @@ services:
   opc-plc:
     image: mcr.microsoft.com/iotedge/opc-plc:latest
     container_name: opc-plc
-    command: --pn=50000 --aa --nd=100 --fr=100
+    command: --pn=50000
+      --autoaccept
+      --sph
+      --sn=5
+      --sr=10
+      --st=uint
+      --fn=5
+      --fr=1
+      --ft=uint
+      --ctb
+      --scn
+      --lid
+      --lsn
+      --ref
+      --gn=5
     ports:
       - "50000:50000"
     networks:
@@ -37,19 +51,36 @@ services:
     #   - /dev/ttyAMA0:/dev/ttyAMA0
     environment:
       - ASPNETCORE_URLS=http://0.0.0.0:8080
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
       - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+      - EDGE_DATA_PATH=/data
       - Sqlite__ConnectionString=Data Source=/data/edgegateway.db
       - Purge__DiskPath=/data
-      - Purge__CheckInterval=00:00:30   # test amacıyla kısa aralık (üretimde 00:10:00)
+      - Purge__CheckInterval=00:10:00
+      - Purge__MaxAgeDays=30
       - MQTT__Host=mosquitto
       - MQTT__Port=1883
       - MQTT__Topic=sensors/#
       - OpcUa__DefaultEndpoint=opc.tcp://opc-plc:50000
+      - OpcUa__PublishingIntervalMs=500
+      # Simülatör kendinden imzalı sertifika kullanır. ÜRETİMDE: sunucu
+      # sertifikasını /data/certificates/opcua-primary/trusted altına ekleyip
+      # bu değeri false yapın (MITM koruması).
+      - OpcUa__AcceptUntrustedCertificates=true
+      # ---- GÜVENLİK ----
+      # Üretimde bu değerler ZORUNLUDUR; ayarlanmazsa ağ geçidi
+      # ASPNETCORE_ENVIRONMENT=Production altında açılışta hata verir.
+      # .env dosyasına koyun, depoya İŞLEMEYİN.
+      #   openssl rand -base64 48   → Jwt__Secret
+      - Jwt__Secret=${JWT_SECRET:-}
+      - Jwt__Username=${JWT_USERNAME:-admin}
+      - Jwt__Password=${JWT_PASSWORD:-}
     networks:
       - edge-net
     # NOT: Chiseled runtime-deps görüntüsünde /bin/sh YOKTUR,
-    # bu nedenle shell-based Docker healthcheck çalışmaz.
-    # Sağlık durumu, dışarıdan curl ile test edilmelidir.
+    # bu nedenle shell tabanlı Docker healthcheck çalışmaz.
+    # Dışarıdan kontrol:  curl -f http://localhost:8080/health
+    # (docker-compose.override.yml Dockerfile.dev ile healthcheck ekler.)
 
   # ---------- MQTT Broker (Eclipse Mosquitto) ----------
   mosquitto:

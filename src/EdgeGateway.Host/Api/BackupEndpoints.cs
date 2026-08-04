@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using EdgeGateway.Infrastructure.Sqlite;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -31,7 +30,10 @@ public static class BackupEndpoints
         CancellationToken ct)
     {
         var logger = loggerFactory.CreateLogger("Backup");
-        var backupDir = Path.Combine(Directory.GetCurrentDirectory(), "backups");
+        // Yedekler KALICI birime yazılır. Daha önce Directory.GetCurrentDirectory()
+        // (konteynerde /app) kullanılıyordu; bu dizin birime bağlı olmadığından
+        // konteyner yeniden oluşturulduğunda tüm yedekler kayboluyordu.
+        var backupDir = GatewayPaths.BackupsDirectory;
         Directory.CreateDirectory(backupDir);
 
         var timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
@@ -84,17 +86,32 @@ public static class BackupEndpoints
 
         if (string.IsNullOrWhiteSpace(request.FileName))
         {
-            return Results.BadRequest(new { Error = "FileName is required." });
+            return Results.BadRequest(new ErrorResponse { Error = "FileName is required." });
         }
 
-        var backupDir = Path.Combine(Directory.GetCurrentDirectory(), "backups");
-        var backupFile = Path.Combine(backupDir, request.FileName);
+        var backupDir = GatewayPaths.BackupsDirectory;
 
-        // Security: prevent path traversal
-        if (!backupFile.StartsWith(backupDir))
+        // Güvenlik: yol geçişini (path traversal) engelle.
+        // Dosya adı yalnızca bir ad olmalıdır — dizin ayırıcı veya ".." içeremez.
+        var requestedName = request.FileName;
+        if (requestedName.Contains("..", StringComparison.Ordinal)
+            || requestedName.Contains('/', StringComparison.Ordinal)
+            || requestedName.Contains('\\', StringComparison.Ordinal)
+            || Path.IsPathRooted(requestedName)
+            || !string.Equals(Path.GetFileName(requestedName), requestedName, StringComparison.Ordinal))
         {
-            logger.LogWarning("Path traversal attempt detected: {File}", request.FileName);
-            return Results.BadRequest(new { Error = "Invalid backup file name." });
+            logger.LogWarning("Path traversal attempt detected: {File}", requestedName);
+            return Results.BadRequest(new ErrorResponse { Error = "Invalid backup file name." });
+        }
+
+        var backupFile = Path.Combine(backupDir, requestedName);
+
+        // Çözümlenmiş tam yolun yedek dizininin ALTINDA kaldığını doğrula.
+        var fullBackupDir = Path.GetFullPath(backupDir + Path.DirectorySeparatorChar);
+        if (!Path.GetFullPath(backupFile).StartsWith(fullBackupDir, StringComparison.Ordinal))
+        {
+            logger.LogWarning("Path traversal attempt detected: {File}", requestedName);
+            return Results.BadRequest(new ErrorResponse { Error = "Invalid backup file name." });
         }
 
         if (!File.Exists(backupFile))
@@ -106,17 +123,17 @@ public static class BackupEndpoints
         // The actual restore requires stopping the gateway and replacing the database file.
         // We provide a controlled mechanism: write a restore marker file that the
         // watchdog process can pick up on the next restart cycle.
-        var markerFile = Path.Combine(Directory.GetCurrentDirectory(), ".restore_marker");
+        var markerFile = Path.Combine(GatewayPaths.DataRoot, ".restore_marker");
         File.WriteAllText(markerFile, backupFile);
 
         logger.LogWarning(
             "Restore marker created for '{Backup}'. Gateway will restore on next restart.",
             backupFile);
 
-        return Results.Ok(new
+        return Results.Ok(new RestoreResponse
         {
             Message = "Restore marker created. Gateway will restore from backup on next restart.",
-            BackupFile = request.FileName,
+            BackupFile = requestedName,
             RequiresRestart = true
         });
     }
@@ -125,10 +142,10 @@ public static class BackupEndpoints
 
     private static IResult ListBackups()
     {
-        var backupDir = Path.Combine(Directory.GetCurrentDirectory(), "backups");
+        var backupDir = GatewayPaths.BackupsDirectory;
         if (!Directory.Exists(backupDir))
         {
-            return Results.Ok(Array.Empty<BackupInfo>());
+            return Results.Ok(new List<BackupInfo>());
         }
 
         var files = Directory.GetFiles(backupDir, "edgegateway_*.db")
@@ -166,4 +183,11 @@ public sealed class BackupInfo
     public string FileName { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
     public DateTime CreatedAt { get; set; }
+}
+
+public sealed class RestoreResponse
+{
+    public string Message { get; set; } = string.Empty;
+    public string BackupFile { get; set; } = string.Empty;
+    public bool RequiresRestart { get; set; }
 }

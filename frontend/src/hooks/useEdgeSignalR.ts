@@ -42,6 +42,21 @@ export function useEdgeSignalR(onTagValue?: (tv: TagValue) => void) {
         .withAutomaticReconnect([0, 1000, 2000, 5000, 10000])
         .build();
 
+      // Ağ geçidi telemetriyi 250ms'lik pencerelerde birleştirip toplu gönderir
+      // (TelemetryBroadcaster). Tek değerli "TagValueUpdate" geriye dönük
+      // uyumluluk için korunur.
+      conn.on("TagValueBatch", (batch: TagValue[]) => {
+        if (!Array.isArray(batch) || batch.length === 0) return;
+        setState((prev) => ({
+          ...prev,
+          error: null,
+          lastReceived: batch[batch.length - 1],
+        }));
+        for (const tv of batch) {
+          onTagValue?.(tv);
+        }
+      });
+
       conn.on("TagValueUpdate", (tv: TagValue) => {
         setState((prev) => ({ ...prev, error: null, lastReceived: tv }));
         onTagValue?.(tv);

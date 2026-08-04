@@ -19,15 +19,21 @@ import {
 import {
   getGatewayStatus,
   getAlarmSummary,
+  getActiveAlarms,
   getOeeSnapshot,
   getEnergySnapshot,
 } from "@/api/client";
 import type {
   GatewayStatus,
   AlarmSummary,
+  AlarmInstance,
   OeeSnapshot,
   EnergySnapshot,
 } from "@/api/types";
+import { severityLabel } from "@/api/types";
+
+/** OEE hedefi (%). Uretimde tesis bazli yapilandirmadan gelmelidir. */
+const OEE_TARGET_PERCENT = 85;
 import { useEdgeSignalR } from "@/hooks/useEdgeSignalR";
 
 // KPI Card component
@@ -177,6 +183,7 @@ function OeeRing({ value, target }: { value: number; target: number }) {
 export default function ExecutiveDashboard() {
   const [status, setStatus] = useState<GatewayStatus | null>(null);
   const [alarms, setAlarms] = useState<AlarmSummary | null>(null);
+  const [recentAlarms, setRecentAlarms] = useState<AlarmInstance[]>([]);
   const [oee, setOee] = useState<OeeSnapshot | null>(null);
   const [energy, setEnergy] = useState<EnergySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -184,17 +191,25 @@ export default function ExecutiveDashboard() {
 
   const { connected, lastReceived } = useEdgeSignalR();
 
+  // Backend AlarmSummary toplam alan tasimaz — severity bazinda toplanir.
+  const totalActiveAlarms = alarms
+    ? alarms.criticalActive + alarms.warningActive + alarms.infoActive
+    : 0;
+
   const fetchData = useCallback(async () => {
     try {
       setLoading(true);
-      const [statusRes, alarmRes, oeeRes, energyRes] = await Promise.all([
-        getGatewayStatus(),
-        getAlarmSummary(),
-        getOeeSnapshot(),
-        getEnergySnapshot(),
-      ]);
+      const [statusRes, alarmRes, activeRes, oeeRes, energyRes] =
+        await Promise.all([
+          getGatewayStatus(),
+          getAlarmSummary(),
+          getActiveAlarms(),
+          getOeeSnapshot(),
+          getEnergySnapshot(),
+        ]);
       setStatus(statusRes);
       setAlarms(alarmRes);
+      setRecentAlarms(activeRes);
       setOee(oeeRes);
       setEnergy(energyRes);
       setError(null);
@@ -273,35 +288,34 @@ export default function ExecutiveDashboard() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <KpiCard
             title="Active Alarms"
-            value={alarms.totalActive}
+            value={totalActiveAlarms}
             icon={AlertTriangle}
-            color={alarms.totalActive > 0 ? "red" : "emerald"}
-            subtitle={
-              alarms.totalActive > 0 ? "Requires attention" : "All clear"
-            }
+            color={totalActiveAlarms > 0 ? "red" : "emerald"}
+            subtitle={totalActiveAlarms > 0 ? "Requires attention" : "All clear"}
           />
           <KpiCard
             title="Critical"
-            value={alarms.critical}
+            value={alarms.criticalActive}
             icon={AlertTriangle}
-            color={alarms.critical > 0 ? "red" : "emerald"}
+            color={alarms.criticalActive > 0 ? "red" : "emerald"}
             subtitle={
-              alarms.critical > 0
+              alarms.criticalActive > 0
                 ? "Urgent action needed"
                 : "No critical alarms"
             }
           />
           <KpiCard
             title="Warnings"
-            value={alarms.warning}
+            value={alarms.warningActive}
             icon={AlertTriangle}
             color="amber"
           />
           <KpiCard
-            title="Info"
-            value={alarms.info}
+            title="Unacknowledged"
+            value={alarms.unacknowledged}
             icon={AlertTriangle}
             color="blue"
+            subtitle={`${alarms.totalToday} alarms today`}
           />
         </div>
       )}
@@ -318,23 +332,23 @@ export default function ExecutiveDashboard() {
           </div>
           {oee ? (
             <div className="flex flex-col items-center sm:flex-row sm:items-start sm:justify-around">
-              <OeeRing value={oee.oeePercent} target={oee.targetOee} />
+              <OeeRing value={oee.oeePercent} target={OEE_TARGET_PERCENT} />
               <div className="mt-4 sm:mt-0 grid grid-cols-3 gap-4 text-center">
                 <div>
                   <p className="text-2xl font-bold text-white">
-                    {oee.availability.toFixed(1)}%
+                    {oee.availabilityPercent.toFixed(1)}%
                   </p>
                   <p className="text-xs text-slate-400 mt-1">Availability</p>
                 </div>
                 <div>
                   <p className="text-2xl font-bold text-white">
-                    {oee.performance.toFixed(1)}%
+                    {oee.performancePercent.toFixed(1)}%
                   </p>
                   <p className="text-xs text-slate-400 mt-1">Performance</p>
                 </div>
                 <div>
                   <p className="text-2xl font-bold text-white">
-                    {oee.quality.toFixed(1)}%
+                    {oee.qualityPercent.toFixed(1)}%
                   </p>
                   <p className="text-xs text-slate-400 mt-1">Quality</p>
                 </div>
@@ -359,7 +373,7 @@ export default function ExecutiveDashboard() {
             <div className="space-y-4">
               <div className="flex items-baseline gap-2">
                 <span className="text-4xl font-bold text-white">
-                  {energy.totalKwh.toLocaleString()}
+                  {energy.totalEnergyKwh.toLocaleString()}
                 </span>
                 <span className="text-sm text-slate-400">kWh</span>
               </div>
@@ -367,32 +381,25 @@ export default function ExecutiveDashboard() {
                 <div>
                   <p className="text-xs text-slate-400">Peak Demand</p>
                   <p className="text-lg font-semibold text-white">
-                    {energy.peakKw.toFixed(1)} kW
+                    {energy.peakPowerKw.toFixed(1)} kW
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-400">CO₂ Emissions</p>
+                  <p className="text-xs text-slate-400">Instant Power</p>
                   <p className="text-lg font-semibold text-white">
-                    {energy.co2Kg.toFixed(0)} kg
+                    {energy.instantPowerKw.toFixed(1)} kW
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-400">Cost Estimate</p>
+                  <p className="text-xs text-slate-400">Est. Daily Cost</p>
                   <p className="text-lg font-semibold text-white">
-                    €{energy.costEstimate.toFixed(2)}
+                    €{energy.estimatedDailyCost.toFixed(2)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-400">Trend</p>
-                  <p
-                    className={`text-lg font-semibold ${
-                      energy.trendPercent > 0
-                        ? "text-red-400"
-                        : "text-emerald-400"
-                    }`}
-                  >
-                    {energy.trendPercent > 0 ? "+" : ""}
-                    {energy.trendPercent.toFixed(1)}%
+                  <p className="text-xs text-slate-400">Est. Monthly Cost</p>
+                  <p className="text-lg font-semibold text-white">
+                    €{energy.estimatedMonthlyCost.toFixed(2)}
                   </p>
                 </div>
               </div>
@@ -407,7 +414,7 @@ export default function ExecutiveDashboard() {
       </div>
 
       {/* Bottom row: Recent Alarms */}
-      {alarms && (alarms.recentAlarms?.length ?? 0) > 0 && (
+      {recentAlarms.length > 0 && (
         <div className="rounded-2xl border border-slate-800/60 bg-slate-900/60 p-6 backdrop-blur-sm">
           <div className="flex items-center gap-3 mb-4">
             <Bell size={20} className="text-red-400" />
@@ -425,35 +432,35 @@ export default function ExecutiveDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {alarms.recentAlarms.slice(0, 10).map((alarm) => (
+                {recentAlarms.slice(0, 10).map((alarm: AlarmInstance) => (
                   <tr
                     key={alarm.id}
                     className="border-b border-slate-800/40 last:border-0"
                   >
                     <td className="py-2.5 pr-4 font-medium text-white">
-                      {alarm.tagName}
+                      {alarm.tagId}
                     </td>
                     <td className="py-2.5 pr-4">
                       <span
                         className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          alarm.severity === "Critical"
+                          severityLabel(alarm.severity) === "Critical"
                             ? "bg-red-500/10 text-red-400"
-                            : alarm.severity === "Warning"
+                            : severityLabel(alarm.severity) === "Warning"
                               ? "bg-amber-500/10 text-amber-400"
                               : "bg-blue-500/10 text-blue-400"
                         }`}
                       >
-                        {alarm.severity}
+                        {severityLabel(alarm.severity)}
                       </span>
                     </td>
                     <td className="py-2.5 pr-4 text-slate-300">
-                      {alarm.triggeredValue.toFixed(2)}
+                      {alarm.triggerValue.toFixed(2)}
                     </td>
                     <td className="py-2.5 pr-4 text-slate-400 max-w-xs truncate">
-                      {alarm.message}
+                      {alarm.ruleName}
                     </td>
                     <td className="py-2.5 text-slate-500 whitespace-nowrap">
-                      {new Date(alarm.triggeredAt).toLocaleTimeString()}
+                      {new Date(alarm.occurredAt).toLocaleTimeString()}
                     </td>
                   </tr>
                 ))}
@@ -473,7 +480,7 @@ export default function ExecutiveDashboard() {
             </div>
             <div className="flex items-center gap-2">
               <BarChart3 size={14} className="text-blue-400" />
-              <span>{status.tagCount} tags</span>
+              <span>{status.configuredTags} tags</span>
             </div>
             <div className="flex items-center gap-2">
               <Clock size={14} className="text-slate-400" />

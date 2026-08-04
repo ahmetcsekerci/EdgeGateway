@@ -1,39 +1,72 @@
 // =====================================================
 // EdgeGateway Frontend — Shared API Type Definitions
+//
+// Bu dosya C# modellerinin BİREBİR karşılığıdır. ASP.NET Core varsayılan
+// camelCase JSON adlandırmasını kullanır; alan adları buna göre yazılmıştır.
+// Kaynak: src/EdgeGateway.Core/Models/*.cs ve src/EdgeGateway.Host/Api/ApiEndpoints.cs
 // =====================================================
 
+/** Veri kalitesi — C# EdgeGateway.Core.Models.Quality ile aynı sayısal değerler. */
+export const Quality = {
+  Good: 0,
+  Uncertain: 1,
+  Bad: 2,
+} as const;
+
+export function qualityLabel(q: number): { label: string; color: string } {
+  if (q === Quality.Good) return { label: "Good", color: "text-green-400" };
+  if (q === Quality.Uncertain)
+    return { label: "Uncertain", color: "text-yellow-400" };
+  return { label: "Bad", color: "text-red-400" };
+}
+
+/** SignalR üzerinden gelen canlı etiket değeri (TagValueDto). */
 export interface TagValue {
   tagId: string;
   value: number;
-  quality: number; // 0=Bad, 1=Uncertain, 192=Good
+  /** 0=Good, 1=Uncertain, 2=Bad */
+  quality: number;
+  /** Ağ geçidinin değeri işlediği an (ISO-8601). */
   timestamp: string;
+  /** Kaynak cihazın bildirdiği zaman damgası (ISO-8601). */
   sourceTimestamp: string;
 }
 
+/** Yapılandırılmış etiket tanımı — C# TagDefinition. */
 export interface TagDefinition {
+  id?: number | null;
   tagId: string;
-  tagName: string;
+  name: string;
   description: string;
+  unit: string;
+  enabled: boolean;
+  /** Protokol adresi (örn. "ns=3;s=FastUInt1", "40001"). */
+  address: string;
   dataType: string;
-  minValue: number | null;
-  maxValue: number | null;
-  deadband: number | null;
-  deadbandType: string;
-  isActive: boolean;
-  metadata: Record<string, string> | null;
-  createdAt: string;
-  updatedAt: string;
+  /** "opcua" | "modbus" | "mqtt" */
+  protocol: string;
+  /** Hedef adaptör örnek adı (örn. "opcua-primary"). */
+  adapterInstance: string;
+  scanRateMs: number;
+  deadband: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
+/** Bir etiketin son bilinen durumu — C# TagSnapshot. */
 export interface TagSnapshot {
+  id?: number | null;
   tagId: string;
-  tagName: string;
-  lastValue: number;
-  lastQuality: number;
-  lastTimestamp: string;
-  dataType: string;
+  name: string;
+  unit: string;
+  value: number | null;
+  timestamp: string | null;
+  quality: number;
+  isConfigured: boolean;
+  enabled: boolean;
 }
 
+/** Tek bir protokol adaptörünün canlı sağlığı — C# AdapterStatus. */
 export interface AdapterStatus {
   instanceName: string;
   adapterType: string;
@@ -41,129 +74,166 @@ export interface AdapterStatus {
   lastSuccessfulRead: string | null;
   successfulReadCount: number;
   failedReadCount: number;
+  subscribedTags: number;
 }
 
+/** Ağ geçidi genel durumu — C# GatewayStatus. */
 export interface GatewayStatus {
-  uptime: string;
-  tagCount: number;
-  sensorCount: number;
-  ingestRate: number;
-  channelDepth: number;
+  sensorDataCount: number;
+  configuredTags: number;
+  enabledTags: number;
+  pendingChannelItems: number;
   channelCapacity: number;
-  adapterHealths: AdapterStatus[];
   diskUsagePercent: number;
-  memoryUsageMB: number;
-  cpuUsagePercent: number;
+  lastPurgeRun: string | null;
+  lastPurgeDeletedRows: number;
+  lastPurgeRule: string;
+  lastSyncAttempt: string | null;
+  lastSyncSuccess: boolean;
+  /** "dd.hh:mm:ss" biçiminde ayakta kalma süresi. */
+  uptime: string;
+  /** Saniyede işlenen değer sayısı. */
+  ingestRate: number;
+  adapterHealths: AdapterStatus[];
 }
 
-export interface PurgeOptions {
-  softRetentionDays: number;
-  hardRetentionDays: number;
-  maxDiskUsagePercent: number;
-  emergencyPurgePercent: number;
-  checkpointIntervalHours: number;
-  purgeBatchSize: number;
+/** Zaman serisi noktası — C# DataPoint. */
+export interface DataPoint {
+  timestamp: string;
+  value: number;
 }
 
+// =====================================================
+// Yapılandırma
+// =====================================================
+
+/** Çalışma zamanı yapılandırması — C# RuntimeConfig. */
 export interface RuntimeConfig {
-  adapters: AdapterConfiguration[];
-  purgeOptions: PurgeOptions;
+  deadband: number;
+  mqttHost: string;
+  mqttPort: number;
+  mqttTopic: string;
+  purgeCheckInterval: string;
+  purgeDiskPath: string;
+  purgeMaxAgeDays: number;
 }
 
-export interface AdapterConfiguration {
-  instanceName: string;
-  adapterType: string;
-  parameters: Record<string, unknown> | null;
-  tags: TagDefinition[] | null;
-  autoStart: boolean;
+/** Veri saklama (purge) ayarları — C# PurgeConfigDto. */
+export interface PurgeConfig {
+  /** "hh:mm:ss" */
+  checkInterval: string;
+  diskPath: string;
+  maxAgeDays: number;
+}
+
+/** Veri saklama süresi — C# RetentionDto. */
+export interface RetentionConfig {
+  retentionDays: number;
+  diskPath: string;
 }
 
 // =====================================================
-// Alarm & Executive Dashboard Types
+// Alarmlar
 // =====================================================
 
+/** 0=Info, 1=Warning, 2=Critical */
+export const Severity = {
+  Info: 0,
+  Warning: 1,
+  Critical: 2,
+} as const;
+
+export function severityLabel(s: number): "Info" | "Warning" | "Critical" {
+  if (s >= Severity.Critical) return "Critical";
+  if (s === Severity.Warning) return "Warning";
+  return "Info";
+}
+
+/** Alarm kuralı — C# AlarmRule. */
 export interface AlarmRule {
-  id: string;
+  id: number;
   tagId: string;
-  tagName: string;
-  condition: "GreaterThan" | "LessThan" | "Equals" | "NotEquals";
+  name: string;
+  /** "Threshold" | "RateOfChange" | "State" */
+  conditionType: string;
+  /** "GreaterThan" | "LessThan" | "Equals" | "NotEquals" */
+  operator: string;
   threshold: number;
-  severity: "Info" | "Warning" | "Critical";
-  isEnabled: boolean;
-  cooldownSeconds: number;
-  messageTemplate: string;
-  createdAt: string;
-  updatedAt: string;
+  hysteresis: number;
+  delaySeconds: number;
+  /** 0=Info, 1=Warning, 2=Critical */
+  severity: number;
+  enabled: boolean;
+  description: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
+/** Tetiklenmiş alarm — C# AlarmInstance. */
 export interface AlarmInstance {
-  id: string;
-  ruleId: string;
+  id: number;
+  ruleId: number;
   tagId: string;
-  tagName: string;
-  condition: string;
-  threshold: number;
-  severity: "Info" | "Warning" | "Critical";
-  triggeredValue: number;
-  message: string;
-  isActive: boolean;
-  isAcknowledged: boolean;
-  triggeredAt: string;
-  clearedAt: string | null;
+  ruleName: string;
+  /** 0=Info, 1=Warning, 2=Critical */
+  severity: number;
+  /** "Active" | "Acknowledged" | "Cleared" */
+  state: string;
+  triggerValue: number;
+  thresholdValue: number;
+  occurredAt: string;
   acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
+  clearedAt: string | null;
 }
 
-export interface AcknowledgeRequest {
-  alarmIds: string[];
-}
-
+/** Alarm özeti — C# AlarmSummary. */
 export interface AlarmSummary {
-  totalActive: number;
-  critical: number;
-  warning: number;
-  info: number;
-  recentAlarms: AlarmInstance[];
+  criticalActive: number;
+  warningActive: number;
+  infoActive: number;
+  totalToday: number;
+  unacknowledged: number;
 }
 
+// =====================================================
+// KPI / Yönetici panosu
+// =====================================================
+
+/** OEE anlık görüntüsü — C# OeeSnapshot. */
 export interface OeeSnapshot {
-  availability: number;
-  performance: number;
-  quality: number;
   oeePercent: number;
-  targetOee: number;
-  runningTimeMin: number;
-  downtimeMin: number;
-  goodParts: number;
-  totalParts: number;
+  availabilityPercent: number;
+  performancePercent: number;
+  qualityPercent: number;
+  plannedProductionMinutes: number;
+  actualRunMinutes: number;
+  downtimeMinutes: number;
+  downtimeBreakdown: Record<string, number>;
+  totalPartsProduced: number;
+  defectiveParts: number;
+  idealCycleTimeSeconds: number;
+  windowStartUtc: string;
+  windowEndUtc: string;
+  calculatedAtUtc: string;
 }
 
+/** Enerji anlık görüntüsü — C# EnergySnapshot. */
 export interface EnergySnapshot {
-  totalKwh: number;
-  peakKw: number;
-  costEstimate: number;
-  co2Kg: number;
-  trendPercent: number;
+  totalEnergyKwh: number;
+  instantPowerKw: number;
+  peakPowerKw: number;
+  averagePowerKw: number;
+  estimatedDailyCost: number;
+  estimatedMonthlyCost: number;
+  costPerKwh: number;
+  meterReadingTotal: number;
+  windowStartUtc: string;
+  windowEndUtc: string;
+  calculatedAtUtc: string;
 }
 
-// =====================================================
-// Auth Types
-// =====================================================
-
-export interface LoginRequest {
-  username: string;
-  password: string;
-}
-
-export interface LoginResponse {
-  token: string;
-  expiresAt: string;
-  tokenType: string;
-}
-
-// =====================================================
-// Dashboard Summary
-// =====================================================
-
+/** Özel pano özeti — C# DashboardSummaryResponse. */
 export interface DashboardSummary {
   gatewayHealth: string;
   activeTags: number;
@@ -177,27 +247,42 @@ export interface DashboardSummary {
 }
 
 // =====================================================
-// Backup & Restore Types
+// Kimlik doğrulama
 // =====================================================
 
+export interface LoginRequest {
+  username: string;
+  password: string;
+}
+
+/** C# LoginResponse. */
+export interface LoginResponse {
+  token: string;
+  expiresAt: string;
+  tokenType: string;
+}
+
+// =====================================================
+// Yedekleme & geri yükleme
+// =====================================================
+
+/** C# BackupInfo. */
 export interface BackupInfo {
   fileName: string;
-  createdAt: string;
   sizeBytes: number;
+  createdAt: string;
 }
 
+/** C# BackupResponse. */
 export interface BackupResult {
   fileName: string;
+  path: string;
   sizeBytes: number;
-}
-
-export interface RetentionConfig {
-  retentionDays: number;
-  diskPath: string;
+  createdAt: string;
 }
 
 // =====================================================
-// Discovery Types
+// Etiket keşfi
 // =====================================================
 
 export interface DiscoveryRequest {
@@ -205,18 +290,26 @@ export interface DiscoveryRequest {
   connectionString?: string;
 }
 
+/** C# DiscoveryProgress. */
 export interface DiscoveryProgress {
   isScanning: boolean;
   tagsDiscovered: number;
   totalScanned: number;
   errors: number;
-  currentAddress?: string;
-  startedAt?: string;
-  completedAt?: string;
-  errorMessage?: string;
+  currentAddress?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  errorMessage?: string | null;
 }
 
+/** C# DiscoveryResponse. */
 export interface DiscoveryResponse {
   tags: TagDefinition[];
   progress: DiscoveryProgress;
+}
+
+/** C# ImportResultResponse. */
+export interface ImportResult {
+  imported: number;
+  subscribed: number;
 }

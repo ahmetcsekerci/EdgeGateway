@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dapper;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
@@ -6,10 +7,28 @@ namespace EdgeGateway.Infrastructure.Sqlite;
 
 /// <summary>
 /// <c>Tags</c> tablosu üzerinde etiket tanımlarını okuyup yazan depo.
+///
+/// NOT: Okumalar <see cref="TagRowDto"/> üzerinden yapılır — Dapper.AOT'un
+/// üretilmiş row factory'si TEXT sütunları doğrudan <see cref="DateTimeOffset"/>'a
+/// çeviremez ve <see cref="InvalidCastException"/> fırlatır.
 /// </summary>
 public sealed class SqliteTagRepository : ITagRepository
 {
-    private const string SelectColumns = "Id, TagId, Name, Description, Unit, Enabled, CreatedAt, UpdatedAt";
+    private const string SelectColumns =
+        "Id, TagId, Name, Description, Unit, Enabled, " +
+        "Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, " +
+        "CreatedAt, UpdatedAt";
+
+    /// <summary>INSERT/UPDATE için ortak parametre listesi.</summary>
+    private const string InsertColumns =
+        "TagId, Name, Description, Unit, Enabled, " +
+        "Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, " +
+        "CreatedAt, UpdatedAt";
+
+    private const string InsertValues =
+        "@TagId, @Name, @Description, @Unit, @Enabled, " +
+        "@Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, " +
+        "@CreatedAt, @UpdatedAt";
 
     private readonly ISqliteConnectionFactory _connectionFactory;
 
@@ -23,14 +42,14 @@ public sealed class SqliteTagRepository : ITagRepository
     {
         using var connection = _connectionFactory.CreateConnection();
 
-        var rows = await connection.QueryAsync<TagDefinition>(
+        var rows = await connection.QueryAsync<TagRowDto>(
             $"""
             SELECT {SelectColumns}
             FROM Tags
             ORDER BY TagId ASC;
             """);
 
-        return rows.AsList();
+        return rows.Select(r => r.ToTagDefinition()).ToList();
     }
 
     /// <inheritdoc />
@@ -38,13 +57,15 @@ public sealed class SqliteTagRepository : ITagRepository
     {
         using var connection = _connectionFactory.CreateConnection();
 
-        return await connection.QuerySingleOrDefaultAsync<TagDefinition>(
+        var row = await connection.QuerySingleOrDefaultAsync<TagRowDto>(
             $"""
             SELECT {SelectColumns}
             FROM Tags
             WHERE Id = @Id;
             """,
             new { Id = id });
+
+        return row?.ToTagDefinition();
     }
 
     /// <inheritdoc />
@@ -52,13 +73,15 @@ public sealed class SqliteTagRepository : ITagRepository
     {
         using var connection = _connectionFactory.CreateConnection();
 
-        return await connection.QuerySingleOrDefaultAsync<TagDefinition>(
+        var row = await connection.QuerySingleOrDefaultAsync<TagRowDto>(
             $"""
             SELECT {SelectColumns}
             FROM Tags
             WHERE TagId = @TagId;
             """,
             new { TagId = tagId });
+
+        return row?.ToTagDefinition();
     }
 
     /// <inheritdoc />
@@ -66,9 +89,9 @@ public sealed class SqliteTagRepository : ITagRepository
     {
         using var connection = _connectionFactory.CreateConnection();
 
-        const string sql = """
-            INSERT INTO Tags (TagId, Name, Description, Unit, Enabled, CreatedAt, UpdatedAt)
-            VALUES (@TagId, @Name, @Description, @Unit, @Enabled, @CreatedAt, @UpdatedAt);
+        const string sql = $"""
+            INSERT INTO Tags ({InsertColumns})
+            VALUES ({InsertValues});
             SELECT last_insert_rowid();
             """;
 
@@ -76,7 +99,7 @@ public sealed class SqliteTagRepository : ITagRepository
         tag.CreatedAt = now;
         tag.UpdatedAt = now;
 
-        return await connection.ExecuteScalarAsync<long>(sql, tag);
+        return await connection.ExecuteScalarAsync<long>(sql, ToParameters(tag));
     }
 
     /// <inheritdoc />
@@ -94,10 +117,16 @@ public sealed class SqliteTagRepository : ITagRepository
                 Description = @Description,
                 Unit = @Unit,
                 Enabled = @Enabled,
+                Address = @Address,
+                DataType = @DataType,
+                Protocol = @Protocol,
+                AdapterInstance = @AdapterInstance,
+                ScanRateMs = @ScanRateMs,
+                Deadband = @Deadband,
                 UpdatedAt = @UpdatedAt
             WHERE Id = @Id;
             """,
-            tag);
+            ToParameters(tag, includeId: true));
 
         return affected > 0;
     }
@@ -123,6 +152,7 @@ public sealed class SqliteTagRepository : ITagRepository
         }
 
         using var connection = _connectionFactory.CreateConnection();
+        connection.Open();
         using var transaction = connection.BeginTransaction();
 
         var now = DateTimeOffset.UtcNow;
@@ -130,14 +160,20 @@ public sealed class SqliteTagRepository : ITagRepository
 
         try
         {
-            const string sql = """
-                INSERT INTO Tags (TagId, Name, Description, Unit, Enabled, CreatedAt, UpdatedAt)
-                VALUES (@TagId, @Name, @Description, @Unit, @Enabled, @CreatedAt, @UpdatedAt)
+            const string sql = $"""
+                INSERT INTO Tags ({InsertColumns})
+                VALUES ({InsertValues})
                 ON CONFLICT(TagId) DO UPDATE SET
                     Name = excluded.Name,
                     Description = excluded.Description,
                     Unit = excluded.Unit,
                     Enabled = excluded.Enabled,
+                    Address = excluded.Address,
+                    DataType = excluded.DataType,
+                    Protocol = excluded.Protocol,
+                    AdapterInstance = excluded.AdapterInstance,
+                    ScanRateMs = excluded.ScanRateMs,
+                    Deadband = excluded.Deadband,
                     UpdatedAt = excluded.UpdatedAt;
                 """;
 
@@ -147,7 +183,7 @@ public sealed class SqliteTagRepository : ITagRepository
 
                 tag.CreatedAt = now;
                 tag.UpdatedAt = now;
-                count += await connection.ExecuteAsync(sql, tag, transaction);
+                count += await connection.ExecuteAsync(sql, ToParameters(tag), transaction);
             }
 
             transaction.Commit();
@@ -166,5 +202,54 @@ public sealed class SqliteTagRepository : ITagRepository
 
             throw;
         }
+    }
+
+    /// <summary>
+    /// Zaman damgalarını ISO-8601 ("O") metne çevirerek parametre nesnesi üretir.
+    /// Yazma tarafında da DateTimeOffset doğrudan geçilmez; okuma tarafıyla
+    /// aynı biçimin korunması garanti edilir.
+    /// </summary>
+    private static object ToParameters(TagDefinition tag, bool includeId = false)
+    {
+        var createdAt = tag.CreatedAt.ToString("O", CultureInfo.InvariantCulture);
+        var updatedAt = tag.UpdatedAt.ToString("O", CultureInfo.InvariantCulture);
+
+        if (includeId)
+        {
+            return new
+            {
+                Id = tag.Id ?? 0,
+                tag.TagId,
+                tag.Name,
+                tag.Description,
+                tag.Unit,
+                tag.Enabled,
+                tag.Address,
+                tag.DataType,
+                tag.Protocol,
+                tag.AdapterInstance,
+                tag.ScanRateMs,
+                tag.Deadband,
+                CreatedAt = createdAt,
+                UpdatedAt = updatedAt,
+            };
+        }
+
+        return new
+        {
+            tag.TagId,
+            tag.Name,
+            tag.Description,
+            tag.Unit,
+            tag.Enabled,
+            tag.Address,
+            tag.DataType,
+            tag.Protocol,
+            tag.AdapterInstance,
+            tag.ScanRateMs,
+            tag.Deadband,
+            CreatedAt = createdAt,
+            UpdatedAt = updatedAt,
+        };
     }
 }

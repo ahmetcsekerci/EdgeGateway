@@ -2,30 +2,96 @@ using System.Text.Json.Serialization;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Config;
+using EdgeGateway.Host.Scada;
 
 namespace EdgeGateway.Host.Api;
 
 /// <summary>
 /// Native AOT uyumlu JSON serileştirme için source-generated bağlam.
 /// Minimal API gövde/yanıt serileştirmesinde reflection yerine bu bağlam kullanılır.
+///
+/// ÖNEMLİ: Bir uç noktanın döndürdüğü/aldığı HER somut tip burada kayıtlı olmalıdır.
+/// Eksik tip, Native AOT yayınında çalışma zamanında NotSupportedException'a yol açar
+/// (JIT/geliştirme derlemesinde reflection'a düştüğü için fark edilmez).
+/// IReadOnlyList&lt;T&gt; gibi arayüz tipleri desteklenmez — somut List&lt;T&gt; kullanın.
 /// </summary>
+// --- Etiketler ---
 [JsonSerializable(typeof(TagDefinition))]
 [JsonSerializable(typeof(List<TagDefinition>))]
 [JsonSerializable(typeof(ImportTagsRequest))]
+[JsonSerializable(typeof(ImportResultResponse))]
+
+// --- Keşif ---
 [JsonSerializable(typeof(DiscoveryRequest))]
 [JsonSerializable(typeof(DiscoveryResponse))]
 [JsonSerializable(typeof(DiscoveryProgress))]
-[JsonSerializable(typeof(RuntimeConfig))]
+
+// --- İzleme / durum ---
 [JsonSerializable(typeof(TagSnapshot))]
 [JsonSerializable(typeof(List<TagSnapshot>))]
 [JsonSerializable(typeof(DataPoint))]
 [JsonSerializable(typeof(List<DataPoint>))]
 [JsonSerializable(typeof(GatewayStatus))]
+[JsonSerializable(typeof(AdapterStatus))]
+[JsonSerializable(typeof(List<AdapterStatus>))]
 [JsonSerializable(typeof(SyncStatusRecord))]
 [JsonSerializable(typeof(SensorRecord))]
+
+// --- Yapılandırma ---
+[JsonSerializable(typeof(RuntimeConfig))]
+[JsonSerializable(typeof(PurgeConfigDto))]
+[JsonSerializable(typeof(DeadbandDto))]
+[JsonSerializable(typeof(RetentionDto))]
+
+// --- Alarmlar ---
 [JsonSerializable(typeof(AlarmRule))]
 [JsonSerializable(typeof(List<AlarmRule>))]
 [JsonSerializable(typeof(AlarmInstance))]
 [JsonSerializable(typeof(List<AlarmInstance>))]
+[JsonSerializable(typeof(AlarmSummary))]
 [JsonSerializable(typeof(AcknowledgeRequest))]
+[JsonSerializable(typeof(BulkAcknowledgeRequest))]
+[JsonSerializable(typeof(AlarmClearedDto))]
+
+// --- KPI / yönetici panosu ---
+[JsonSerializable(typeof(OeeSnapshot))]
+[JsonSerializable(typeof(EnergySnapshot))]
+[JsonSerializable(typeof(DashboardSummaryResponse))]
+
+// --- Kimlik doğrulama ---
+[JsonSerializable(typeof(LoginRequest))]
+[JsonSerializable(typeof(LoginResponse))]
+
+// --- Yedekleme / geri yükleme ---
+[JsonSerializable(typeof(RestoreRequest))]
+[JsonSerializable(typeof(BackupResponse))]
+[JsonSerializable(typeof(BackupInfo))]
+[JsonSerializable(typeof(List<BackupInfo>))]
+[JsonSerializable(typeof(BackupInfo[]))]
+[JsonSerializable(typeof(RestoreResponse))]
+
+// --- Canlı telemetri (SignalR) ---
+[JsonSerializable(typeof(TagValueDto))]
+[JsonSerializable(typeof(List<TagValueDto>))]
+
+// --- SCADA / HMI ---
+[JsonSerializable(typeof(ScadaLayout))]
+[JsonSerializable(typeof(List<ScadaLayout>))]
+[JsonSerializable(typeof(ScadaAlarmRule))]
+[JsonSerializable(typeof(List<ScadaAlarmRule>))]
+[JsonSerializable(typeof(ScadaAlarmEvent))]
+[JsonSerializable(typeof(List<ScadaAlarmEvent>))]
+[JsonSerializable(typeof(AckRequest))]
+[JsonSerializable(typeof(AckAllResponse))]
+[JsonSerializable(typeof(SmtpSettingsDto))]
+[JsonSerializable(typeof(EdgeGateway.Host.Scada.SmtpSendResult))]
+[JsonSerializable(typeof(EdgeGateway.Host.Scada.TrendSeries))]
+[JsonSerializable(typeof(EdgeGateway.Host.Scada.TrendResponse))]
+
+// --- Genel ---
+[JsonSerializable(typeof(HealthResponse))]
+[JsonSerializable(typeof(ErrorResponse))]
+[JsonSerializable(typeof(int))]
+[JsonSerializable(typeof(long))]
+[JsonSerializable(typeof(string))]
 public sealed partial class EdgeJsonContext : JsonSerializerContext;

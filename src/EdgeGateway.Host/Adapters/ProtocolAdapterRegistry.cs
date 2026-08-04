@@ -26,8 +26,37 @@ public sealed class ProtocolAdapterRegistry
     /// <summary>Belirtilen ada sahip adaptörü getirir, yoksa <c>null</c>.</summary>
     public RegisteredAdapter? Get(string instanceName)
     {
+        if (string.IsNullOrWhiteSpace(instanceName))
+        {
+            return null;
+        }
+
         _adapters.TryGetValue(instanceName, out var entry);
         return entry;
+    }
+
+    /// <summary>
+    /// Protokol tipine göre ilk kayıtlı adaptörü getirir (örn. "OPC-UA", "opcua",
+    /// "OpcUa" hepsi aynı adaptörü bulur). Örnek adı eşleşmesi de kabul edilir.
+    /// </summary>
+    public RegisteredAdapter? GetByType(string adapterType)
+    {
+        var key = AdapterTypeKey.Normalize(adapterType);
+        if (key.Length == 0)
+        {
+            return null;
+        }
+
+        // Önce örnek adı ile birebir eşleşme (geriye dönük uyumluluk).
+        if (_adapters.TryGetValue(adapterType, out var byName))
+        {
+            return byName;
+        }
+
+        return _adapters.Values.FirstOrDefault(entry =>
+            AdapterTypeKey.Normalize(entry.Adapter.AdapterType) == key
+            || AdapterTypeKey.Normalize(entry.Configuration.AdapterType) == key
+            || AdapterTypeKey.Normalize(entry.Configuration.InstanceName) == key);
     }
 
     /// <summary>Yeni bir adaptör kaydeder. Aynı isimde adaptör varsa hata fırlatır.</summary>

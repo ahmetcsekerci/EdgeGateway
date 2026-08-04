@@ -1,0 +1,40 @@
+# ---- .NET build artifacts ----
+# NOT: Bu dizinler halihazırda depoya işlenmiş durumda (844 dosya).
+# Takipten çıkarmak için:  git rm -r --cached '**/bin' '**/obj'
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+*.userprefs
+.vs/
+
+# ---- Node / frontend ----
+node_modules/
+frontend/.vite/
+frontend/dist/
+
+# ---- Çalışma zamanı verisi ----
+# SQLite veritabanı, günlükler, sertifikalar ve yedekler kalıcı birimde tutulur;
+# asla depoya girmemelidir.
+*.db
+*.db-wal
+*.db-shm
+data/
+**/logs/
+**/certificates/
+**/backups/
+.restore_marker
+
+# ---- Sırlar ----
+.env
+.env.*
+!.env.example
+cloudflared/config.yml
+cloudflared/credentials.json
+
+# ---- IDE / OS ----
+.idea/
+.vscode/
+.DS_Store
+*.swp
+/src/EdgeGateway.Infrastructure.Retention/obj

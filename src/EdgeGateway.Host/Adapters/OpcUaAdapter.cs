@@ -25,6 +25,10 @@ public sealed class OpcUaAdapter : IProtocolAdapter
     private int _reconnectMaxDelayMs = 30000;
     private double _reconnectBackoffMultiplier = 2.0;
     private bool _useSecurity = false;
+
+    // Varsayılan true: opc-plc gibi kendinden imzalı sertifika kullanan
+    // simülatör/geliştirme sunucularıyla çalışabilmek için. ÜRETİMDE false yapın.
+    private bool _acceptUntrustedCertificates = true;
     private string? _username;
     private string? _password;
     private int _publishingIntervalMs = 500;
@@ -42,7 +46,6 @@ public sealed class OpcUaAdapter : IProtocolAdapter
 
     // Eşlenmiş etiket listesi
     private IReadOnlyList<TagDefinition> _tags = Array.Empty<TagDefinition>();
-    private readonly Dictionary<uint, string> _clientHandleToTagId = new();
 
     // Interlocked sayaçlar
     private long _successfulReadCount;
@@ -83,7 +86,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter
 
     public async Task StopAsync()
     {
-        CancelReconnect();
+        CancelReconnect(waitForCompletion: true);
 
         await _sessionLock.WaitAsync();
         try
@@ -120,63 +123,97 @@ public sealed class OpcUaAdapter : IProtocolAdapter
         _logger.LogInformation("OpcUa '{Name}' durduruldu.", InstanceName);
     }
 
+    /// <summary>
+    /// Oturumu kapatıp yeniden kurar. Başarısız olursa istisna fırlatır; arka plan
+    /// yeniden bağlanma döngüsü (<see cref="ReconnectLoopAsync"/>) bunu yakalayıp
+    /// üstel geri çekilme ile tekrar dener.
+    /// </summary>
     public async Task ReconnectAsync(CancellationToken cancellationToken = default)
     {
-        if (Interlocked.CompareExchange(ref _isReconnecting, 1, 0) != 0)
-        {
-            _logger.LogDebug("OpcUa '{Name}' yeniden bağlanma zaten devam ediyor.", InstanceName);
-            return;
-        }
+        _logger.LogInformation("OpcUa '{Name}' yeniden bağlanma başlatılıyor...", InstanceName);
 
+        await TearDownSessionAsync(cancellationToken).ConfigureAwait(false);
+        await ConnectAndSubscribeAsync(cancellationToken).ConfigureAwait(false);
+
+        _logger.LogInformation("OpcUa '{Name}' yeniden bağlanma başarılı.", InstanceName);
+    }
+
+    /// <summary>Mevcut abonelik ve oturumu güvenle kapatır (hata yutulur).</summary>
+    private async Task TearDownSessionAsync(CancellationToken ct)
+    {
+        await _sessionLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await _sessionLock.WaitAsync(cancellationToken);
-            try
+            await RemoveSubscriptionAsync().ConfigureAwait(false);
+
+            if (_session is not null)
             {
-                _logger.LogInformation("OpcUa '{Name}' yeniden bağlanma başlatılıyor...", InstanceName);
-
-                await RemoveSubscriptionAsync();
-
-                if (_session is not null)
+                try
                 {
                     _session.KeepAlive -= OnSessionKeepAlive;
                     _session.SessionClosing -= OnSessionClosing;
                     _session.Close();
                     _session.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "OpcUa '{Name}' oturum kapatma hatası (yok sayıldı).", InstanceName);
+                }
+                finally
+                {
                     _session = null;
                 }
             }
-            finally
-            {
-                _sessionLock.Release();
-            }
-
-            await ConnectAndSubscribeAsync(cancellationToken);
-            _logger.LogInformation("OpcUa '{Name}' yeniden bağlanma başarılı.", InstanceName);
-        }
-        catch (OperationCanceledException)
-        {
-            _logger.LogInformation("OpcUa '{Name}' yeniden bağlanma iptal edildi.", InstanceName);
-        }
-        catch (Exception ex)
-        {
-            Health = AdapterHealth.Degraded;
-            _logger.LogError(ex, "OpcUa '{Name}' yeniden bağlanma başarısız.", InstanceName);
         }
         finally
         {
-            Interlocked.Exchange(ref _isReconnecting, 0);
+            _sessionLock.Release();
         }
     }
 
-    public Task UpdateTagMappingsAsync(IReadOnlyList<TagDefinition> tags, CancellationToken cancellationToken = default)
+    public async Task UpdateTagMappingsAsync(IReadOnlyList<TagDefinition> tags, CancellationToken cancellationToken = default)
     {
         _tags = tags;
-        CancelReconnect();
 
-        TriggerReconnectAsync(CancellationToken.None);
-        _logger.LogInformation("OpcUa '{Name}' etiket eşlemeleri güncellendi ({Count} etiket).", InstanceName, _tags.Count);
-        return Task.CompletedTask;
+        // Oturum canlıysa tam yeniden bağlanmaya gerek yok — yalnızca aboneliği
+        // yeniden kur. Bu, keşif sonrası içe aktarımın anında etkili olmasını sağlar.
+        await _sessionLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (_session is { Connected: true })
+            {
+                await CreateSubscriptionAsync(cancellationToken).ConfigureAwait(false);
+                _logger.LogInformation(
+                    "OpcUa '{Name}' etiket eşlemeleri güncellendi ({Count} etiket), abonelik yenilendi.",
+                    InstanceName, _tags.Count);
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "OpcUa '{Name}' abonelik yenileme başarısız; yeniden bağlanma tetiklenecek.", InstanceName);
+        }
+        finally
+        {
+            _sessionLock.Release();
+        }
+
+        // Adaptör henüz başlatılmadıysa (StartAsync çağrılmadı) yeniden bağlanma
+        // tetiklemeye gerek yok — StartAsync zaten bağlanıp aboneliği kuracak.
+        if (_output is null)
+        {
+            _logger.LogInformation(
+                "OpcUa '{Name}' etiket eşlemeleri güncellendi ({Count} etiket); adaptör henüz başlatılmadı.",
+                InstanceName, _tags.Count);
+            return;
+        }
+
+        // Oturum yoksa/koptuysa yeniden bağlanma döngüsü aboneliği kuracaktır.
+        _logger.LogInformation(
+            "OpcUa '{Name}' etiket eşlemeleri güncellendi ({Count} etiket); oturum kapalı, yeniden bağlanılıyor.",
+            InstanceName, _tags.Count);
+        TriggerReconnect();
     }
 
     public async ValueTask DisposeAsync()
@@ -202,15 +239,17 @@ public sealed class OpcUaAdapter : IProtocolAdapter
                     ApplicationCertificate = new CertificateIdentifier
                     {
                         StoreType = CertificateStoreType.Directory,
-                        StorePath = $"/data/certificates/{InstanceName}/own",
+                        StorePath = Path.Combine(GatewayPaths.CertificatesDirectory, InstanceName, "own"),
                         SubjectName = $"CN=EdgeGateway-{InstanceName},O=EdgeGateway,C=DE"
                     },
                     TrustedPeerCertificates = new CertificateTrustList
                     {
                         StoreType = CertificateStoreType.Directory,
-                        StorePath = $"/data/certificates/{InstanceName}/trusted"
+                        StorePath = Path.Combine(GatewayPaths.CertificatesDirectory, InstanceName, "trusted")
                     },
-                    AutoAcceptUntrustedCertificates = !_useSecurity
+                    AutoAcceptUntrustedCertificates = _acceptUntrustedCertificates,
+                    RejectSHA1SignedCertificates = false,
+                    AddAppCertToTrustedStore = true
                 },
                 TransportConfigurations = new TransportConfigurationCollection(),
                 TransportQuotas = new TransportQuotas { OperationTimeout = _sessionTimeoutMs },
@@ -219,18 +258,69 @@ public sealed class OpcUaAdapter : IProtocolAdapter
 
             await appConfig.Validate(ApplicationType.Client).ConfigureAwait(false);
 
-            var application = new ApplicationInstance(appConfig);
-            var hasAppCertificate = await application.CheckApplicationInstanceCertificate(false, 0).ConfigureAwait(false);
-            if (!hasAppCertificate)
+            // Sunucu sertifikası doğrulaması.
+            // AutoAcceptUntrustedCertificates=true, sahte bir OPC UA sunucusunun
+            // (MITM) kabul edilmesine izin verir. Üretimde sunucu sertifikasını
+            // güvenilir depoya ekleyip AcceptUntrustedCertificates=false yapın.
+            appConfig.SecurityConfiguration.AutoAcceptUntrustedCertificates = _acceptUntrustedCertificates;
+
+            appConfig.CertificateValidator.CertificateValidation += (validator, e) =>
             {
-                throw new InvalidOperationException("OPC UA uygulama sertifikası eksik.");
+                if (_acceptUntrustedCertificates)
+                {
+                    _logger.LogDebug(
+                        "OpcUa '{Name}': Güvenilmeyen sunucu sertifikası kabul edildi — {Endpoint}, subject: {Subject}",
+                        InstanceName, _endpointUrl, e.Certificate?.Subject ?? "(bilinmiyor)");
+                    e.Accept = true;
+                    return;
+                }
+
+                _logger.LogError(
+                    "OpcUa '{Name}': Sunucu sertifikası REDDEDİLDİ ({Error}) — {Subject}. " +
+                    "Sertifikayı güvenilir depoya ekleyin veya AcceptUntrustedCertificates=true yapın.",
+                    InstanceName, e.Error?.StatusCode, e.Certificate?.Subject ?? "(bilinmiyor)");
+                e.Accept = false;
+            };
+
+            var application = new ApplicationInstance(appConfig);
+
+            // İstemci sertifikasını otomatik oluştur (2048-bit RSA, Basic256Sha256 için gerekli)
+            bool hasAppCertificate;
+            try
+            {
+                hasAppCertificate = await application.CheckApplicationInstanceCertificate(false, 2048)
+                    .ConfigureAwait(false);
+
+                if (!hasAppCertificate)
+                {
+                    _logger.LogWarning(
+                        "OpcUa '{Name}': İstemci sertifikası oluşturulamadı. Bağlantı denenecek.",
+                        InstanceName);
+                }
+                else
+                {
+                    _logger.LogInformation(
+                        "OpcUa '{Name}': İstemci sertifikası hazır (2048-bit).",
+                        InstanceName);
+                }
+            }
+            catch (Exception certEx)
+            {
+                _logger.LogWarning(certEx,
+                    "OpcUa '{Name}': Sertifika işlemi başarısız, güvenliksiz devam ediliyor.",
+                    InstanceName);
+                hasAppCertificate = false;
             }
 
             _application = application;
 
-            var selectedEndpoint = CoreClientUtils.SelectEndpoint(_endpointUrl, _useSecurity, 15000);
-            var endpointConfiguration = EndpointConfiguration.Create(appConfig);
-            var configuredEndpoint = new ConfiguredEndpoint(null, selectedEndpoint, endpointConfiguration);
+            // Robust endpoint seçimi: None → Basic256Sha256 → Basic128Rsa15
+            var configuredEndpoint = SelectBestEndpoint(appConfig);
+            if (configuredEndpoint is null)
+            {
+                throw new InvalidOperationException(
+                    $"OPC UA '{InstanceName}': Uygun uç nokta bulunamadı ({_endpointUrl})");
+            }
 
             UserIdentity userIdentity = _username is not null
                 ? new UserIdentity(_username, _password ?? string.Empty)
@@ -278,43 +368,79 @@ public sealed class OpcUaAdapter : IProtocolAdapter
             PublishingEnabled = true,
         };
 
-        _clientHandleToTagId.Clear();
-
         var monitoredItems = new List<MonitoredItem>();
-        uint clientHandle = 0;
 
         foreach (var tag in _tags)
         {
-            if (string.IsNullOrWhiteSpace(tag.Address)) continue;
+            if (string.IsNullOrWhiteSpace(tag.Address))
+            {
+                _logger.LogWarning(
+                    "OpcUa '{Name}': TagId={TagId} adres (NodeId) içermiyor, atlanıyor.",
+                    InstanceName, tag.TagId);
+                continue;
+            }
 
-            clientHandle++;
-            _clientHandleToTagId[clientHandle] = tag.TagId;
+            NodeId nodeId;
+            try
+            {
+                // NodeId.Parse: "ns=3;s=FastUInt1" biçimini doğru çözer.
+                // new NodeId(string) metni namespace 0'da String identifier sanar
+                // ve sunucu "BadNodeIdUnknown" döndürür (abonelik sessizce boş kalır).
+                nodeId = NodeId.Parse(tag.Address);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "OpcUa '{Name}': TagId={TagId} için geçersiz NodeId '{Address}', atlanıyor.",
+                    InstanceName, tag.TagId, tag.Address);
+                continue;
+            }
 
             var item = new MonitoredItem
             {
-                DisplayName = tag.Name ?? tag.TagId,
-                StartNodeId = new NodeId(tag.Address),
+                DisplayName = string.IsNullOrWhiteSpace(tag.Name) ? tag.TagId : tag.Name,
+                StartNodeId = nodeId,
                 AttributeId = Attributes.Value,
-                SamplingInterval = _publishingIntervalMs,
+                SamplingInterval = tag.ScanRateMs > 0 ? tag.ScanRateMs : _publishingIntervalMs,
                 QueueSize = 1,
                 DiscardOldest = true,
+                // Bildirim geri çağrısında etiketi bulmak için TagId'yi doğrudan
+                // öğeye iliştir. (Önceki sürüm Handle'ı hiç atamıyordu; bu yüzden
+                // tüm bildirimler eşleşmeyip sessizce düşüyordu.)
+                Handle = tag.TagId
             };
 
             item.Notification += OnMonitoredItemNotification;
             monitoredItems.Add(item);
         }
 
-        if (monitoredItems.Count > 0)
+        if (monitoredItems.Count == 0)
         {
-            _subscription.AddItems(monitoredItems);
+            _logger.LogWarning(
+                "OpcUa '{Name}': abone olunacak etiket yok. Etiket keşfi/içe aktarımı yapıldı mı?",
+                InstanceName);
+            return;
         }
 
+        _subscription.AddItems(monitoredItems);
         _session.AddSubscription(_subscription);
         _subscription.Create();
 
+        // Sunucunun her öğeyi gerçekten kabul ettiğini doğrula.
+        var rejected = _subscription.MonitoredItems
+            .Where(i => ServiceResult.IsBad(i.Status.Error))
+            .ToList();
+
+        foreach (var bad in rejected)
+        {
+            _logger.LogWarning(
+                "OpcUa '{Name}': '{Node}' izlenemiyor — {Error}",
+                InstanceName, bad.StartNodeId, bad.Status.Error);
+        }
+
         _logger.LogInformation(
-            "OpcUa '{Name}' abonelik oluşturuldu: {ItemCount} öğe, yayın aralığı {Interval}ms.",
-            InstanceName, monitoredItems.Count, _publishingIntervalMs);
+            "OpcUa '{Name}' abonelik oluşturuldu: {Accepted}/{Total} öğe aktif, yayın aralığı {Interval}ms.",
+            InstanceName, monitoredItems.Count - rejected.Count, monitoredItems.Count, _publishingIntervalMs);
     }
 
     private async Task RemoveSubscriptionAsync()
@@ -344,31 +470,68 @@ public sealed class OpcUaAdapter : IProtocolAdapter
 
     private void OnMonitoredItemNotification(MonitoredItem item, MonitoredItemNotificationEventArgs e)
     {
-        if (_output is null || e.NotificationValue is not MonitoredItemNotification notification)
+        var output = _output;
+        if (output is null) return;
+
+        // Etiket kimliği doğrudan öğeye iliştirilmiştir (CreateSubscriptionAsync).
+        if (item.Handle is not string tagId || string.IsNullOrEmpty(tagId))
+        {
+            _logger.LogDebug(
+                "OpcUa '{Name}': '{Node}' bildirimi eşlenemedi (Handle boş).",
+                InstanceName, item.StartNodeId);
+            return;
+        }
+
+        if (e.NotificationValue is not MonitoredItemNotification notification)
             return;
 
-        var clientHandle = (uint)(item.Handle?.GetHashCode() ?? 0);
-        if (!_clientHandleToTagId.TryGetValue(clientHandle, out var tagId))
+        var dataValue = notification.Value;
+        if (dataValue is null) return;
+
+        var isGood = StatusCode.IsGood(dataValue.StatusCode);
+        if (!isGood)
+        {
+            Interlocked.Increment(ref _failedReadCount);
+        }
+
+        // Sunucu zaman damgasını tercih et; yoksa yerel saate düş.
+        var timestamp = dataValue.SourceTimestamp != DateTime.MinValue
+            ? new DateTimeOffset(dataValue.SourceTimestamp.ToUniversalTime(), TimeSpan.Zero)
+            : DateTimeOffset.UtcNow;
+
+        var tagValue = new TagValue(
+            tagId,
+            timestamp,
+            ConvertOpcValue(dataValue.WrappedValue),
+            isGood ? Quality.Good : Quality.Bad);
+
+        // Kanal doluysa OPC UA yayın iş parçacığını bloklamadan yaz.
+        if (output.TryWrite(tagValue))
+        {
+            if (isGood)
+            {
+                Interlocked.Increment(ref _successfulReadCount);
+                LastSuccessfulRead = DateTime.UtcNow;
+            }
             return;
-
-        var value = ConvertOpcValue(notification.Value);
-        var timestamp = DateTimeOffset.UtcNow;
-        var quality = StatusCode.IsGood(notification.Value.StatusCode) ? Quality.Good : Quality.Bad;
-
-        var tagValue = new TagValue(tagId, timestamp, value, quality);
+        }
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await _output.WriteAsync(tagValue);
-                Interlocked.Increment(ref _successfulReadCount);
-                LastSuccessfulRead = DateTime.UtcNow;
+                await output.WriteAsync(tagValue).ConfigureAwait(false);
+                if (isGood)
+                {
+                    Interlocked.Increment(ref _successfulReadCount);
+                    LastSuccessfulRead = DateTime.UtcNow;
+                }
             }
             catch (Exception ex)
             {
                 Interlocked.Increment(ref _failedReadCount);
-                _logger.LogWarning(ex, "OpcUa '{Name}' TagId={TagId}: değer kanala yazılamadı.", InstanceName, tagId);
+                _logger.LogWarning(ex,
+                    "OpcUa '{Name}' TagId={TagId}: değer kanala yazılamadı.", InstanceName, tagId);
             }
         });
     }
@@ -387,7 +550,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter
         {
             Health = AdapterHealth.Degraded;
             _logger.LogWarning("OpcUa '{Name}' keep-alive hatası: {Status}", InstanceName, e.Status);
-            TriggerReconnectAsync(CancellationToken.None);
+            TriggerReconnect();
         }
     }
 
@@ -395,65 +558,101 @@ public sealed class OpcUaAdapter : IProtocolAdapter
     {
         Health = AdapterHealth.Degraded;
         _logger.LogWarning("OpcUa '{Name}' oturum kapanıyor, yeniden bağlanma tetikleniyor.", InstanceName);
-        TriggerReconnectAsync(CancellationToken.None);
+        TriggerReconnect();
     }
 
     // -------- Otomatik yeniden bağlanma (exponential backoff) --------
 
-    private void TriggerReconnectAsync(CancellationToken ct)
+    /// <summary>
+    /// Arka planda üstel geri çekilmeli yeniden bağlanma döngüsünü başlatır.
+    /// Tek-uçuş (single-flight): döngü zaten çalışıyorsa yeni bir tane başlatılmaz.
+    /// Çağıran iş parçacığını (OPC UA keep-alive callback'i) ASLA bloklamaz.
+    /// </summary>
+    private void TriggerReconnect()
     {
-        CancelReconnect();
+        if (Interlocked.CompareExchange(ref _isReconnecting, 1, 0) != 0)
+        {
+            _logger.LogDebug("OpcUa '{Name}' yeniden bağlanma zaten devam ediyor.", InstanceName);
+            return;
+        }
 
-        _reconnectCts = new CancellationTokenSource();
-        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _reconnectCts.Token);
-        _reconnectTask = ReconnectWithBackoffAsync(linkedCts.Token);
+        var cts = new CancellationTokenSource();
+        _reconnectCts = cts;
+        _reconnectTask = Task.Run(() => ReconnectLoopAsync(cts.Token));
     }
 
-    private async Task ReconnectWithBackoffAsync(CancellationToken ct)
+    /// <summary>
+    /// Bağlantı kurulana veya iptal edilene kadar üstel geri çekilme ile dener:
+    /// 500ms → 1s → 2s → … → 30s (üst sınır).
+    /// </summary>
+    private async Task ReconnectLoopAsync(CancellationToken ct)
     {
         var delay = _reconnectInitialDelayMs;
+        var attempt = 0;
 
-        while (!ct.IsCancellationRequested)
+        try
         {
-            try
+            while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(delay, ct);
-                await ReconnectAsync(ct);
-                Health = AdapterHealth.Healthy;
-                _logger.LogInformation("OpcUa '{Name}' yeniden bağlandı (backoff: {Delay}ms).", InstanceName, delay);
-                return;
+                attempt++;
+                try
+                {
+                    await Task.Delay(delay, ct).ConfigureAwait(false);
+                    await ReconnectAsync(ct).ConfigureAwait(false);
+
+                    Health = AdapterHealth.Healthy;
+                    _logger.LogInformation(
+                        "OpcUa '{Name}' yeniden bağlandı ({Attempt}. deneme, gecikme {Delay}ms).",
+                        InstanceName, attempt, delay);
+                    return;
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Health = AdapterHealth.Degraded;
+                    _logger.LogWarning(ex,
+                        "OpcUa '{Name}' yeniden bağlanma denemesi {Attempt} başarısız. Sonraki deneme: {Delay}ms.",
+                        InstanceName, attempt, delay);
+                    delay = (int)Math.Min(delay * _reconnectBackoffMultiplier, _reconnectMaxDelayMs);
+                }
             }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "OpcUa '{Name}' yeniden bağlanma denemesi başarısız. Sonraki deneme: {Delay}ms.",
-                    InstanceName, delay);
-                delay = (int)Math.Min(delay * _reconnectBackoffMultiplier, _reconnectMaxDelayMs);
-            }
+        }
+        finally
+        {
+            // Döngü bittiğinde bayrağı serbest bırak ki sonraki kopmada yeniden tetiklenebilsin.
+            Interlocked.Exchange(ref _isReconnecting, 0);
         }
     }
 
-    private void CancelReconnect()
+    /// <summary>
+    /// Devam eden yeniden bağlanma döngüsünü iptal eder. Bloklamaz — yalnızca
+    /// <see cref="StopAsync"/> kısa bir süre bekler.
+    /// </summary>
+    private void CancelReconnect(bool waitForCompletion = false)
     {
+        var cts = Interlocked.Exchange(ref _reconnectCts, null);
+        var task = Interlocked.Exchange(ref _reconnectTask, null);
+
         try
         {
-            _reconnectCts?.Cancel();
-            _reconnectCts?.Dispose();
-            _reconnectCts = null;
+            cts?.Cancel();
 
-            if (_reconnectTask is not null)
+            if (waitForCompletion && task is not null)
             {
-                try { _reconnectTask.Wait(TimeSpan.FromSeconds(3)); }
-                catch { /* yut */ }
-                _reconnectTask = null;
+                try { task.Wait(TimeSpan.FromSeconds(3)); }
+                catch { /* iptal istisnaları beklenir */ }
             }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "OpcUa '{Name}' yeniden bağlanma iptali sırasında hata.", InstanceName);
+        }
+        finally
+        {
+            cts?.Dispose();
         }
     }
 
@@ -475,6 +674,8 @@ public sealed class OpcUaAdapter : IProtocolAdapter
             _reconnectBackoffMultiplier = rbmNode.GetValue<double>();
         if (parameters.TryGetPropertyValue("UseSecurity", out var secNode) && secNode is not null)
             _useSecurity = secNode.GetValue<bool>();
+        if (parameters.TryGetPropertyValue("AcceptUntrustedCertificates", out var autNode) && autNode is not null)
+            _acceptUntrustedCertificates = autNode.GetValue<bool>();
         if (parameters.TryGetPropertyValue("Username", out var unNode) && unNode is not null)
             _username = unNode.GetValue<string>();
         if (parameters.TryGetPropertyValue("Password", out var pwNode) && pwNode is not null)
@@ -486,6 +687,98 @@ public sealed class OpcUaAdapter : IProtocolAdapter
     }
 
     // -------- Yardımcılar --------
+
+    /// <summary>
+    /// Sağlam uç nokta seçimi: None → Basic256Sha256 → Basic128Rsa15 → ilk bulunan.
+    /// Sunucudan keşfedilen tüm uç noktalar arasından en uygun security policy ile eşleşeni seçer.
+    /// </summary>
+    private ConfiguredEndpoint? SelectBestEndpoint(ApplicationConfiguration appConfig)
+    {
+        var endpointConfig = EndpointConfiguration.Create(appConfig);
+        var endpointDescription = DiscoverBestEndpointDescription();
+
+        if (endpointDescription is null)
+        {
+            _logger.LogError("OpcUa '{Name}': Sunucudan uç nokta keşfi başarısız ({Endpoint}).",
+                InstanceName, _endpointUrl);
+            return null;
+        }
+
+        var endpoint = new ConfiguredEndpoint(null, endpointDescription, endpointConfig);
+
+        _logger.LogInformation(
+            "OpcUa '{Name}': Seçilen uç nokta — {SecurityPolicy}, {SecurityMode}",
+            InstanceName,
+            endpointDescription.SecurityPolicyUri ?? "None",
+            endpointDescription.SecurityMode);
+
+        return endpoint;
+    }
+
+    /// <summary>
+    /// Sunucudaki uç noktaları keşfeder ve tercih sırasına göre en uygun olanı seçer:
+    /// None → Basic256Sha256 → Basic128Rsa15 → ilk bulunan.
+    /// </summary>
+    private EndpointDescription? DiscoverBestEndpointDescription()
+    {
+        // UseSecurity=true ise şifreli politikalar önce denenir; aksi halde
+        // en hızlı/en uyumlu seçenek olan None tercih edilir.
+        var preferredSecurityPolicies = _useSecurity
+            ? new[]
+            {
+                SecurityPolicies.Basic256Sha256,
+                SecurityPolicies.Basic128Rsa15,
+                SecurityPolicies.None,
+            }
+            : new[]
+            {
+                SecurityPolicies.None,
+                SecurityPolicies.Basic256Sha256,
+                SecurityPolicies.Basic128Rsa15,
+            };
+
+        EndpointDescriptionCollection? discoveredEndpoints;
+        using (var discoveryClient = DiscoveryClient.Create(new Uri(_endpointUrl)))
+        {
+            discoveredEndpoints = discoveryClient.GetEndpoints(null);
+        }
+
+        if (discoveredEndpoints is null || discoveredEndpoints.Count == 0)
+            return null;
+
+        _logger.LogDebug(
+            "OpcUa '{Name}': {Count} uç nokta keşfedildi — {Endpoints}",
+            InstanceName,
+            discoveredEndpoints.Count,
+            string.Join(", ", discoveredEndpoints.Select(e =>
+                $"{e.SecurityPolicyUri?.Split('#').LastOrDefault() ?? "None"}/{e.SecurityMode}")));
+
+        // Sırasıyla tercih edilen security policy'leri dene
+        foreach (var policy in preferredSecurityPolicies)
+        {
+            // Önce SignAndEncrypt dene (sunucu destekliyorsa)
+            var bestMatch = discoveredEndpoints
+                .Where(e => e.SecurityPolicyUri == policy)
+                .OrderByDescending(e => e.SecurityMode)
+                .FirstOrDefault();
+
+            if (bestMatch is not null)
+                return bestMatch;
+
+            // None policy için sadece None security mode geçerli
+            if (policy == SecurityPolicies.None)
+            {
+                var noneMatch = discoveredEndpoints
+                    .FirstOrDefault(e => e.SecurityPolicyUri == SecurityPolicies.None
+                        && e.SecurityMode == MessageSecurityMode.None);
+                if (noneMatch is not null)
+                    return noneMatch;
+            }
+        }
+
+        // Hiçbiri eşleşmezse bulunan ilk uç noktayı döndür
+        return discoveredEndpoints[0];
+    }
 
     private static double ConvertOpcValue(Variant value)
     {
