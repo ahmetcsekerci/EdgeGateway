@@ -44,11 +44,11 @@ import {
 import {
   KpiCardWidget,
   BarChartWidget,
-  TrendWidget,
   DialWidget,
   AlarmBadgeWidget,
   StatusMatrixWidget,
 } from "./ExecutiveWidgets";
+import { TrendWidget } from "./TrendWidget";
 
 export interface WidgetDefinition {
   type: WidgetType;
@@ -67,33 +67,151 @@ export interface WidgetDefinition {
 
 export const WIDGET_DEFINITIONS: WidgetDefinition[] = [
   // ---------- Süreç ----------
-  { type: "tank", label: "Tank", icon: Cylinder, component: TankWidget, group: "process" },
-  { type: "pump", label: "Pump", icon: Fan, component: PumpWidget, group: "process" },
-  { type: "valve", label: "Valve", icon: LayoutGrid, component: ValveWidget, group: "process" },
-  { type: "gauge", label: "Gauge", icon: Gauge, component: GaugeWidget, group: "process" },
-  { type: "indicator", label: "Indicator", icon: CircleDot, component: IndicatorWidget, group: "process" },
-  { type: "toggle", label: "Switch", icon: ToggleLeft, component: ToggleWidget, group: "process" },
-  { type: "multistate", label: "State Label", icon: Tag, component: MultiStateWidget, group: "process" },
-  { type: "valueLabel", label: "Value", icon: Hash, component: ValueLabelWidget, group: "process" },
+  {
+    type: "tank",
+    label: "Tank",
+    icon: Cylinder,
+    component: TankWidget,
+    group: "process",
+  },
+  {
+    type: "pump",
+    label: "Pump",
+    icon: Fan,
+    component: PumpWidget,
+    group: "process",
+  },
+  {
+    type: "valve",
+    label: "Valve",
+    icon: LayoutGrid,
+    component: ValveWidget,
+    group: "process",
+  },
+  {
+    type: "gauge",
+    label: "Gauge",
+    icon: Gauge,
+    component: GaugeWidget,
+    group: "process",
+  },
+  {
+    type: "indicator",
+    label: "Indicator",
+    icon: CircleDot,
+    component: IndicatorWidget,
+    group: "process",
+  },
+  {
+    type: "toggle",
+    label: "Switch",
+    icon: ToggleLeft,
+    component: ToggleWidget,
+    group: "process",
+  },
+  {
+    type: "multistate",
+    label: "State Label",
+    icon: Tag,
+    component: MultiStateWidget,
+    group: "process",
+  },
+  {
+    type: "valueLabel",
+    label: "Value",
+    icon: Hash,
+    component: ValueLabelWidget,
+    group: "process",
+  },
 
   // ---------- Kontrol (yazma — SBO onaylı) ----------
-  { type: "setpoint", label: "Setpoint", icon: Keyboard, component: SetpointWidget, group: "control", isControl: true },
-  { type: "commandToggle", label: "Cmd Switch", icon: Power, component: CommandToggleWidget, group: "control", isControl: true },
-  { type: "pushButton", label: "Push Button", icon: MousePointerClick, component: PushButtonWidget, group: "control", isControl: true },
-  { type: "slider", label: "Slider", icon: SlidersHorizontal, component: SliderWidget, group: "control", isControl: true },
+  {
+    type: "setpoint",
+    label: "Setpoint",
+    icon: Keyboard,
+    component: SetpointWidget,
+    group: "control",
+    isControl: true,
+  },
+  {
+    type: "commandToggle",
+    label: "Cmd Switch",
+    icon: Power,
+    component: CommandToggleWidget,
+    group: "control",
+    isControl: true,
+  },
+  {
+    type: "pushButton",
+    label: "Push Button",
+    icon: MousePointerClick,
+    component: PushButtonWidget,
+    group: "control",
+    isControl: true,
+  },
+  {
+    type: "slider",
+    label: "Slider",
+    icon: SlidersHorizontal,
+    component: SliderWidget,
+    group: "control",
+    isControl: true,
+  },
 
   // ---------- Yönetici ----------
-  { type: "kpiCard", label: "KPI Card", icon: Hash, component: KpiCardWidget, group: "executive" },
-  { type: "barChart", label: "Bar Chart", icon: BarChart3, component: BarChartWidget, group: "executive", multiTag: true },
-  { type: "trend", label: "Trend", icon: Activity, component: TrendWidget, group: "executive", multiTag: true },
-  { type: "dial", label: "Gauge Dial", icon: CircleGauge, component: DialWidget, group: "executive" },
-  { type: "alarmBadge", label: "Alarm Count", icon: BellRing, component: AlarmBadgeWidget, group: "executive", noBinding: true },
-  { type: "statusMatrix", label: "Status Matrix", icon: Grid3x3, component: StatusMatrixWidget, group: "executive", multiTag: true },
+  {
+    type: "kpiCard",
+    label: "KPI Card",
+    icon: Hash,
+    component: KpiCardWidget,
+    group: "executive",
+  },
+  {
+    type: "barChart",
+    label: "Bar Chart",
+    icon: BarChart3,
+    component: BarChartWidget,
+    group: "executive",
+    multiTag: true,
+  },
+  {
+    type: "trend",
+    label: "Trend",
+    icon: Activity,
+    component: TrendWidget,
+    group: "executive",
+    multiTag: true,
+  },
+  {
+    type: "dial",
+    label: "Gauge Dial",
+    icon: CircleGauge,
+    component: DialWidget,
+    group: "executive",
+  },
+  {
+    type: "alarmBadge",
+    label: "Alarm Count",
+    icon: BellRing,
+    component: AlarmBadgeWidget,
+    group: "executive",
+    noBinding: true,
+  },
+  {
+    type: "statusMatrix",
+    label: "Status Matrix",
+    icon: Grid3x3,
+    component: StatusMatrixWidget,
+    group: "executive",
+    multiTag: true,
+  },
 ];
 
 const BY_TYPE = new Map(WIDGET_DEFINITIONS.map((d) => [d.type, d]));
 
-export function getWidgetDefinition(type: WidgetType): WidgetDefinition | undefined {
+export function getWidgetDefinition(
+  type: WidgetType,
+): WidgetDefinition | undefined {
   return BY_TYPE.get(type);
 }
 
