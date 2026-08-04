@@ -48,6 +48,7 @@ services:
       mosquitto:
         condition: service_started
     # Kalıcı veri (SQLite veritabanı ve yapılandırma) birimi.
+    user: "root"
     volumes:
       - edge-data:/data
     # Gerekirse endüstriyel seri cihaz eşlemesi (Raspberry Pi vb. üzerinde).
