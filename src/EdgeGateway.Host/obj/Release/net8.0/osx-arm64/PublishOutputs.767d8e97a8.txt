@@ -1,8 +1,0 @@
-/tmp/edgegateway-aot-osx/EdgeGateway.Host
-/tmp/edgegateway-aot-osx/appsettings.Development.json
-/tmp/edgegateway-aot-osx/appsettings.json
-/tmp/edgegateway-aot-osx/EdgeGateway.Host.pdb
-/tmp/edgegateway-aot-osx/libe_sqlite3.dylib
-/tmp/edgegateway-aot-osx/EdgeGateway.Core.pdb
-/tmp/edgegateway-aot-osx/EdgeGateway.Infrastructure.Sqlite.pdb
-/tmp/edgegateway-aot-osx/EdgeGateway.Infrastructure.Retention.pdb
