@@ -13,6 +13,11 @@ export type WidgetType =
   | "toggle"
   | "multistate"
   | "valueLabel"
+  // --- Etkileşimli kontroller (PLC'ye yazar) ---
+  | "setpoint"
+  | "commandToggle"
+  | "pushButton"
+  | "slider"
   // --- Yönetici kontrolleri (pano) ---
   | "kpiCard"
   | "barChart"
@@ -202,6 +207,15 @@ export function createWidget(type: WidgetType, x: number, y: number, z: number):
       return { ...base, w: 190, h: 80, title: "State" };
     case "valueLabel":
       return { ...base, w: 190, h: 90, title: "Value" };
+    case "setpoint":
+      return { ...base, w: 180, h: 120, title: "Setpoint" };
+    case "commandToggle":
+      return { ...base, w: 160, h: 110, title: "Cmd Switch", color: "#22c55e" };
+    case "pushButton":
+      return { ...base, w: 160, h: 110, title: "Command", color: "#dc2626",
+               binding: { ...base.binding, max: 1, trueLabel: "SEND" } };
+    case "slider":
+      return { ...base, w: 220, h: 130, title: "Slider", color: "#f59e0b" };
     case "kpiCard":
       return { ...base, w: 230, h: 120, title: "KPI" };
     case "barChart":

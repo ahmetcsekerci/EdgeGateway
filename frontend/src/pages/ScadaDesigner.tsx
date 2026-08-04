@@ -19,6 +19,7 @@ import {
 import { getTags } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
 import DesignerCanvas from "@/components/designer/Canvas";
+import { ControlProvider } from "@/components/scada-widgets/ControlWidgets";
 import Palette from "@/components/designer/Palette";
 import Inspector from "@/components/designer/Inspector";
 import {
@@ -26,8 +27,15 @@ import {
   type CanvasSettings, type WidgetModel, type WidgetType,
 } from "@/components/scada-widgets/types";
 
-export default function ScadaDesigner() {
-  const [layoutType, setLayoutType] = useState<LayoutType>(LAYOUT_TYPES.ScadaProcess);
+interface DesignerProps {
+  /** Sabit ekran tipi. Verilirse tip sekmeleri gizlenir (ayrı tasarımcı sayfaları). */
+  fixedType?: LayoutType;
+}
+
+export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
+  const [layoutType, setLayoutType] = useState<LayoutType>(
+    fixedType ?? LAYOUT_TYPES.ScadaProcess,
+  );
   const [layouts, setLayouts] = useState<ScadaLayout[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -262,7 +270,8 @@ export default function ScadaDesigner() {
     <div className="flex flex-col h-[calc(100vh-8rem)] min-h-[520px]">
       {/* ---------- üst çubuk ---------- */}
       <div className="flex items-center gap-2 flex-wrap px-1 pb-2 border-b border-slate-800">
-        {/* ekran tipi */}
+        {/* ekran tipi — yalnızca birleşik tasarımcıda gösterilir */}
+        {!fixedType && (
         <div className="flex rounded-md overflow-hidden border border-slate-700">
           {(
             [
@@ -283,6 +292,7 @@ export default function ScadaDesigner() {
             </button>
           ))}
         </div>
+        )}
 
         {/* düzen seçici */}
         <select
@@ -374,15 +384,18 @@ export default function ScadaDesigner() {
               </button>
             </div>
           ) : (
-            <DesignerCanvas
-              widgets={widgets}
-              canvas={canvas}
-              designMode={designMode}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              onChange={setWidgets}
-              onDropWidget={(type, x, y) => addWidget(type as WidgetType, x, y)}
-            />
+            // Tasarımcıda kontrol widget'ları ASLA yazma yapmaz (interactive=false).
+            <ControlProvider value={{ tags, interactive: false, onRequestWrite: () => undefined }}>
+              <DesignerCanvas
+                widgets={widgets}
+                canvas={canvas}
+                designMode={designMode}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onChange={setWidgets}
+                onDropWidget={(type, x, y) => addWidget(type as WidgetType, x, y)}
+              />
+            </ControlProvider>
           )}
         </div>
 

@@ -28,6 +28,7 @@ public sealed class IngestionWorker : BackgroundService
     private readonly ISqliteBatchWriter _batchWriter;
     private readonly IAlarmEngine _alarmEngine;
     private readonly AlarmEvaluatorService _scadaAlarms;
+    private readonly CalculatedTagEvaluator _calculated;
     private readonly TelemetryBroadcaster _broadcaster;
     private readonly ILogger<IngestionWorker> _logger;
 
@@ -94,6 +95,7 @@ public sealed class IngestionWorker : BackgroundService
     /// <param name="batchWriter">Toplu SQLite yazıcısı.</param>
     /// <param name="alarmEngine">Alarm kural değerlendirme motoru (eski).</param>
     /// <param name="scadaAlarms">SCADA alarm değerlendirme motoru.</param>
+    /// <param name="calculated">Hesaplanan (türetilmiş) etiket motoru.</param>
     /// <param name="broadcaster">Canlı değerleri SignalR'a yayınlayan servis.</param>
     /// <param name="logger">Günlükçü.</param>
     public IngestionWorker(
@@ -101,6 +103,7 @@ public sealed class IngestionWorker : BackgroundService
         ISqliteBatchWriter batchWriter,
         IAlarmEngine alarmEngine,
         AlarmEvaluatorService scadaAlarms,
+        CalculatedTagEvaluator calculated,
         TelemetryBroadcaster broadcaster,
         ILogger<IngestionWorker> logger)
     {
@@ -108,6 +111,7 @@ public sealed class IngestionWorker : BackgroundService
         _batchWriter = batchWriter;
         _alarmEngine = alarmEngine;
         _scadaAlarms = scadaAlarms;
+        _calculated = calculated;
         _broadcaster = broadcaster;
         _logger = logger;
 
@@ -168,21 +172,18 @@ public sealed class IngestionWorker : BackgroundService
                 {
                     try
                     {
-                        if (!ProcessValue(tagValue, _lastKnownValues, batch))
+                        // Fiziksel değeri işle.
+                        var accepted = await HandleValueAsync(tagValue, batch, stoppingToken);
+
+                        // Bu değere bağımlı hesaplanan etiketleri üret ve
+                        // ONLARI DA aynı hattan geçir: geçmiş + alarm + SignalR.
+                        // (Hesaplanan etiket, fiziksel etiketle birebir aynı muameleyi görür.)
+                        foreach (var derived in _calculated.OnTagValue(tagValue))
                         {
-                            continue;
+                            await HandleValueAsync(derived, batch, stoppingToken);
                         }
 
-                        // Canlı görünüm için SignalR yayın kuyruğuna ekle (non-blocking).
-                        _broadcaster.Enqueue(tagValue);
-
-                        // SCADA alarm kuralları (HighHigh/High/Low/LowLow/DigitalMatch).
-                        await _scadaAlarms.EvaluateAsync(tagValue, stoppingToken);
-
-                        // Eski alarm motoru (geriye dönük uyumluluk).
-                        await _alarmEngine.EvaluateAsync(tagValue, stoppingToken);
-
-                        if (batch.Count >= BatchCapacity)
+                        if (accepted && batch.Count >= BatchCapacity)
                         {
                             await FlushBatchAsync(batch, stoppingToken);
                             batch = new List<SensorRecord>(BatchCapacity);
@@ -234,6 +235,34 @@ public sealed class IngestionWorker : BackgroundService
         }
 
         _logger.LogInformation("IngestionWorker durduruldu.");
+    }
+
+    /// <summary>
+    /// Tek bir değeri hattın tamamından geçirir: deadband filtresi → canlı yayın
+    /// → alarm değerlendirmesi → yığına ekleme. Fiziksel ve hesaplanan etiketler
+    /// için ortaktır.
+    /// </summary>
+    /// <returns>Değer filtreden geçip yığına eklendiyse true.</returns>
+    private async Task<bool> HandleValueAsync(
+        TagValue tagValue,
+        List<SensorRecord> batch,
+        CancellationToken ct)
+    {
+        if (!ProcessValue(tagValue, _lastKnownValues, batch))
+        {
+            return false;
+        }
+
+        // Canlı görünüm için SignalR yayın kuyruğuna ekle (non-blocking).
+        _broadcaster.Enqueue(tagValue);
+
+        // SCADA alarm kuralları (HighHigh/High/Low/LowLow/DigitalMatch).
+        await _scadaAlarms.EvaluateAsync(tagValue, ct);
+
+        // Eski alarm motoru (geriye dönük uyumluluk).
+        await _alarmEngine.EvaluateAsync(tagValue, ct);
+
+        return true;
     }
 
     /// <summary>

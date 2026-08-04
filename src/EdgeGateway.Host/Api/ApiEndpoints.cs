@@ -106,11 +106,27 @@ public static class ApiEndpoints
         return tag is null ? Results.NotFound() : Results.Ok(tag);
     }
 
-    private static async Task<IResult> AddTag(ITagRepository repo, TagDefinition tag, CancellationToken ct)
+    private static async Task<IResult> AddTag(
+        ITagRepository repo,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        AdapterTagSynchronizer synchronizer,
+        TagDefinition tag,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(tag.TagId))
         {
             return Results.BadRequest("TagId zorunludur.");
+        }
+
+        // Hesaplanan etiketin ifadesi kaydetmeden ÖNCE doğrulanır; bozuk formül
+        // veri hattında sessizce hata üretmemelidir.
+        if (tag.IsCalculated)
+        {
+            var validation = EdgeGateway.Host.Scada.ExpressionEvaluator.Validate(tag.Expression);
+            if (!validation.Success)
+            {
+                return Results.BadRequest(new ErrorResponse { Error = $"Geçersiz ifade: {validation.Error}" });
+            }
         }
 
         var existing = await repo.GetByTagIdAsync(tag.TagId, ct);
@@ -120,10 +136,20 @@ public static class ApiEndpoints
         }
 
         var id = await repo.AddAsync(tag, ct);
+
+        await calculated.ReloadAsync(ct);
+        if (!tag.IsCalculated) await synchronizer.SynchronizeAsync(ct);
+
         return Results.Created($"/api/tags/{id}", tag);
     }
 
-    private static async Task<IResult> UpdateTag(ITagRepository repo, long id, TagDefinition tag, CancellationToken ct)
+    private static async Task<IResult> UpdateTag(
+        ITagRepository repo,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        AdapterTagSynchronizer synchronizer,
+        long id,
+        TagDefinition tag,
+        CancellationToken ct)
     {
         var existing = await repo.GetByIdAsync(id, ct);
         if (existing is null)
@@ -131,15 +157,38 @@ public static class ApiEndpoints
             return Results.NotFound();
         }
 
+        if (tag.IsCalculated)
+        {
+            var validation = EdgeGateway.Host.Scada.ExpressionEvaluator.Validate(tag.Expression);
+            if (!validation.Success)
+            {
+                return Results.BadRequest(new ErrorResponse { Error = $"Geçersiz ifade: {validation.Error}" });
+            }
+        }
+
         tag.Id = id;
         var ok = await repo.UpdateAsync(tag, ct);
-        return ok ? Results.Ok(tag) : Results.NotFound();
+        if (!ok) return Results.NotFound();
+
+        await calculated.ReloadAsync(ct);
+        if (!tag.IsCalculated) await synchronizer.SynchronizeAsync(ct);
+
+        return Results.Ok(tag);
     }
 
-    private static async Task<IResult> DeleteTag(ITagRepository repo, long id, CancellationToken ct)
+    private static async Task<IResult> DeleteTag(
+        ITagRepository repo,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        AdapterTagSynchronizer synchronizer,
+        long id,
+        CancellationToken ct)
     {
         var ok = await repo.DeleteAsync(id, ct);
-        return ok ? Results.NoContent() : Results.NotFound();
+        if (!ok) return Results.NotFound();
+
+        await calculated.ReloadAsync(ct);
+        await synchronizer.SynchronizeAsync(ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> ImportTags(ITagRepository repo, ImportTagsRequest request, CancellationToken ct)
@@ -195,6 +244,7 @@ public static class ApiEndpoints
         IDiscoveryScanner scanner,
         ITagRepository repo,
         AdapterTagSynchronizer synchronizer,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
         ImportTagsRequest request,
         ILoggerFactory loggerFactory,
         CancellationToken ct)
@@ -213,6 +263,7 @@ public static class ApiEndpoints
         try
         {
             subscribed = await synchronizer.SynchronizeAsync(ct);
+            await calculated.ReloadAsync(ct);
         }
         catch (Exception ex)
         {

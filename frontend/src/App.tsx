@@ -10,6 +10,8 @@ import ExecutiveDashboard from "./pages/ExecutiveDashboard";
 import AlarmCenter from "./pages/AlarmCenter";
 import ScadaDesigner from "./pages/ScadaDesigner";
 import ScadaAlarmConsole from "./pages/ScadaAlarmConsole";
+import KioskRuntime from "./pages/KioskRuntime";
+import { LAYOUT_TYPES } from "./api/scada";
 
 export default function App() {
   return (
@@ -20,7 +22,24 @@ export default function App() {
         <Route path="tags" element={<TagsPage />} />
         <Route path="adapters" element={<AdaptersPage />} />
         <Route path="live" element={<LivePage />} />
-        <Route path="scada" element={<ScadaDesigner />} />
+        {/* Tasarımcı ve çalışma zamanı TAMAMEN ayrı rotalar. */}
+        <Route path="scada" element={<Navigate to="/app/scada/designer" replace />} />
+        <Route
+          path="scada/designer"
+          element={<ScadaDesigner fixedType={LAYOUT_TYPES.ScadaProcess} />}
+        />
+        <Route
+          path="scada/runtime"
+          element={<KioskRuntime layoutType={LAYOUT_TYPES.ScadaProcess} />}
+        />
+        <Route
+          path="dashboard/designer"
+          element={<ScadaDesigner fixedType={LAYOUT_TYPES.ExecutiveDashboard} />}
+        />
+        <Route
+          path="dashboard/runtime"
+          element={<KioskRuntime layoutType={LAYOUT_TYPES.ExecutiveDashboard} />}
+        />
         <Route path="alarms" element={<ScadaAlarmConsole />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>

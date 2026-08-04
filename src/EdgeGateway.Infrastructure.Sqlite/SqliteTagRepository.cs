@@ -17,17 +17,20 @@ public sealed class SqliteTagRepository : ITagRepository
     private const string SelectColumns =
         "Id, TagId, Name, Description, Unit, Enabled, " +
         "Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, " +
+        "IsCalculated, Expression, Writable, " +
         "CreatedAt, UpdatedAt";
 
     /// <summary>INSERT/UPDATE için ortak parametre listesi.</summary>
     private const string InsertColumns =
         "TagId, Name, Description, Unit, Enabled, " +
         "Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, " +
+        "IsCalculated, Expression, Writable, " +
         "CreatedAt, UpdatedAt";
 
     private const string InsertValues =
         "@TagId, @Name, @Description, @Unit, @Enabled, " +
         "@Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, " +
+        "@IsCalculated, @Expression, @Writable, " +
         "@CreatedAt, @UpdatedAt";
 
     private readonly ISqliteConnectionFactory _connectionFactory;
@@ -123,6 +126,9 @@ public sealed class SqliteTagRepository : ITagRepository
                 AdapterInstance = @AdapterInstance,
                 ScanRateMs = @ScanRateMs,
                 Deadband = @Deadband,
+                IsCalculated = @IsCalculated,
+                Expression = @Expression,
+                Writable = @Writable,
                 UpdatedAt = @UpdatedAt
             WHERE Id = @Id;
             """,
@@ -174,6 +180,9 @@ public sealed class SqliteTagRepository : ITagRepository
                     AdapterInstance = excluded.AdapterInstance,
                     ScanRateMs = excluded.ScanRateMs,
                     Deadband = excluded.Deadband,
+                    IsCalculated = excluded.IsCalculated,
+                    Expression = excluded.Expression,
+                    Writable = excluded.Writable,
                     UpdatedAt = excluded.UpdatedAt;
                 """;
 
@@ -230,6 +239,9 @@ public sealed class SqliteTagRepository : ITagRepository
                 tag.AdapterInstance,
                 tag.ScanRateMs,
                 tag.Deadband,
+                tag.IsCalculated,
+                tag.Expression,
+                tag.Writable,
                 CreatedAt = createdAt,
                 UpdatedAt = updatedAt,
             };
@@ -248,6 +260,9 @@ public sealed class SqliteTagRepository : ITagRepository
             tag.AdapterInstance,
             tag.ScanRateMs,
             tag.Deadband,
+            tag.IsCalculated,
+            tag.Expression,
+            tag.Writable,
             CreatedAt = createdAt,
             UpdatedAt = updatedAt,
         };

@@ -232,6 +232,16 @@ try
     builder.Services.AddSingleton<HistoryQueryService>();
     builder.Services.AddHostedService<AlarmEvaluatorBootstrap>();
 
+    // --- Hesaplanan (türetilmiş) etiket motoru ---
+    builder.Services.AddSingleton<CalculatedTagEvaluator>();
+    builder.Services.AddHostedService<CalculatedTagBootstrap>();
+
+    // --- Etiket yazma (supervisory control) + denetim izi ---
+    builder.Services.AddSingleton<TagWriteService>();
+
+    // --- Kiosk / çalışma zamanı gösterim profilleri ---
+    builder.Services.AddSingleton<KioskConfigRepository>();
+
     // --- KPI / Executive Dashboard motorları ---
     builder.Services.AddSingleton<IOeeEngine, OeeEngine>();
     builder.Services.AddSingleton<IEnergyEngine, EnergyEngine>();

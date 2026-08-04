@@ -36,7 +36,10 @@ public sealed class AdapterTagSynchronizer
         try
         {
             var allTags = await _repository.GetAllAsync(ct);
-            var enabledTags = allTags.Where(t => t.Enabled).ToList();
+
+            // Hesaplanan etiketler fiziksel bir düğüme karşılık gelmez; adaptöre
+            // gönderilirse "geçersiz NodeId" uyarısı üretirler.
+            var enabledTags = allTags.Where(t => t.Enabled && !t.IsCalculated).ToList();
             var adapters = _registry.GetAll();
 
             if (adapters.Count == 0)

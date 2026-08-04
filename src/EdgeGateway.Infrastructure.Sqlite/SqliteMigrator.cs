@@ -160,6 +160,41 @@ public sealed class SqliteMigrator
         );
 
         INSERT OR IGNORE INTO smtp_settings (id) VALUES (1);
+
+        -- Etiket yazma (kontrol komutu) denetim izi.
+        -- Endüstriyel güvenlik gereği HER yazma denemesi, başarısız olanlar dâhil kaydedilir.
+        CREATE TABLE IF NOT EXISTS tag_write_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tag_id TEXT NOT NULL,
+            node_id TEXT NOT NULL DEFAULT '',
+            old_value REAL NULL,
+            new_value REAL NOT NULL,
+            user_id TEXT NOT NULL DEFAULT 'operator',
+            status TEXT NOT NULL DEFAULT 'Success',
+            error_message TEXT NULL,
+            timestamp TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS IX_tag_write_logs_tag
+            ON tag_write_logs (tag_id, timestamp DESC);
+
+        CREATE INDEX IF NOT EXISTS IX_tag_write_logs_time
+            ON tag_write_logs (timestamp DESC);
+
+        -- Kiosk / çalışma zamanı gösterim profilleri (tekli ekran veya karusel).
+        CREATE TABLE IF NOT EXISTS kiosk_configs (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'single',
+            layout_type TEXT NOT NULL DEFAULT 'scada_process',
+            layout_ids TEXT NOT NULL DEFAULT '[]',
+            rotation_interval_seconds INTEGER NOT NULL DEFAULT 10,
+            is_default INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS IX_kiosk_configs_default
+            ON kiosk_configs (layout_type, is_default);
         """;
 
 
@@ -183,6 +218,12 @@ public sealed class SqliteMigrator
         ("Tags", "AdapterInstance", "TEXT NOT NULL DEFAULT ''"),
         ("Tags", "ScanRateMs", "INTEGER NOT NULL DEFAULT 0"),
         ("Tags", "Deadband", "REAL NOT NULL DEFAULT 0"),
+
+        // --- Hesaplanan etiketler ve yazma erişimi ---
+        ("Tags", "IsCalculated", "INTEGER NOT NULL DEFAULT 0"),
+        ("Tags", "Expression", "TEXT NOT NULL DEFAULT ''"),
+        // AccessLevel: 0 = salt okunur, 1 = okuma/yazma. Yalnızca 1 yazma kabul eder.
+        ("Tags", "Writable", "INTEGER NOT NULL DEFAULT 0"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>
