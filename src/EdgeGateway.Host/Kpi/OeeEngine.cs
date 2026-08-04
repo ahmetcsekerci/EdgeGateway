@@ -5,15 +5,10 @@ using EdgeGateway.Infrastructure.Sqlite;
 
 namespace EdgeGateway.Host.Kpi;
 
-/// <summary>
-/// OEE (Overall Equipment Effectiveness) hesaplama motoru.
-/// SensorData tablosundaki OEE ile ilgili etiket değerlerini okuyarak
-/// Availability × Performance × Quality hesaplar.
-/// </summary>
 public sealed class OeeEngine : IOeeEngine
 {
     private readonly ISqliteConnectionFactory _connectionFactory;
-    private OeeSnapshot? _lastSnapshot;
+    private volatile OeeSnapshot? _lastSnapshot;
 
     public OeeEngine(ISqliteConnectionFactory connectionFactory)
     {
@@ -30,9 +25,9 @@ public sealed class OeeEngine : IOeeEngine
         var windowStart = DateTime.UtcNow.AddHours(-windowHours).ToString("O");
         var now = DateTime.UtcNow;
 
-        // --- Availability: makine çalışma süresi / planlı üretim süresi ---
-        // "machine_state" etiketinden çalışma süresi hesapla
-        var availabilityResult = await connection.QuerySingleOrDefaultAsync<(double RunMinutes, double DowntimeMinutes)>(
+        // --- Availability ---
+        // DAP038: nullable tuple ensures zero-row detection for value-type returns.
+        var availabilityResult = await connection.QuerySingleOrDefaultAsync<(double RunMinutes, double DowntimeMinutes)?>(
             """
             SELECT
                 COALESCE(SUM(CASE WHEN Value = 1 THEN 1.0 ELSE 0.0 END), 0) AS RunMinutes,
@@ -43,15 +38,16 @@ public sealed class OeeEngine : IOeeEngine
             """,
             new { WindowStart = windowStart });
 
-        double runMinutes = availabilityResult.RunMinutes;
-        double downtimeMinutes = availabilityResult.DowntimeMinutes;
+        var avail = availabilityResult ?? (RunMinutes: 0.0, DowntimeMinutes: 0.0);
+        double runMinutes = avail.RunMinutes;
+        double downtimeMinutes = avail.DowntimeMinutes;
         double plannedMinutes = runMinutes + downtimeMinutes;
         if (plannedMinutes <= 0) plannedMinutes = windowHours * 60;
 
         double availability = plannedMinutes > 0 ? (runMinutes / plannedMinutes) * 100.0 : 0;
 
-        // --- Performance: (toplam parça × ideal çevrim süresi) / fiili çalışma süresi ---
-        var productionResult = await connection.QuerySingleOrDefaultAsync<(int TotalParts, double AvgCycleSec)>(
+        // --- Performance ---
+        var productionResult = await connection.QuerySingleOrDefaultAsync<(int TotalParts, double AvgCycleSec)?>(
             """
             SELECT
                 COALESCE(CAST(MAX(CASE WHEN TagId = 'total_parts' OR TagId = 'parts_counter' THEN Value END) AS INTEGER), 0) AS TotalParts,
@@ -62,8 +58,9 @@ public sealed class OeeEngine : IOeeEngine
             """,
             new { WindowStart = windowStart });
 
-        int totalParts = productionResult.TotalParts;
-        double idealCycleSec = productionResult.AvgCycleSec > 0 ? productionResult.AvgCycleSec : 60.0;
+        var prod = productionResult ?? (TotalParts: 0, AvgCycleSec: 60.0);
+        int totalParts = prod.TotalParts;
+        double idealCycleSec = prod.AvgCycleSec > 0 ? prod.AvgCycleSec : 60.0;
 
         double performance = 0;
         if (runMinutes > 0 && totalParts > 0)
@@ -73,41 +70,44 @@ public sealed class OeeEngine : IOeeEngine
             if (performance > 100) performance = 100;
         }
 
-        // --- Quality: (iyi parça / toplam parça) ---
-        int defectiveParts = await connection.QuerySingleOrDefaultAsync<int>(
+        // --- Quality ---
+        double quality = 100;
+        int defectiveParts = 0;
+
+        var qualityResult = await connection.QuerySingleOrDefaultAsync<(int GoodParts, int TotalParts)?>(
             """
-            SELECT COALESCE(CAST(MAX(CASE WHEN TagId = 'defective_parts' OR TagId = 'scrap_counter' THEN Value END) AS INTEGER), 0)
+            SELECT
+                COALESCE(CAST(MAX(CASE WHEN TagId IN ('good_parts', 'pass_count') THEN Value END) AS INTEGER), 0) AS GoodParts,
+                COALESCE(CAST(MAX(CASE WHEN TagId IN ('total_parts', 'parts_counter') THEN Value END) AS INTEGER), 0) AS TotalParts
             FROM SensorData
-            WHERE TagId IN ('defective_parts', 'scrap_counter')
+            WHERE TagId IN ('good_parts', 'pass_count', 'total_parts', 'parts_counter')
               AND Timestamp >= @WindowStart;
             """,
             new { WindowStart = windowStart });
 
-        double quality = totalParts > 0 ? ((double)(totalParts - defectiveParts) / totalParts) * 100.0 : 100;
-        if (quality < 0) quality = 0;
+        if (qualityResult.HasValue && qualityResult.Value.TotalParts > 0)
+        {
+            defectiveParts = qualityResult.Value.TotalParts - qualityResult.Value.GoodParts;
+            quality = (qualityResult.Value.GoodParts / (double)qualityResult.Value.TotalParts) * 100.0;
+        }
 
-        // OEE = A × P × Q
-        double oee = (availability / 100.0) * (performance / 100.0) * (quality / 100.0) * 100.0;
-
-        // --- Downtime breakdown (duruş nedenlerine göre) ---
-        var downtimeBreakdown = await GetDowntimeBreakdownAsync(windowHours, ct);
+        double oee = (availability * performance * quality) / 10000.0;
 
         var snapshot = new OeeSnapshot
         {
-            OeePercent = Math.Round(oee, 2),
-            AvailabilityPercent = Math.Round(availability, 2),
-            PerformancePercent = Math.Round(performance, 2),
-            QualityPercent = Math.Round(quality, 2),
+            OeePercent = Math.Round(oee, 1),
+            AvailabilityPercent = Math.Round(availability, 1),
+            PerformancePercent = Math.Round(performance, 1),
+            QualityPercent = Math.Round(quality, 1),
             PlannedProductionMinutes = Math.Round(plannedMinutes, 1),
             ActualRunMinutes = Math.Round(runMinutes, 1),
             DowntimeMinutes = Math.Round(downtimeMinutes, 1),
-            DowntimeBreakdown = downtimeBreakdown,
             TotalPartsProduced = totalParts,
             DefectiveParts = defectiveParts,
             IdealCycleTimeSeconds = Math.Round(idealCycleSec, 2),
             WindowStartUtc = DateTime.UtcNow.AddHours(-windowHours),
             WindowEndUtc = now,
-            CalculatedAtUtc = now
+            CalculatedAtUtc = DateTime.UtcNow,
         };
 
         _lastSnapshot = snapshot;
@@ -120,32 +120,27 @@ public sealed class OeeEngine : IOeeEngine
         using var connection = _connectionFactory.CreateConnection();
         var windowStart = DateTime.UtcNow.AddHours(-windowHours).ToString("O");
 
-        var rows = await connection.QueryAsync<(
-            string Reason,
-            double Minutes
-        )>(
+        var rows = await connection.QueryAsync<(string Reason, double Minutes)>(
             """
             SELECT
-                COALESCE(TagId, 'Unknown') AS Reason,
-                COUNT(*) * 1.0 AS Minutes
-            FROM SensorData
-            WHERE TagId LIKE 'downtime_%'
-              AND Timestamp >= @WindowStart
-              AND Value = 1
-            GROUP BY TagId
-            ORDER BY Minutes DESC;
+                COALESCE(dt.Reason, 'Unknown') AS Reason,
+                COALESCE(SUM(CASE WHEN sd.Value = 0 THEN 1.0 ELSE 0.0 END), 0) AS Minutes
+            FROM SensorData sd
+            LEFT JOIN DowntimeReasons dt ON sd.TagId = dt.TagId
+            WHERE sd.TagId IN ('machine_state', 'running_status')
+              AND sd.Value = 0
+              AND sd.Timestamp >= @WindowStart
+            GROUP BY dt.Reason;
             """,
             new { WindowStart = windowStart });
 
-        var breakdown = new Dictionary<string, double>();
+        var result = new Dictionary<string, double>();
         foreach (var row in rows)
         {
-            // "downtime_maintenance" → "Maintenance" gibi okunabilir isim
-            var readable = row.Reason.Replace("downtime_", "").Replace("_", " ");
-            readable = char.ToUpper(readable[0]) + readable[1..];
-            breakdown[readable] = row.Minutes;
+            if (!string.IsNullOrWhiteSpace(row.Reason))
+                result[row.Reason] = Math.Round(row.Minutes, 1);
         }
 
-        return breakdown;
+        return result;
     }
 }

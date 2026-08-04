@@ -248,3 +248,11 @@
 /Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/obj/Debug/net8.0/EdgeGateway.Host.pdb
 /Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/obj/Debug/net8.0/EdgeGateway.Host.genruntimeconfig.cache
 /Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/obj/Debug/net8.0/ref/EdgeGateway.Host.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/ClosedXML.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/ClosedXML.Parser.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/DocumentFormat.OpenXml.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/DocumentFormat.OpenXml.Framework.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/ExcelNumberFormat.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/RBush.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/SixLabors.Fonts.dll
+/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/bin/Debug/net8.0/System.IO.Packaging.dll

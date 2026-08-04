@@ -92,17 +92,38 @@ public sealed class SqliteTagRepository : ITagRepository
     {
         using var connection = _connectionFactory.CreateConnection();
 
-        const string sql = $"""
-            INSERT INTO Tags ({InsertColumns})
-            VALUES ({InsertValues});
-            SELECT last_insert_rowid();
-            """;
-
         var now = DateTimeOffset.UtcNow;
         tag.CreatedAt = now;
         tag.UpdatedAt = now;
 
-        return await connection.ExecuteScalarAsync<long>(sql, ToParameters(tag));
+        // Dapper.AOT DAP018: Parametrelerin algilanabilmesi icin raw string literal ve
+        // inline anonymous object kullanilir. Interpolated-constant-string'de source-gen
+        // parametreleri tespit edemez.
+        return await connection.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO Tags (TagId, Name, Description, Unit, Enabled, Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, IsCalculated, Expression, Writable, CreatedAt, UpdatedAt)
+            VALUES (@TagId, @Name, @Description, @Unit, @Enabled, @Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, @IsCalculated, @Expression, @Writable, @CreatedAt, @UpdatedAt);
+            SELECT last_insert_rowid();
+            """,
+            new
+            {
+                tag.TagId,
+                tag.Name,
+                tag.Description,
+                tag.Unit,
+                tag.Enabled,
+                tag.Address,
+                tag.DataType,
+                tag.Protocol,
+                tag.AdapterInstance,
+                tag.ScanRateMs,
+                tag.Deadband,
+                tag.IsCalculated,
+                tag.Expression,
+                tag.Writable,
+                CreatedAt = tag.CreatedAt.ToString("O", CultureInfo.InvariantCulture),
+                UpdatedAt = tag.UpdatedAt.ToString("O", CultureInfo.InvariantCulture),
+            });
     }
 
     /// <inheritdoc />
@@ -112,6 +133,9 @@ public sealed class SqliteTagRepository : ITagRepository
 
         tag.UpdatedAt = DateTimeOffset.UtcNow;
 
+        // Dapper.AOT DAP018: Parametrelerin algilanabilmesi icin inline anonymous object
+        // kullanilir. ToParameters() yardimcisi object dondurdugu icin source-gen statik
+        // analiz yapamaz.
         var affected = await connection.ExecuteAsync(
             """
             UPDATE Tags
@@ -132,7 +156,25 @@ public sealed class SqliteTagRepository : ITagRepository
                 UpdatedAt = @UpdatedAt
             WHERE Id = @Id;
             """,
-            ToParameters(tag, includeId: true));
+            new
+            {
+                Id = tag.Id ?? 0,
+                tag.TagId,
+                tag.Name,
+                tag.Description,
+                tag.Unit,
+                tag.Enabled,
+                tag.Address,
+                tag.DataType,
+                tag.Protocol,
+                tag.AdapterInstance,
+                tag.ScanRateMs,
+                tag.Deadband,
+                tag.IsCalculated,
+                tag.Expression,
+                tag.Writable,
+                UpdatedAt = tag.UpdatedAt.ToString("O", CultureInfo.InvariantCulture),
+            });
 
         return affected > 0;
     }

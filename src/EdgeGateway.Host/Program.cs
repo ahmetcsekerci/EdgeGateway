@@ -274,6 +274,9 @@ try
     builder.Services.AddSingleton<IOeeEngine, OeeEngine>();
     builder.Services.AddSingleton<IEnergyEngine, EnergyEngine>();
 
+    // --- Excel içe/dışa aktarım servisi (ClosedXML) ---
+    builder.Services.AddSingleton<ExcelService>();
+
     // --- Etiket keşif tarayıcısı ---
     builder.Services.AddSingleton<IDiscoveryScanner, DiscoveryScanner>();
 

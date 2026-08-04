@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("EdgeGateway.Infrastructure.Sqlite")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+1057de46bdcf50cf84122310f42f6b20e8a28dc6")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+7110d81153f287be24c8787397a2fac7ab7f18cc")]
 [assembly: System.Reflection.AssemblyProductAttribute("EdgeGateway.Infrastructure.Sqlite")]
 [assembly: System.Reflection.AssemblyTitleAttribute("EdgeGateway.Infrastructure.Sqlite")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
