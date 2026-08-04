@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "20LXZJX328M=",
+  "dgSpecHash": "oDrgYnC9og0=",
   "success": true,
-  "projectFilePath": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Infrastructure.Retention/EdgeGateway.Infrastructure.Retention.csproj",
+  "projectFilePath": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Infrastructure.Retention/EdgeGateway.Infrastructure.Retention.csproj",
   "expectedPackageFiles": [
     "/Users/ahmetsekerci/.nuget/packages/dapper/2.1.79/dapper.2.1.79.nupkg.sha512",
     "/Users/ahmetsekerci/.nuget/packages/dapper.aot/1.0.52/dapper.aot.1.0.52.nupkg.sha512",

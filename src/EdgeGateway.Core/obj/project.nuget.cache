@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "af27MwXJIHs=",
+  "dgSpecHash": "eltsUh6K3uE=",
   "success": true,
-  "projectFilePath": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Core/EdgeGateway.Core.csproj",
+  "projectFilePath": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/EdgeGateway.Core.csproj",
   "expectedPackageFiles": [],
   "logs": []
 }

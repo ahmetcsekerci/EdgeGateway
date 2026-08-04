@@ -37,3 +37,4 @@ cloudflared/credentials.json
 .vscode/
 .DS_Store
 *.swp
+/src/EdgeGateway.Infrastructure.Retention/obj
