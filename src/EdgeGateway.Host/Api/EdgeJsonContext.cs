@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Config;
+using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Scada;
 
 namespace EdgeGateway.Host.Api;
@@ -100,6 +101,15 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(List<TagInputValue>))]
 [JsonSerializable(typeof(KioskConfig))]
 [JsonSerializable(typeof(List<KioskConfig>))]
+
+// --- AI düzen üretimi ---
+[JsonSerializable(typeof(AiGenerateRequest))]
+[JsonSerializable(typeof(AiGenerateResponse))]
+[JsonSerializable(typeof(AiPage))]
+[JsonSerializable(typeof(List<AiPage>))]
+[JsonSerializable(typeof(AiWidget))]
+[JsonSerializable(typeof(List<AiWidget>))]
+[JsonSerializable(typeof(AiStatusResponse))]
 
 // --- Genel ---
 [JsonSerializable(typeof(HealthResponse))]

@@ -1,6 +1,6 @@
 {
   "Version": 1,
-  "Hash": "TXf/Vj5LBwBkTetdN6kJZyK19HrFQt90r+rr4dEmetk=",
+  "Hash": "HnOt+rCoMTrGDqssekug2U4pIJG5qGUozJgWQXXex5M=",
   "Source": "EdgeGateway.Host",
   "BasePath": "_content/EdgeGateway.Host",
   "Mode": "Default",
@@ -17,12 +17,12 @@
   ],
   "Assets": [
     {
-      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/assets/index-B6Fpg2JT.js",
+      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/assets/index-B-ASBbHN.css",
       "SourceId": "EdgeGateway.Host",
       "SourceType": "Discovered",
       "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/",
       "BasePath": "_content/EdgeGateway.Host",
-      "RelativePath": "assets/index-B6Fpg2JT.js",
+      "RelativePath": "assets/index-B-ASBbHN.css",
       "AssetKind": "All",
       "AssetMode": "All",
       "AssetRole": "Primary",
@@ -33,15 +33,15 @@
       "AssetTraitValue": "",
       "CopyToOutputDirectory": "Never",
       "CopyToPublishDirectory": "PreserveNewest",
-      "OriginalItemSpec": "wwwroot/assets/index-B6Fpg2JT.js"
+      "OriginalItemSpec": "wwwroot/assets/index-B-ASBbHN.css"
     },
     {
-      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/assets/index-C-cbfQHM.css",
+      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/assets/index-C1pLk6PD.js",
       "SourceId": "EdgeGateway.Host",
       "SourceType": "Discovered",
       "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/",
       "BasePath": "_content/EdgeGateway.Host",
-      "RelativePath": "assets/index-C-cbfQHM.css",
+      "RelativePath": "assets/index-C1pLk6PD.js",
       "AssetKind": "All",
       "AssetMode": "All",
       "AssetRole": "Primary",
@@ -52,7 +52,7 @@
       "AssetTraitValue": "",
       "CopyToOutputDirectory": "Never",
       "CopyToPublishDirectory": "PreserveNewest",
-      "OriginalItemSpec": "wwwroot/assets/index-C-cbfQHM.css"
+      "OriginalItemSpec": "wwwroot/assets/index-C1pLk6PD.js"
     },
     {
       "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/favicon.svg",

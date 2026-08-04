@@ -363,3 +363,69 @@ export const saveKioskConfig = (config: Partial<KioskConfig>) =>
 
 export const deleteKioskConfig = (id: string) =>
   req<void>(`/kiosk-configs/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+// =====================================================
+// AI düzen üretimi
+// =====================================================
+
+export interface AiWidgetDto {
+  id: string;
+  type: string;
+  title: string;
+  x: number; y: number; w: number; h: number; z: number;
+  color: string;
+  tagId: string | null;
+  tagIds: string[];
+  min: number;
+  max: number;
+  unit: string;
+  decimals: number;
+}
+
+export interface AiPageDto {
+  name: string;
+  widgets: AiWidgetDto[];
+}
+
+export interface AiGenerateResponse {
+  type: string;
+  pages: AiPageDto[];
+  /** "deepseek" | "heuristic" | "none" */
+  engine: string;
+  model?: string | null;
+  notice?: string | null;
+  tagsConsidered: number;
+  widgetsPlaced: number;
+  elapsedMs: number;
+  savedLayoutIds: string[];
+  warnings: string[];
+}
+
+export interface AiStatus {
+  llmConfigured: boolean;
+  /** Yalnızca yapılandırılmışsa model adı; API anahtarı ASLA dönmez. */
+  model: string | null;
+  engine: string;
+  notice?: string | null;
+}
+
+export interface AiGenerateRequestDto {
+  focusMode: string;
+  pageTarget: string;
+  persist?: boolean;
+  replaceExisting?: boolean;
+}
+
+export const getAiStatus = () => req<AiStatus>("/ai/status");
+
+export const generateScadaWithAi = (body: AiGenerateRequestDto) =>
+  req<AiGenerateResponse>("/ai/generate-scada", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
+export const generateDashboardWithAi = (body: AiGenerateRequestDto) =>
+  req<AiGenerateResponse>("/ai/generate-dashboard", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });

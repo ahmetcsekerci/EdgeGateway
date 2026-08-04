@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Save, Plus, Copy, Trash2, Star, Play, Pencil, Loader2, AlertTriangle, Check,
+  Save, Plus, Copy, Trash2, Star, Play, Pencil, Loader2, AlertTriangle, Check, Sparkles,
 } from "lucide-react";
 import {
   LAYOUT_TYPES, type LayoutType, type ScadaLayout,
@@ -22,6 +22,7 @@ import DesignerCanvas from "@/components/designer/Canvas";
 import { ControlProvider } from "@/components/scada-widgets/ControlWidgets";
 import Palette from "@/components/designer/Palette";
 import Inspector from "@/components/designer/Inspector";
+import AiGenerateModal from "@/components/AiGenerateModal";
 import {
   createWidget, parseLayout, serializeLayout,
   type CanvasSettings, type WidgetModel, type WidgetType,
@@ -51,6 +52,9 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
   const [savedAt, setSavedAt] = useState<string | null>(null);
 
   const [tags, setTags] = useState<TagDefinition[]>([]);
+
+  // "Create with AI" penceresi.
+  const [aiOpen, setAiOpen] = useState(false);
 
   // Düzen değiştirilirken "dirty" bayrağının tetiklenmesini engellemek için.
   const loadingLayoutRef = useRef(false);
@@ -326,6 +330,18 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
           </span>
         )}
 
+        {/* AI üretimi — birincil eylem */}
+        <button
+          onClick={() => setAiOpen(true)}
+          title="Etiket topolojisinden otomatik ekran üret"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-gradient-to-r from-cyan-600 to-violet-600 text-white hover:from-cyan-500 hover:to-violet-500 shadow"
+        >
+          <Sparkles size={13} />
+          {layoutType === LAYOUT_TYPES.ScadaProcess
+            ? "Create SCADA with AI"
+            : "Create Dashboard with AI"}
+        </button>
+
         {/* mod anahtarı */}
         <div className="flex rounded-md overflow-hidden border border-slate-700">
           <button
@@ -360,6 +376,19 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
         <div className="mx-1 mt-2 px-3 py-1.5 rounded bg-red-900/40 border border-red-800 text-red-300 text-xs flex items-center gap-2">
           <AlertTriangle size={13} /> {error}
         </div>
+      )}
+
+      {aiOpen && (
+        <AiGenerateModal
+          layoutType={layoutType}
+          onClose={() => setAiOpen(false)}
+          onGenerated={async (result) => {
+            // Üretilen ilk sayfayı aç; tasarımcı listesi yenilenir.
+            const firstId = result.savedLayoutIds[0];
+            await loadLayouts(layoutType, firstId);
+            setDesignMode(true);
+          }}
+        />
       )}
 
       {/* ---------- gövde ---------- */}
