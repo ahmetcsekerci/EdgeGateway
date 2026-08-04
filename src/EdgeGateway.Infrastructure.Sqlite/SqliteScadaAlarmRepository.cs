@@ -180,6 +180,70 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
     }
 
     /// <inheritdoc />
+    public async Task InsertEventsBatchAsync(IReadOnlyList<ScadaAlarmEvent> events, CancellationToken ct = default)
+    {
+        if (events.Count == 0) return;
+
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO alarm_events
+                    (rule_id, tag_id, rule_name, severity, alarm_type, state,
+                     value_at_trigger, threshold_value, triggered_at, cleared_at,
+                     acknowledged_at, acknowledged_by)
+                VALUES
+                    (@RuleId, @TagId, @RuleName, @Severity, @AlarmType, @State,
+                     @ValueAtTrigger, @ThresholdValue, @TriggeredAt, @ClearedAt,
+                     @AcknowledgedAt, @AcknowledgedBy);
+                SELECT last_insert_rowid();
+                """;
+
+            var pRuleId = cmd.Parameters.Add("@RuleId", SqliteType.Text);
+            var pTagId = cmd.Parameters.Add("@TagId", SqliteType.Text);
+            var pRuleName = cmd.Parameters.Add("@RuleName", SqliteType.Text);
+            var pSeverity = cmd.Parameters.Add("@Severity", SqliteType.Text);
+            var pAlarmType = cmd.Parameters.Add("@AlarmType", SqliteType.Text);
+            var pState = cmd.Parameters.Add("@State", SqliteType.Text);
+            var pValueAtTrigger = cmd.Parameters.Add("@ValueAtTrigger", SqliteType.Real);
+            var pThresholdValue = cmd.Parameters.Add("@ThresholdValue", SqliteType.Real);
+            var pTriggeredAt = cmd.Parameters.Add("@TriggeredAt", SqliteType.Text);
+            var pClearedAt = cmd.Parameters.Add("@ClearedAt", SqliteType.Text);
+            var pAcknowledgedAt = cmd.Parameters.Add("@AcknowledgedAt", SqliteType.Text);
+            var pAcknowledgedBy = cmd.Parameters.Add("@AcknowledgedBy", SqliteType.Text);
+
+            foreach (var evt in events)
+            {
+                pRuleId.Value = evt.RuleId;
+                pTagId.Value = evt.TagId;
+                pRuleName.Value = evt.RuleName;
+                pSeverity.Value = evt.Severity;
+                pAlarmType.Value = evt.AlarmType;
+                pState.Value = evt.State;
+                pValueAtTrigger.Value = evt.ValueAtTrigger;
+                pThresholdValue.Value = evt.ThresholdValue;
+                pTriggeredAt.Value = Iso(evt.TriggeredAt);
+                pClearedAt.Value = (object?)IsoOrNull(evt.ClearedAt) ?? DBNull.Value;
+                pAcknowledgedAt.Value = (object?)IsoOrNull(evt.AcknowledgedAt) ?? DBNull.Value;
+                pAcknowledgedBy.Value = (object?)evt.AcknowledgedBy ?? DBNull.Value;
+
+                var id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
+                evt.Id = id;
+            }
+
+            tx.Commit();
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<bool> UpdateEventStateAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
     {
         using var conn = _db.CreateConnection();
@@ -200,6 +264,52 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.Parameters.AddWithValue("@AcknowledgedBy", (object?)evt.AcknowledgedBy ?? DBNull.Value);
 
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    /// <inheritdoc />
+    public async Task BulkUpdateEventStatesAsync(IReadOnlyList<ScadaAlarmEvent> events, CancellationToken ct = default)
+    {
+        if (events.Count == 0) return;
+
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE alarm_events SET
+                    state = @State,
+                    cleared_at = @ClearedAt,
+                    acknowledged_at = @AcknowledgedAt,
+                    acknowledged_by = @AcknowledgedBy
+                WHERE id = @Id
+                """;
+
+            var pId = cmd.Parameters.Add("@Id", SqliteType.Integer);
+            var pState = cmd.Parameters.Add("@State", SqliteType.Text);
+            var pClearedAt = cmd.Parameters.Add("@ClearedAt", SqliteType.Text);
+            var pAcknowledgedAt = cmd.Parameters.Add("@AcknowledgedAt", SqliteType.Text);
+            var pAcknowledgedBy = cmd.Parameters.Add("@AcknowledgedBy", SqliteType.Text);
+
+            foreach (var evt in events)
+            {
+                pId.Value = evt.Id;
+                pState.Value = evt.State;
+                pClearedAt.Value = (object?)IsoOrNull(evt.ClearedAt) ?? DBNull.Value;
+                pAcknowledgedAt.Value = (object?)IsoOrNull(evt.AcknowledgedAt) ?? DBNull.Value;
+                pAcknowledgedBy.Value = (object?)evt.AcknowledgedBy ?? DBNull.Value;
+
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+
+            tx.Commit();
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
     }
 
     /// <inheritdoc />

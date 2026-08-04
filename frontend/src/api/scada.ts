@@ -17,12 +17,7 @@ export type LayoutType = (typeof LAYOUT_TYPES)[keyof typeof LAYOUT_TYPES];
 
 export type AlarmSeverity = "Info" | "Warning" | "Critical";
 
-export type AlarmType =
-  | "HighHigh"
-  | "High"
-  | "Low"
-  | "LowLow"
-  | "DigitalMatch";
+export type AlarmType = "HighHigh" | "High" | "Low" | "LowLow" | "DigitalMatch";
 
 export type AlarmState =
   | "ActiveUnack"
@@ -79,6 +74,10 @@ export interface ScadaAlarmEvent {
   clearedAt: string | null;
   acknowledgedAt: string | null;
   acknowledgedBy: string | null;
+  /** Alarm kaç kez escalate edildi. 0 = henüz escalate edilmedi. */
+  escalationCount: number;
+  /** Son escalate zamanı; null = henüz escalate edilmedi. */
+  escalatedAt: string | null;
 }
 
 export interface ScadaAlarmSummary {
@@ -159,7 +158,9 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 // ----------------------------------------------------- düzenler
 
 export const getLayouts = (type?: LayoutType) =>
-  req<ScadaLayout[]>(`/layouts${type ? `?type=${encodeURIComponent(type)}` : ""}`);
+  req<ScadaLayout[]>(
+    `/layouts${type ? `?type=${encodeURIComponent(type)}` : ""}`,
+  );
 
 export const getLayout = (id: string) =>
   req<ScadaLayout>(`/layouts/${encodeURIComponent(id)}`);
@@ -168,7 +169,10 @@ export const getDefaultLayout = (type: LayoutType) =>
   req<ScadaLayout | undefined>(`/layouts/default/${encodeURIComponent(type)}`);
 
 export const saveLayout = (layout: Partial<ScadaLayout>) =>
-  req<ScadaLayout>("/layouts", { method: "POST", body: JSON.stringify(layout) });
+  req<ScadaLayout>("/layouts", {
+    method: "POST",
+    body: JSON.stringify(layout),
+  });
 
 export const setDefaultLayout = (id: string) =>
   req<void>(`/layouts/${encodeURIComponent(id)}/default`, { method: "POST" });
@@ -353,7 +357,9 @@ export const getKioskConfigs = (type?: LayoutType) =>
   );
 
 export const getDefaultKioskConfig = (type: LayoutType) =>
-  req<KioskConfig | undefined>(`/kiosk-configs/default/${encodeURIComponent(type)}`);
+  req<KioskConfig | undefined>(
+    `/kiosk-configs/default/${encodeURIComponent(type)}`,
+  );
 
 export const saveKioskConfig = (config: Partial<KioskConfig>) =>
   req<KioskConfig>("/kiosk-configs", {
@@ -372,7 +378,11 @@ export interface AiWidgetDto {
   id: string;
   type: string;
   title: string;
-  x: number; y: number; w: number; h: number; z: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  z: number;
   color: string;
   tagId: string | null;
   tagIds: string[];

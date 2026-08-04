@@ -37,7 +37,20 @@ public interface IScadaAlarmRepository
     Task<ScadaAlarmEvent?> GetOpenEventAsync(string ruleId, CancellationToken ct = default);
 
     Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
+
+    /// <summary>
+    /// Toplu alarm olayı ekleme — tüm olaylar tek bir işlem (transaction)
+    /// içinde yazılır. Yüksek hacimli alarm patlamalarında WAL batching sağlar.
+    /// </summary>
+    Task InsertEventsBatchAsync(IReadOnlyList<ScadaAlarmEvent> events, CancellationToken ct = default);
+
     Task<bool> UpdateEventStateAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
+
+    /// <summary>
+    /// Toplu durum güncellemesi — tek işlem içinde birden çok olayın
+    /// durumunu, silinme ve onay zamanlarını günceller.
+    /// </summary>
+    Task BulkUpdateEventStatesAsync(IReadOnlyList<ScadaAlarmEvent> events, CancellationToken ct = default);
 
     /// <summary>Aktif (devam eden) alarmlar — en kritik ve en yeni önce.</summary>
     Task<List<ScadaAlarmEvent>> GetActiveEventsAsync(CancellationToken ct = default);

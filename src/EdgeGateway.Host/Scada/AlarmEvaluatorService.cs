@@ -25,6 +25,10 @@ namespace EdgeGateway.Host.Scada;
 /// Ölü bant (deadband), alarmın temizlenmesi için değerin eşiği ters yönde
 /// bu kadar aşmasını şart koşar; eşik civarında salınan sinyallerde
 /// alarm yağmurunu (chattering) engeller.
+///
+/// Titreşim önleme (debounce): Tetikleme ve temizlenme için art arda
+/// belirli sayıda aynı durumun gözlenmesi gerekir. Bu, gürültülü
+/// sinyallerde anlık sıçramaların yanlış alarm oluşturmasını önler.
 /// </summary>
 public sealed class AlarmEvaluatorService
 {
@@ -41,6 +45,19 @@ public sealed class AlarmEvaluatorService
 
     /// <summary>RuleId → açık olay kimliği. Aynı kural için mükerrer olay açılmasını önler.</summary>
     private readonly ConcurrentDictionary<string, long> _openEvents = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Titreşim önleme (debounce): RuleId → alarm koşulunun art arda kaç kez
+    /// sağlandığı. Eşiğe ulaşmadan tetikleme yapılmaz; gürültülü sinyallerde
+    /// yanlış alarm yağmurunu engeller.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, int> _triggerDebounce = new(StringComparer.Ordinal);
+
+    /// <summary>RuleId → temizlenme koşulunun art arda kaç kez sağlandığı.</summary>
+    private readonly ConcurrentDictionary<string, int> _clearDebounce = new(StringComparer.Ordinal);
+
+    /// <summary>Tetikleme için gereken art arda değerlendirme sayısı (varsayılan 2).</summary>
+    private const int DefaultDebounceThreshold = 2;
 
     public AlarmEvaluatorService(
         IScadaAlarmRepository repository,
@@ -74,6 +91,8 @@ public sealed class AlarmEvaluatorService
 
         // Yeniden başlatmada açık olayları hatırla (aksi halde mükerrer olay açılır).
         _openEvents.Clear();
+        _triggerDebounce.Clear();
+        _clearDebounce.Clear();
         foreach (var active in await _repository.GetActiveEventsAsync(ct))
         {
             _openEvents[active.RuleId] = active.Id;
@@ -120,13 +139,54 @@ public sealed class AlarmEvaluatorService
 
         if (inAlarm && !hasOpen)
         {
-            await RaiseAsync(rule, value, ct);
+            // Titreşim önleme: alarm koşulu art arda DebounceThreshold kez
+            // sağlanmadan tetikleme yapılmaz (sahte sinyal sıçramalarını filtreler).
+            var count = _triggerDebounce.AddOrUpdate(rule.Id, 1, (_, prev) => prev + 1);
+
+            // Karşıt sayacı sıfırla (temizlenme eğilimi kırıldı).
+            _clearDebounce.TryRemove(rule.Id, out _);
+
+            if (count >= DefaultDebounceThreshold)
+            {
+                _triggerDebounce.TryRemove(rule.Id, out _);
+                await RaiseAsync(rule, value, ct);
+            }
+            return;
+        }
+
+        if (inAlarm && hasOpen)
+        {
+            // Alarm hâlâ aktif; titreşim sayaçlarına dokunmaya gerek yok.
             return;
         }
 
         if (!inAlarm && hasOpen && ShouldClear(rule, value.Value))
         {
-            await ClearAsync(rule, openId, ct);
+            // Titreşim önleme: temizlenme koşulu da art arda DebounceThreshold kez
+            // sağlanmadan kapatılmaz (gürültüde hemen kapanıp tekrar açılmasını önler).
+            var count = _clearDebounce.AddOrUpdate(rule.Id, 1, (_, prev) => prev + 1);
+
+            // Karşıt sayacı sıfırla.
+            _triggerDebounce.TryRemove(rule.Id, out _);
+
+            if (count >= DefaultDebounceThreshold)
+            {
+                _clearDebounce.TryRemove(rule.Id, out _);
+                await ClearAsync(rule, openId, ct);
+            }
+            return;
+        }
+
+        if (!inAlarm)
+        {
+            // Değer normal sınırlarda, alarm yok → tetikleme sayacını sıfırla.
+            _triggerDebounce.TryRemove(rule.Id, out _);
+        }
+
+        if (!ShouldClear(rule, value.Value))
+        {
+            // Değer hâlâ temizlenme eşiğini aşmamış → temizlenme sayacını sıfırla.
+            _clearDebounce.TryRemove(rule.Id, out _);
         }
     }
 
