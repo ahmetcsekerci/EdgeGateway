@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("EdgeGateway.Infrastructure.Retention")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+53738881e48a43a963adf61ed35e9d0c68e1b160")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+1057de46bdcf50cf84122310f42f6b20e8a28dc6")]
 [assembly: System.Reflection.AssemblyProductAttribute("EdgeGateway.Infrastructure.Retention")]
 [assembly: System.Reflection.AssemblyTitleAttribute("EdgeGateway.Infrastructure.Retention")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

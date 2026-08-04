@@ -71,6 +71,11 @@ public sealed class DeepSeekClient
             return new LlmResult { Success = false, Error = "DeepSeek API anahtarı yapılandırılmamış." };
         }
 
+        _logger.LogInformation(
+            "DeepSeek API Key detected. Executing live DeepSeek V4 layout generation " +
+            "(model: {Model}, tags: {TagCount})...",
+            _options.Model, tags.Count);
+
         try
         {
             var payload = new ChatRequest
