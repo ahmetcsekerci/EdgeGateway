@@ -57,6 +57,15 @@ container on `opc.tcp://localhost:50000`:
 - **`GET /api/tags` returns all rows.** Fine for hundreds of tags; add server-side paging before thousands.
 - **Structured metrics.** `prometheus-net` is wired and `/metrics` is protected, but no gateway-specific counters (ingest rate, adapter health, dropped values) are exported yet.
 - **`DataSyncWorker` targets `NoOpSyncTarget`.** Cloud/NAS sync is scaffolding only.
+- **Two unused frontend dependencies.** `recharts` and `@tanstack/react-query` are
+  declared in `package.json` but imported nowhere (verified against `HEAD` too).
+  `recharts` is what dragged in the `react-is` peer that broke `npm ci` inside
+  Docker — `react-is` is now pinned explicitly so the build is deterministic, but
+  dropping both dependencies would remove the problem at its source:
+  ```bash
+  npm --prefix frontend uninstall recharts @tanstack/react-query react-is
+  ```
+  Left in place because removing declared dependencies is your call.
 - **844 build artifacts are committed to git** (`src/**/bin`, `src/**/obj`). A root
   `.gitignore` now prevents new ones, but the existing files need untracking —
   this rewrites a lot of index state, so it is left as an explicit decision:

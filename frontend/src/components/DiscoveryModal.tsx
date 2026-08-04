@@ -2,7 +2,7 @@
 // EdgeGateway — Tag Discovery Scanner Modal (Wizard)
 // =====================================================
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   discoverTags,
   getDiscoveryProgress,
@@ -102,7 +102,22 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
   // Step 3 — discovered tags & selection
   const [discoveredTags, setDiscoveredTags] = useState<TagDefinition[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [tagFilter, setTagFilter] = useState("");
   const [importing, setImporting] = useState(false);
+
+  // Filtrelenmiş görünüm — bir OPC UA sunucusu yüzlerce düğüm döndürebilir.
+  const visibleTags = useMemo(() => {
+    const q = tagFilter.trim().toLowerCase();
+    if (!q) return discoveredTags;
+    return discoveredTags.filter(
+      (t) =>
+        t.tagId.toLowerCase().includes(q) ||
+        (t.name ?? "").toLowerCase().includes(q),
+    );
+  }, [discoveredTags, tagFilter]);
+
+  const allVisibleSelected =
+    visibleTags.length > 0 && visibleTags.every((t) => selectedIds.has(t.tagId));
 
   // Step 4 — result
   const [importResult, setImportResult] = useState<{
@@ -119,6 +134,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
     setScanError(null);
     setDiscoveredTags([]);
     setSelectedIds(new Set());
+    setTagFilter("");
     setImportResult(null);
     if (pollingRef.current) clearInterval(pollingRef.current);
   }, []);
@@ -145,6 +161,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
     setProgress(null);
     setDiscoveredTags([]);
     setSelectedIds(new Set());
+    setTagFilter("");
     setStep("scanning");
 
     // Normalize input before sending to backend
@@ -235,12 +252,17 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
     });
   };
 
-  const toggleAll = () => {
-    if (selectedIds.size === discoveredTags.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(discoveredTags.map((t) => t.tagId)));
-    }
+  /** Yalnızca görünen (filtrelenmiş) etiketleri toplu seçer/kaldırır. */
+  const toggleAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const t of visibleTags) next.delete(t.tagId);
+      } else {
+        for (const t of visibleTags) next.add(t.tagId);
+      }
+      return next;
+    });
   };
 
   // ---------- Not open → nothing ----------
@@ -478,37 +500,66 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
 
           {step === "review" && discoveredTags.length > 0 && (
             <>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
                 <p className="text-sm text-gray-300">
                   Found{" "}
                   <span className="text-industrial-400 font-semibold">
                     {discoveredTags.length}
                   </span>{" "}
-                  tags. Select the tags you want to import.
+                  tags
+                  {tagFilter && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <span className="text-industrial-400 font-semibold">
+                        {visibleTags.length}
+                      </span>{" "}
+                      shown
+                    </>
+                  )}
+                  . Select the tags you want to import.
                 </p>
                 <button
-                  onClick={toggleAll}
-                  className="text-xs text-industrial-400 hover:text-industrial-300 underline"
+                  onClick={toggleAllVisible}
+                  className="text-xs text-industrial-400 hover:text-industrial-300 underline shrink-0"
                 >
-                  {selectedIds.size === discoveredTags.length
-                    ? "Deselect All"
-                    : "Select All"}
+                  {allVisibleSelected ? "Deselect All" : "Select All"}
+                  {tagFilter ? " (filtered)" : ""}
                 </button>
               </div>
 
-              {/* Tag table */}
-              <div className="border border-gray-700 rounded-lg overflow-hidden max-h-64 overflow-y-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-gray-950 text-gray-400 sticky top-0">
+              {/* Filter — 500+ düğüm dönebilir; aranmadan seçim yapmak pratik değil. */}
+              <div className="relative">
+                <Search
+                  size={13}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500"
+                />
+                <input
+                  type="text"
+                  value={tagFilter}
+                  onChange={(e) => setTagFilter(e.target.value)}
+                  placeholder="Filter by name or node id (e.g. FastUInt, Boiler)…"
+                  className="w-full pl-8 pr-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-xs text-gray-200 placeholder-gray-600 focus:outline-none focus:border-industrial-600"
+                />
+              </div>
+
+              {/* Tag table.
+                  table-fixed + break-all ZORUNLU: OPC UA NodeId'leri çok uzun
+                  olabilir (opc-plc'de özel karakterli bir düğüm var) ve sabit
+                  yerleşim olmadan tablo ~29000px genişleyip Name/Type
+                  sütunlarını ekranın dışına itiyordu. */}
+              <div className="border border-gray-700 rounded-lg max-h-64 overflow-y-auto overflow-x-hidden">
+                <table className="w-full table-fixed text-xs">
+                  <thead className="bg-gray-950 text-gray-400 sticky top-0 z-10">
                     <tr>
-                      <th className="px-3 py-2 w-8 text-center">✓</th>
-                      <th className="px-3 py-2 text-left">Tag ID</th>
-                      <th className="px-3 py-2 text-left">Name</th>
-                      <th className="px-3 py-2 text-left">Type</th>
+                      <th className="px-2 py-2 w-8 text-center">✓</th>
+                      <th className="px-2 py-2 text-left w-[45%]">Tag ID</th>
+                      <th className="px-2 py-2 text-left w-[35%]">Name</th>
+                      <th className="px-2 py-2 text-left w-[15%]">Type</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800">
-                    {discoveredTags.map((t) => (
+                    {visibleTags.map((t) => (
                       <tr
                         key={t.tagId}
                         className={`hover:bg-gray-800/40 cursor-pointer ${
@@ -516,27 +567,40 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
                         }`}
                         onClick={() => toggleSelect(t.tagId)}
                       >
-                        <td className="px-3 py-2 text-center">
+                        <td className="px-2 py-2 text-center align-top">
                           <input
                             type="checkbox"
                             checked={selectedIds.has(t.tagId)}
                             onChange={() => toggleSelect(t.tagId)}
+                            onClick={(e) => e.stopPropagation()}
                             className="rounded bg-gray-800 border-gray-600 accent-industrial-500"
                           />
                         </td>
-                        <td className="px-3 py-2 text-gray-200 font-mono">
+                        <td
+                          className="px-2 py-2 text-gray-200 font-mono break-all align-top"
+                          title={t.tagId}
+                        >
                           {t.tagId}
                         </td>
-                        <td className="px-3 py-2 text-gray-400">
+                        <td
+                          className="px-2 py-2 text-gray-300 break-all align-top"
+                          title={t.name}
+                        >
                           {t.name || "—"}
                         </td>
-                        <td className="px-3 py-2 text-gray-500">
+                        <td className="px-2 py-2 text-gray-500 align-top">
                           {t.dataType}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+
+                {visibleTags.length === 0 && (
+                  <div className="px-3 py-6 text-center text-gray-500 text-xs">
+                    No discovered tags match “{tagFilter}”.
+                  </div>
+                )}
               </div>
 
               {/* Action buttons */}

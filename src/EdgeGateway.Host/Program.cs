@@ -56,10 +56,21 @@ try
     });
 
     // --- Kimlik doğrulama: JWT Bearer (HS256) ---
+    // NOT: Boş dizge (docker-compose'daki "Jwt__Secret=${JWT_SECRET:-}" gibi
+    // tanımsız bir değişkenden gelen "") null DEĞİLDİR; '??' ile yakalanmaz ve
+    // sıfır uzunluklu imzalama anahtarı her isteği çökertir. Bu yüzden her yerde
+    // IsNullOrWhiteSpace kullanılır.
     const string defaultJwtSecret = "EdgeGateway-DefaultSecret-ChangeMe!";
-    var jwtSecret = builder.Configuration.GetValue<string>("Jwt:Secret") ?? defaultJwtSecret;
-    var jwtIssuer = builder.Configuration.GetValue<string>("Jwt:Issuer") ?? "EdgeGateway";
-    var jwtAudience = builder.Configuration.GetValue<string>("Jwt:Audience") ?? "EdgeGatewayApi";
+
+    static string ConfigOrDefault(IConfiguration cfg, string key, string fallback)
+    {
+        var value = cfg[key];
+        return string.IsNullOrWhiteSpace(value) ? fallback : value;
+    }
+
+    var jwtSecret = ConfigOrDefault(builder.Configuration, "Jwt:Secret", defaultJwtSecret);
+    var jwtIssuer = ConfigOrDefault(builder.Configuration, "Jwt:Issuer", "EdgeGateway");
+    var jwtAudience = ConfigOrDefault(builder.Configuration, "Jwt:Audience", "EdgeGatewayApi");
 
     // ÜRETİMDE varsayılan imzalama anahtarı kabul edilemez: bu anahtar herkese
     // açık kaynak kodda olduğundan, herhangi biri geçerli admin token'ı üretebilir.

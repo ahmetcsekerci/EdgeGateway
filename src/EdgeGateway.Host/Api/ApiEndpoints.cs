@@ -502,14 +502,18 @@ public static class ApiEndpoints
             return Results.BadRequest(new ErrorResponse { Error = "Username and password are required." });
         }
 
-        var jwtSection = configuration.GetSection("Jwt");
-        var secret = jwtSection.GetValue<string>("Secret") ?? "EdgeGateway-DefaultSecret-ChangeMe!";
-        var issuer = jwtSection.GetValue<string>("Issuer") ?? "EdgeGateway";
-        var audience = jwtSection.GetValue<string>("Audience") ?? "EdgeGatewayApi";
+        // Boş dizge (tanımsız ortam değişkeni) null değildir — '??' onu yakalamaz.
+        static string Or(string? value, string fallback)
+            => string.IsNullOrWhiteSpace(value) ? fallback : value;
 
-        // Validate credentials (hardcoded for edge devices, config-driven in production)
-        var validUsername = jwtSection.GetValue<string>("Username") ?? "admin";
-        var validPassword = jwtSection.GetValue<string>("Password") ?? "edgegateway";
+        var jwtSection = configuration.GetSection("Jwt");
+        var secret = Or(jwtSection["Secret"], "EdgeGateway-DefaultSecret-ChangeMe!");
+        var issuer = Or(jwtSection["Issuer"], "EdgeGateway");
+        var audience = Or(jwtSection["Audience"], "EdgeGatewayApi");
+
+        // Kimlik bilgileri: yapılandırmadan gelir, yoksa geliştirme varsayılanı.
+        var validUsername = Or(jwtSection["Username"], "admin");
+        var validPassword = Or(jwtSection["Password"], "edgegateway");
 
         if (!string.Equals(request.Username, validUsername, StringComparison.Ordinal) ||
             !string.Equals(request.Password, validPassword, StringComparison.Ordinal))
