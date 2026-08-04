@@ -23,6 +23,8 @@ export default function Palette({ layoutType, onAdd }: Props) {
       key: primaryGroup,
       title: primaryGroup === "process" ? "Process Controls" : "Executive Controls",
     },
+    // Yazma yapan bileşenler ayrı grupta — operatör kontrolleri.
+    { key: "control", title: "Control (writes to PLC)" },
     {
       key: primaryGroup === "process" ? "executive" : "process",
       title: primaryGroup === "process" ? "Executive Controls" : "Process Controls",

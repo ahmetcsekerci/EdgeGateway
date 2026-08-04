@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Config;
+using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Scada;
 
 namespace EdgeGateway.Host.Api;
@@ -87,6 +88,28 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(EdgeGateway.Host.Scada.SmtpSendResult))]
 [JsonSerializable(typeof(EdgeGateway.Host.Scada.TrendSeries))]
 [JsonSerializable(typeof(EdgeGateway.Host.Scada.TrendResponse))]
+
+// --- Kontrol / hesaplanan etiket / kiosk ---
+[JsonSerializable(typeof(TagWriteRequest))]
+[JsonSerializable(typeof(TagWriteResult))]
+[JsonSerializable(typeof(TagWriteLog))]
+[JsonSerializable(typeof(List<TagWriteLog>))]
+[JsonSerializable(typeof(TagWriteNotification))]
+[JsonSerializable(typeof(ExpressionRequest))]
+[JsonSerializable(typeof(ExpressionTestResult))]
+[JsonSerializable(typeof(TagInputValue))]
+[JsonSerializable(typeof(List<TagInputValue>))]
+[JsonSerializable(typeof(KioskConfig))]
+[JsonSerializable(typeof(List<KioskConfig>))]
+
+// --- AI düzen üretimi ---
+[JsonSerializable(typeof(AiGenerateRequest))]
+[JsonSerializable(typeof(AiGenerateResponse))]
+[JsonSerializable(typeof(AiPage))]
+[JsonSerializable(typeof(List<AiPage>))]
+[JsonSerializable(typeof(AiWidget))]
+[JsonSerializable(typeof(List<AiWidget>))]
+[JsonSerializable(typeof(AiStatusResponse))]
 
 // --- Genel ---
 [JsonSerializable(typeof(HealthResponse))]

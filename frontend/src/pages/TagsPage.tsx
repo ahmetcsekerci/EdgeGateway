@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import DiscoveryModal from "@/components/DiscoveryModal";
+import CalculatedTagModal from "@/components/CalculatedTagModal";
+import { Calculator } from "lucide-react";
 
 // --------- helpers ---------
 const PAGE_SIZE = 15;
@@ -32,6 +34,9 @@ const emptyTag: TagDefinition = {
   adapterInstance: "opcua-primary",
   scanRateMs: 0,
   deadband: 0,
+  isCalculated: false,
+  expression: "",
+  writable: false,
 };
 
 const PROTOCOL_OPTIONS = ["opcua", "modbus", "mqtt"];
@@ -61,6 +66,7 @@ const TEMPLATE_HEADERS = [
   "adapterInstance",
   "scanRateMs",
   "deadband",
+  "writable",
   "enabled",
 ];
 
@@ -88,6 +94,11 @@ export default function TagsPage() {
   // Discovery modal
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
 
+  // Hesaplanan etiket sekmesi + penceresi
+  const [tab, setTab] = useState<"physical" | "calculated">("physical");
+  const [calcModalOpen, setCalcModalOpen] = useState(false);
+  const [editingCalc, setEditingCalc] = useState<TagDefinition | null>(null);
+
   // --------- fetch ---------
   const load = useCallback(async () => {
     setLoading(true);
@@ -108,7 +119,10 @@ export default function TagsPage() {
 
   // --------- filtered / paginated ---------
   const filtered = useMemo(() => {
-    let list = tags;
+    // Sekme, fiziksel ve hesaplanan etiketleri ayırır.
+    let list = tags.filter((t) =>
+      tab === "calculated" ? t.isCalculated : !t.isCalculated,
+    );
     if (search) {
       const q = search.toLowerCase();
       list = list.filter(
@@ -127,7 +141,7 @@ export default function TagsPage() {
       );
     }
     return list;
-  }, [tags, search, filterActive, filterProtocol]);
+  }, [tags, search, filterActive, filterProtocol, tab]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -215,6 +229,9 @@ export default function TagsPage() {
           deadband:
             r.deadband !== "" && r.deadband != null ? Number(r.deadband) : 0,
           enabled: String(r.enabled ?? "true").toLowerCase() !== "false",
+          isCalculated: false,
+          expression: "",
+          writable: String(r.writable ?? "false").toLowerCase() === "true",
         };
       });
 
@@ -257,6 +274,7 @@ export default function TagsPage() {
       adapterInstance: t.adapterInstance,
       scanRateMs: t.scanRateMs,
       deadband: t.deadband,
+      writable: t.writable,
       enabled: t.enabled,
     }));
     const ws = XLSX.utils.json_to_sheet(data, { header: TEMPLATE_HEADERS });
@@ -307,12 +325,21 @@ export default function TagsPage() {
           >
             <Search size={14} /> Scan Network
           </button>
-          <button
-            onClick={openCreate}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500"
-          >
-            <Plus size={14} /> New Tag
-          </button>
+          {tab === "calculated" ? (
+            <button
+              onClick={() => { setEditingCalc(null); setCalcModalOpen(true); }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500"
+            >
+              <Calculator size={14} /> New Calculated Tag
+            </button>
+          ) : (
+            <button
+              onClick={openCreate}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500"
+            >
+              <Plus size={14} /> New Tag
+            </button>
+          )}
         </div>
       </div>
 
@@ -325,6 +352,26 @@ export default function TagsPage() {
           </button>
         </div>
       )}
+
+      {/* Physical / Calculated tabs */}
+      <div className="flex gap-1 border-b border-gray-800">
+        {([
+          ["physical", `Physical (${tags.filter((t) => !t.isCalculated).length})`],
+          ["calculated", `Calculated (${tags.filter((t) => t.isCalculated).length})`],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => { setTab(key); setPage(0); }}
+            className={`px-4 py-2 text-xs font-medium border-b-2 -mb-px transition-colors ${
+              tab === key
+                ? "border-industrial-500 text-white"
+                : "border-transparent text-gray-500 hover:text-gray-300"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
       {/* Filters */}
       <div className="flex gap-3 flex-wrap">
@@ -389,9 +436,16 @@ export default function TagsPage() {
                   <th className="px-4 py-2 font-medium w-10">#</th>
                   <th className="px-4 py-2 font-medium">Tag ID</th>
                   <th className="px-4 py-2 font-medium">Name</th>
-                  <th className="px-4 py-2 font-medium">Address</th>
-                  <th className="px-4 py-2 font-medium">Protocol</th>
+                  {tab === "calculated" ? (
+                    <th className="px-4 py-2 font-medium">Expression</th>
+                  ) : (
+                    <>
+                      <th className="px-4 py-2 font-medium">Address</th>
+                      <th className="px-4 py-2 font-medium">Protocol</th>
+                    </>
+                  )}
                   <th className="px-4 py-2 font-medium">Type</th>
+                  <th className="px-4 py-2 font-medium">Write</th>
                   <th className="px-4 py-2 font-medium">Status</th>
                   <th className="px-4 py-2 font-medium w-20">Actions</th>
                 </tr>
@@ -406,14 +460,34 @@ export default function TagsPage() {
                       {t.tagId}
                     </td>
                     <td className="px-4 py-2 text-gray-200">{t.name || "—"}</td>
-                    <td className="px-4 py-2 text-gray-400 font-mono text-xs">
-                      {t.address || "—"}
-                    </td>
-                    <td className="px-4 py-2 text-gray-400 text-xs">
-                      {t.protocol || "—"}
-                    </td>
+                    {tab === "calculated" ? (
+                      <td
+                        className="px-4 py-2 text-industrial-300 font-mono text-xs max-w-md truncate"
+                        title={t.expression}
+                      >
+                        {t.expression || "—"}
+                      </td>
+                    ) : (
+                      <>
+                        <td className="px-4 py-2 text-gray-400 font-mono text-xs">
+                          {t.address || "—"}
+                        </td>
+                        <td className="px-4 py-2 text-gray-400 text-xs">
+                          {t.protocol || "—"}
+                        </td>
+                      </>
+                    )}
                     <td className="px-4 py-2 text-gray-400 font-mono text-xs">
                       {t.dataType}
+                    </td>
+                    <td className="px-4 py-2 text-xs">
+                      {t.isCalculated ? (
+                        <span className="text-gray-600">calc</span>
+                      ) : t.writable ? (
+                        <span className="text-amber-400" title="Kontrol komutu kabul eder">R/W</span>
+                      ) : (
+                        <span className="text-gray-600">R</span>
+                      )}
                     </td>
                     <td className="px-4 py-2">
                       <span
@@ -429,7 +503,11 @@ export default function TagsPage() {
                     <td className="px-4 py-2">
                       <div className="flex gap-1">
                         <button
-                          onClick={() => openEdit(t)}
+                          onClick={() =>
+                            t.isCalculated
+                              ? (setEditingCalc(t), setCalcModalOpen(true))
+                              : openEdit(t)
+                          }
                           className="p-1 rounded hover:bg-gray-700 text-gray-400 hover:text-white"
                           title="Edit"
                         >
@@ -599,6 +677,20 @@ export default function TagsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ----------- Calculated Tag Modal ----------- */}
+      {calcModalOpen && (
+        <CalculatedTagModal
+          editing={editingCalc}
+          tags={tags}
+          onClose={() => { setCalcModalOpen(false); setEditingCalc(null); }}
+          onSaved={async () => {
+            setCalcModalOpen(false);
+            setEditingCalc(null);
+            await load();
+          }}
+        />
       )}
 
       {/* ----------- Discovery Modal ----------- */}

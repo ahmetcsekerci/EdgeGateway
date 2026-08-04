@@ -12,6 +12,7 @@ using EdgeGateway.Infrastructure.Retention;
 using EdgeGateway.Infrastructure.Sqlite;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -35,6 +36,9 @@ public static class ApiEndpoints
         tags.MapPut("/{id:long}", UpdateTag);
         tags.MapDelete("/{id:long}", DeleteTag);
         tags.MapPost("/import", ImportTags);
+        tags.MapGet("/export/excel", ExportTagsToExcel);
+        tags.MapGet("/template/excel", GetExcelTemplate);
+        tags.MapPost("/import/excel", ImportTagsFromExcel);
         tags.MapPost("/discover", DiscoverTags);
         tags.MapGet("/discover/progress", DiscoveryProgress);
         tags.MapPost("/discover/import", ImportDiscoveredTags);
@@ -106,11 +110,27 @@ public static class ApiEndpoints
         return tag is null ? Results.NotFound() : Results.Ok(tag);
     }
 
-    private static async Task<IResult> AddTag(ITagRepository repo, TagDefinition tag, CancellationToken ct)
+    private static async Task<IResult> AddTag(
+        ITagRepository repo,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        AdapterTagSynchronizer synchronizer,
+        TagDefinition tag,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(tag.TagId))
         {
             return Results.BadRequest("TagId zorunludur.");
+        }
+
+        // Hesaplanan etiketin ifadesi kaydetmeden ÖNCE doğrulanır; bozuk formül
+        // veri hattında sessizce hata üretmemelidir.
+        if (tag.IsCalculated)
+        {
+            var validation = EdgeGateway.Host.Scada.ExpressionEvaluator.Validate(tag.Expression);
+            if (!validation.Success)
+            {
+                return Results.BadRequest(new ErrorResponse { Error = $"Geçersiz ifade: {validation.Error}" });
+            }
         }
 
         var existing = await repo.GetByTagIdAsync(tag.TagId, ct);
@@ -120,10 +140,20 @@ public static class ApiEndpoints
         }
 
         var id = await repo.AddAsync(tag, ct);
+
+        await calculated.ReloadAsync(ct);
+        if (!tag.IsCalculated) await synchronizer.SynchronizeAsync(ct);
+
         return Results.Created($"/api/tags/{id}", tag);
     }
 
-    private static async Task<IResult> UpdateTag(ITagRepository repo, long id, TagDefinition tag, CancellationToken ct)
+    private static async Task<IResult> UpdateTag(
+        ITagRepository repo,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        AdapterTagSynchronizer synchronizer,
+        long id,
+        TagDefinition tag,
+        CancellationToken ct)
     {
         var existing = await repo.GetByIdAsync(id, ct);
         if (existing is null)
@@ -131,15 +161,38 @@ public static class ApiEndpoints
             return Results.NotFound();
         }
 
+        if (tag.IsCalculated)
+        {
+            var validation = EdgeGateway.Host.Scada.ExpressionEvaluator.Validate(tag.Expression);
+            if (!validation.Success)
+            {
+                return Results.BadRequest(new ErrorResponse { Error = $"Geçersiz ifade: {validation.Error}" });
+            }
+        }
+
         tag.Id = id;
         var ok = await repo.UpdateAsync(tag, ct);
-        return ok ? Results.Ok(tag) : Results.NotFound();
+        if (!ok) return Results.NotFound();
+
+        await calculated.ReloadAsync(ct);
+        if (!tag.IsCalculated) await synchronizer.SynchronizeAsync(ct);
+
+        return Results.Ok(tag);
     }
 
-    private static async Task<IResult> DeleteTag(ITagRepository repo, long id, CancellationToken ct)
+    private static async Task<IResult> DeleteTag(
+        ITagRepository repo,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        AdapterTagSynchronizer synchronizer,
+        long id,
+        CancellationToken ct)
     {
         var ok = await repo.DeleteAsync(id, ct);
-        return ok ? Results.NoContent() : Results.NotFound();
+        if (!ok) return Results.NotFound();
+
+        await calculated.ReloadAsync(ct);
+        await synchronizer.SynchronizeAsync(ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> ImportTags(ITagRepository repo, ImportTagsRequest request, CancellationToken ct)
@@ -151,6 +204,71 @@ public static class ApiEndpoints
 
         var count = await repo.BulkUpsertAsync(request.Tags, ct);
         return Results.Ok(count);
+    }
+
+    // ---------------------------------------------------------- Excel
+
+    private static async Task<IResult> ExportTagsToExcel(
+        ExcelService excelService,
+        CancellationToken ct)
+    {
+        var bytes = await excelService.ExportToExcelAsync(ct);
+        return Results.File(bytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"tags_{DateTime.UtcNow:yyyyMMdd_HHmmss}.xlsx");
+    }
+
+    private static IResult GetExcelTemplate(ExcelService excelService)
+    {
+        var bytes = excelService.CreateTemplate();
+        return Results.File(bytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "tag_template.xlsx");
+    }
+
+    private static async Task<IResult> ImportTagsFromExcel(
+        ExcelService excelService,
+        AdapterTagSynchronizer synchronizer,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        HttpRequest httpRequest,
+        ILoggerFactory loggerFactory,
+        CancellationToken ct)
+    {
+        if (!httpRequest.HasFormContentType || httpRequest.Form.Files.Count == 0)
+        {
+            return Results.BadRequest("Excel dosyası (multipart/form-data) gereklidir.");
+        }
+
+        var file = httpRequest.Form.Files[0];
+        if (!Path.GetExtension(file.FileName).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.BadRequest("Yalnızca .xlsx dosyaları kabul edilir.");
+        }
+
+        (int Imported, int Updated, int Errors) result;
+        await using (var stream = file.OpenReadStream())
+        {
+            result = await excelService.ImportFromExcelAsync(stream, ct);
+        }
+
+        // İçe aktarım sonrası adaptör aboneliklerini yenile.
+        try
+        {
+            await synchronizer.SynchronizeAsync(ct);
+            await calculated.ReloadAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            var logger = loggerFactory.CreateLogger("EdgeGateway.Api.Excel");
+            logger.LogError(ex, "Excel içe aktarımı sonrası adaptör senkronizasyonu başarısız.");
+        }
+
+        return Results.Ok(new ExcelImportResponse
+        {
+            Imported = result.Imported,
+            Updated = result.Updated,
+            Errors = result.Errors
+        });
     }
 
     // ------------------------------------------------------------ Discovery
@@ -195,6 +313,7 @@ public static class ApiEndpoints
         IDiscoveryScanner scanner,
         ITagRepository repo,
         AdapterTagSynchronizer synchronizer,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
         ImportTagsRequest request,
         ILoggerFactory loggerFactory,
         CancellationToken ct)
@@ -213,6 +332,7 @@ public static class ApiEndpoints
         try
         {
             subscribed = await synchronizer.SynchronizeAsync(ct);
+            await calculated.ReloadAsync(ct);
         }
         catch (Exception ex)
         {
@@ -617,6 +737,14 @@ public static class ApiEndpoints
 }
 
 // ----------------------------------------------------------- Request / Response DTOs
+
+/// <summary>Excel içe aktarım yanıtı.</summary>
+public sealed class ExcelImportResponse
+{
+    public int Imported { get; set; }
+    public int Updated { get; set; }
+    public int Errors { get; set; }
+}
 
 public sealed class ImportTagsRequest
 {

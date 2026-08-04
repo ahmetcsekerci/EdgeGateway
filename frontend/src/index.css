@@ -120,3 +120,9 @@
 @media (prefers-reduced-motion: reduce) {
   .edge-alarm-blink { animation: none; }
 }
+
+/* Kiosk karusel ilerleme çubuğu. */
+@keyframes edge-kiosk-progress {
+  from { width: 0%; }
+  to   { width: 100%; }
+}

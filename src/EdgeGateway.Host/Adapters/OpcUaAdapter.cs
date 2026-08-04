@@ -466,6 +466,117 @@ public sealed class OpcUaAdapter : IProtocolAdapter
         await Task.CompletedTask;
     }
 
+    // -------- Yazma (kontrol komutu) --------
+
+    /// <summary>
+    /// OPC UA düğümüne değer yazar (supervisory control).
+    ///
+    /// GÜVENLİK NOTU: Bu metot erişim denetimi YAPMAZ — yazılabilirlik kontrolü
+    /// ve denetim kaydı çağıran katmanın (TagWriteService) sorumluluğundadır.
+    /// Burada yalnızca protokol düzeyinde yazma gerçekleştirilir.
+    /// </summary>
+    /// <param name="nodeId">Hedef düğüm ("ns=3;s=FastUInt1").</param>
+    /// <param name="value">Yazılacak sayısal değer.</param>
+    /// <param name="ct">İptal belirteci.</param>
+    /// <returns>Sunucunun döndürdüğü durum kodu ile sonuç.</returns>
+    public async Task<OpcWriteResult> WriteNodeAsync(
+        string nodeId,
+        double value,
+        CancellationToken ct = default)
+    {
+        var session = _session;
+
+        if (session is null || !session.Connected)
+        {
+            return OpcWriteResult.Fail("OPC UA oturumu bağlı değil.");
+        }
+
+        NodeId parsedNode;
+        try
+        {
+            parsedNode = NodeId.Parse(nodeId);
+        }
+        catch (Exception ex)
+        {
+            return OpcWriteResult.Fail($"Geçersiz NodeId '{nodeId}': {ex.Message}");
+        }
+
+        try
+        {
+            // Sunucunun beklediği veri tipini öğren: yanlış tiple yazmak
+            // BadTypeMismatch üretir. DataType attribute'u yerine mevcut
+            // değerin CLR tipini kullanmak pratikte en güvenilir yöntemdir.
+            var current = session.ReadValue(parsedNode);
+            var converted = ConvertToServerType(value, current?.Value);
+
+            var writeValue = new WriteValue
+            {
+                NodeId = parsedNode,
+                AttributeId = Attributes.Value,
+                Value = new DataValue(new Variant(converted)),
+            };
+
+            var response = await session.WriteAsync(
+                requestHeader: null,
+                nodesToWrite: new WriteValueCollection { writeValue },
+                ct).ConfigureAwait(false);
+
+            var status = response?.Results is { Count: > 0 }
+                ? response.Results[0]
+                : Opc.Ua.StatusCodes.BadUnknownResponse;
+
+            if (StatusCode.IsBad(status))
+            {
+                _logger.LogWarning(
+                    "OpcUa '{Name}': {Node} düğümüne yazma reddedildi — {Status}",
+                    InstanceName, nodeId, status);
+                return OpcWriteResult.Fail($"Sunucu yazmayı reddetti: {status}");
+            }
+
+            _logger.LogInformation(
+                "OpcUa '{Name}': {Node} = {Value} yazıldı ({Status}).",
+                InstanceName, nodeId, value, status);
+
+            return new OpcWriteResult
+            {
+                Success = true,
+                StatusCode = status.ToString(),
+                OldValue = ConvertOpcValue(current?.WrappedValue ?? default),
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "OpcUa '{Name}': {Node} yazma hatası.", InstanceName, nodeId);
+            return OpcWriteResult.Fail(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Yazılacak değeri sunucudaki mevcut değerin CLR tipine dönüştürür.
+    /// OPC UA katı tiplidir; double yazmak uint16 bir düğümde hata verir.
+    /// </summary>
+    private static object ConvertToServerType(double value, object? currentValue) => currentValue switch
+    {
+        float => (float)value,
+        double => value,
+        short => (short)Math.Round(value),
+        ushort => (ushort)Math.Round(Math.Max(0, value)),
+        int => (int)Math.Round(value),
+        uint => (uint)Math.Round(Math.Max(0, value)),
+        long => (long)Math.Round(value),
+        ulong => (ulong)Math.Round(Math.Max(0, value)),
+        byte => (byte)Math.Round(Math.Clamp(value, 0, 255)),
+        sbyte => (sbyte)Math.Round(Math.Clamp(value, -128, 127)),
+        bool => Math.Abs(value) > double.Epsilon,
+        string => value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        // Tip bilinmiyorsa double olarak dene.
+        _ => value,
+    };
+
     // -------- Callback'ler --------
 
     private void OnMonitoredItemNotification(MonitoredItem item, MonitoredItemNotificationEventArgs e)
@@ -798,4 +909,16 @@ public sealed class OpcUaAdapter : IProtocolAdapter
             _ => 0.0
         };
     }
+}
+/// <summary>OPC UA yazma işleminin sonucu.</summary>
+public sealed class OpcWriteResult
+{
+    public bool Success { get; set; }
+    public string StatusCode { get; set; } = string.Empty;
+    public string? Error { get; set; }
+
+    /// <summary>Yazmadan hemen önce okunan değer (denetim izi için).</summary>
+    public double? OldValue { get; set; }
+
+    public static OpcWriteResult Fail(string error) => new() { Success = false, Error = error };
 }

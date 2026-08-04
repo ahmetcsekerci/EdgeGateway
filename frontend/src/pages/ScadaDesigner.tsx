@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Save, Plus, Copy, Trash2, Star, Play, Pencil, Loader2, AlertTriangle, Check,
+  Save, Plus, Copy, Trash2, Star, Play, Pencil, Loader2, AlertTriangle, Check, Sparkles,
 } from "lucide-react";
 import {
   LAYOUT_TYPES, type LayoutType, type ScadaLayout,
@@ -19,15 +19,24 @@ import {
 import { getTags } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
 import DesignerCanvas from "@/components/designer/Canvas";
+import { ControlProvider } from "@/components/scada-widgets/ControlWidgets";
 import Palette from "@/components/designer/Palette";
 import Inspector from "@/components/designer/Inspector";
+import AiGenerateModal from "@/components/AiGenerateModal";
 import {
   createWidget, parseLayout, serializeLayout,
   type CanvasSettings, type WidgetModel, type WidgetType,
 } from "@/components/scada-widgets/types";
 
-export default function ScadaDesigner() {
-  const [layoutType, setLayoutType] = useState<LayoutType>(LAYOUT_TYPES.ScadaProcess);
+interface DesignerProps {
+  /** Sabit ekran tipi. Verilirse tip sekmeleri gizlenir (ayrı tasarımcı sayfaları). */
+  fixedType?: LayoutType;
+}
+
+export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
+  const [layoutType, setLayoutType] = useState<LayoutType>(
+    fixedType ?? LAYOUT_TYPES.ScadaProcess,
+  );
   const [layouts, setLayouts] = useState<ScadaLayout[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -43,6 +52,9 @@ export default function ScadaDesigner() {
   const [savedAt, setSavedAt] = useState<string | null>(null);
 
   const [tags, setTags] = useState<TagDefinition[]>([]);
+
+  // "Create with AI" penceresi.
+  const [aiOpen, setAiOpen] = useState(false);
 
   // Düzen değiştirilirken "dirty" bayrağının tetiklenmesini engellemek için.
   const loadingLayoutRef = useRef(false);
@@ -262,7 +274,8 @@ export default function ScadaDesigner() {
     <div className="flex flex-col h-[calc(100vh-8rem)] min-h-[520px]">
       {/* ---------- üst çubuk ---------- */}
       <div className="flex items-center gap-2 flex-wrap px-1 pb-2 border-b border-slate-800">
-        {/* ekran tipi */}
+        {/* ekran tipi — yalnızca birleşik tasarımcıda gösterilir */}
+        {!fixedType && (
         <div className="flex rounded-md overflow-hidden border border-slate-700">
           {(
             [
@@ -283,6 +296,7 @@ export default function ScadaDesigner() {
             </button>
           ))}
         </div>
+        )}
 
         {/* düzen seçici */}
         <select
@@ -315,6 +329,18 @@ export default function ScadaDesigner() {
             <Check size={11} /> {savedAt}
           </span>
         )}
+
+        {/* AI üretimi — birincil eylem */}
+        <button
+          onClick={() => setAiOpen(true)}
+          title="Etiket topolojisinden otomatik ekran üret"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-gradient-to-r from-cyan-600 to-violet-600 text-white hover:from-cyan-500 hover:to-violet-500 shadow"
+        >
+          <Sparkles size={13} />
+          {layoutType === LAYOUT_TYPES.ScadaProcess
+            ? "Create SCADA with AI"
+            : "Create Dashboard with AI"}
+        </button>
 
         {/* mod anahtarı */}
         <div className="flex rounded-md overflow-hidden border border-slate-700">
@@ -352,6 +378,19 @@ export default function ScadaDesigner() {
         </div>
       )}
 
+      {aiOpen && (
+        <AiGenerateModal
+          layoutType={layoutType}
+          onClose={() => setAiOpen(false)}
+          onGenerated={async (result) => {
+            // Üretilen ilk sayfayı aç; tasarımcı listesi yenilenir.
+            const firstId = result.savedLayoutIds[0];
+            await loadLayouts(layoutType, firstId);
+            setDesignMode(true);
+          }}
+        />
+      )}
+
       {/* ---------- gövde ---------- */}
       <div className="flex-1 min-h-0 flex mt-2 border border-slate-800 rounded-lg overflow-hidden">
         {designMode && <Palette layoutType={layoutType} onAdd={(t) => addWidget(t)} />}
@@ -374,15 +413,18 @@ export default function ScadaDesigner() {
               </button>
             </div>
           ) : (
-            <DesignerCanvas
-              widgets={widgets}
-              canvas={canvas}
-              designMode={designMode}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              onChange={setWidgets}
-              onDropWidget={(type, x, y) => addWidget(type as WidgetType, x, y)}
-            />
+            // Tasarımcıda kontrol widget'ları ASLA yazma yapmaz (interactive=false).
+            <ControlProvider value={{ tags, interactive: false, onRequestWrite: () => undefined }}>
+              <DesignerCanvas
+                widgets={widgets}
+                canvas={canvas}
+                designMode={designMode}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onChange={setWidgets}
+                onDropWidget={(type, x, y) => addWidget(type as WidgetType, x, y)}
+              />
+            </ControlProvider>
           )}
         </div>
 

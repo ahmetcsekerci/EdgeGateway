@@ -45,6 +45,11 @@ public sealed class TagRowDto
     public int ScanRateMs { get; set; }
     public double Deadband { get; set; }
 
+    // Hesaplanan etiket + yazma erişimi
+    public bool IsCalculated { get; set; }
+    public string Expression { get; set; } = string.Empty;
+    public bool Writable { get; set; }
+
     public string CreatedAt { get; set; } = string.Empty;
     public string UpdatedAt { get; set; } = string.Empty;
 
@@ -63,6 +68,9 @@ public sealed class TagRowDto
         AdapterInstance = AdapterInstance,
         ScanRateMs = ScanRateMs,
         Deadband = Deadband,
+        IsCalculated = IsCalculated,
+        Expression = Expression,
+        Writable = Writable,
         CreatedAt = SqliteTimestampParser.Parse(CreatedAt),
         UpdatedAt = SqliteTimestampParser.Parse(UpdatedAt),
     };

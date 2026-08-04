@@ -244,3 +244,188 @@ export function getTrend(
   });
   return req<TrendResponse>(`/history/trend?${params.toString()}`);
 }
+
+// =====================================================
+// Kontrol (yazma) — Select-Before-Operate
+// =====================================================
+
+export interface TagWriteResult {
+  success: boolean;
+  tagId: string;
+  oldValue: number | null;
+  newValue: number;
+  error?: string | null;
+  auditLogId: number;
+}
+
+export interface TagWriteLog {
+  id: number;
+  tagId: string;
+  nodeId: string;
+  oldValue: number | null;
+  newValue: number;
+  userId: string;
+  /** "Success" | "Failed" */
+  status: string;
+  errorMessage: string | null;
+  timestamp: string;
+}
+
+/**
+ * Etikete kontrol komutu gönderir.
+ * SBO onayı ÇAĞIRAN tarafından alınmış olmalıdır (ControlConfirmModal).
+ * Sunucu reddederse HTTP 403 döner ve hata fırlatılır.
+ */
+export async function writeTag(
+  tagRowId: number,
+  value: number,
+  userId = "operator",
+): Promise<TagWriteResult> {
+  const res = await fetch(`/api/tags/${tagRowId}/write`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ value, userId }),
+  });
+
+  const text = await res.text();
+  const payload = text ? (JSON.parse(text) as TagWriteResult) : null;
+
+  if (!res.ok) {
+    const message = payload?.error ?? `Yazma reddedildi (HTTP ${res.status})`;
+    console.error("Tag write refused:", message);
+    throw new Error(message);
+  }
+
+  return payload as TagWriteResult;
+}
+
+export const getWriteLogs = (tagId?: string, limit = 200) =>
+  req<TagWriteLog[]>(
+    `/tags/write-logs?limit=${limit}${tagId ? `&tagId=${encodeURIComponent(tagId)}` : ""}`,
+  );
+
+// =====================================================
+// Hesaplanan etiket ifadeleri
+// =====================================================
+
+export interface ExpressionTestResult {
+  valid: boolean;
+  evaluated: boolean;
+  value: number;
+  error?: string | null;
+  referencedTags: string[];
+  missingTags: string[];
+  inputs: { tagId: string; value: number }[];
+}
+
+export const testExpression = (expression: string) =>
+  req<ExpressionTestResult>("/tags/expression/test", {
+    method: "POST",
+    body: JSON.stringify({ expression }),
+  });
+
+export const validateExpression = (expression: string) =>
+  req<ExpressionTestResult>("/tags/expression/validate", {
+    method: "POST",
+    body: JSON.stringify({ expression }),
+  });
+
+// =====================================================
+// Kiosk / çalışma zamanı profilleri
+// =====================================================
+
+export type KioskMode = "single" | "carousel";
+
+export interface KioskConfig {
+  id: string;
+  name: string;
+  mode: KioskMode;
+  layoutType: LayoutType;
+  layoutIds: string[];
+  rotationIntervalSeconds: number;
+  isDefault: boolean;
+  updatedAt?: string;
+}
+
+export const getKioskConfigs = (type?: LayoutType) =>
+  req<KioskConfig[]>(
+    `/kiosk-configs${type ? `?type=${encodeURIComponent(type)}` : ""}`,
+  );
+
+export const getDefaultKioskConfig = (type: LayoutType) =>
+  req<KioskConfig | undefined>(`/kiosk-configs/default/${encodeURIComponent(type)}`);
+
+export const saveKioskConfig = (config: Partial<KioskConfig>) =>
+  req<KioskConfig>("/kiosk-configs", {
+    method: "POST",
+    body: JSON.stringify(config),
+  });
+
+export const deleteKioskConfig = (id: string) =>
+  req<void>(`/kiosk-configs/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+// =====================================================
+// AI düzen üretimi
+// =====================================================
+
+export interface AiWidgetDto {
+  id: string;
+  type: string;
+  title: string;
+  x: number; y: number; w: number; h: number; z: number;
+  color: string;
+  tagId: string | null;
+  tagIds: string[];
+  min: number;
+  max: number;
+  unit: string;
+  decimals: number;
+}
+
+export interface AiPageDto {
+  name: string;
+  widgets: AiWidgetDto[];
+}
+
+export interface AiGenerateResponse {
+  type: string;
+  pages: AiPageDto[];
+  /** "deepseek" | "heuristic" | "none" */
+  engine: string;
+  model?: string | null;
+  notice?: string | null;
+  tagsConsidered: number;
+  widgetsPlaced: number;
+  elapsedMs: number;
+  savedLayoutIds: string[];
+  warnings: string[];
+}
+
+export interface AiStatus {
+  llmConfigured: boolean;
+  /** Yalnızca yapılandırılmışsa model adı; API anahtarı ASLA dönmez. */
+  model: string | null;
+  engine: string;
+  notice?: string | null;
+}
+
+export interface AiGenerateRequestDto {
+  focusMode: string;
+  pageTarget: string;
+  persist?: boolean;
+  replaceExisting?: boolean;
+}
+
+export const getAiStatus = () => req<AiStatus>("/ai/status");
+
+export const generateScadaWithAi = (body: AiGenerateRequestDto) =>
+  req<AiGenerateResponse>("/ai/generate-scada", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
+export const generateDashboardWithAi = (body: AiGenerateRequestDto) =>
+  req<AiGenerateResponse>("/ai/generate-dashboard", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });

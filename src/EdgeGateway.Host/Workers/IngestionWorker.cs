@@ -3,6 +3,7 @@ using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Scada;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace EdgeGateway.Host.Workers;
@@ -14,7 +15,12 @@ namespace EdgeGateway.Host.Workers;
 /// </summary>
 public sealed class IngestionWorker : BackgroundService
 {
-    private const int ChannelCapacity = 5000;
+    /// <summary>
+    /// Varsayılan kanal kapasitesi. Yapılandırmada ChannelCapacity değeri 0 veya
+    /// negatifse bu kullanılır.
+    /// </summary>
+    private const int DefaultChannelCapacity = 5000;
+
     private const int BatchCapacity = 500;
 
     /// <summary>
@@ -28,8 +34,14 @@ public sealed class IngestionWorker : BackgroundService
     private readonly ISqliteBatchWriter _batchWriter;
     private readonly IAlarmEngine _alarmEngine;
     private readonly AlarmEvaluatorService _scadaAlarms;
+    private readonly CalculatedTagEvaluator _calculated;
     private readonly TelemetryBroadcaster _broadcaster;
     private readonly ILogger<IngestionWorker> _logger;
+
+    // Kanal kapasitesi ve backpressure izleme.
+    private readonly int _channelCapacity;
+    private long _lastBackpressureLogTicks;
+    private static readonly TimeSpan BackpressureLogInterval = TimeSpan.FromSeconds(10);
 
     // İzleme ve canlı görünüm için her etiketin son bilinen değeri.
     private readonly Dictionary<string, TagValue> _lastKnownValues = new();
@@ -49,8 +61,8 @@ public sealed class IngestionWorker : BackgroundService
     /// <summary>İzleme için kanalda bekleyen (tamponlanan) öğe sayısı.</summary>
     public long PendingCount => _channel.Reader.Count;
 
-    /// <summary>İzleme için kanal kapasitesi.</summary>
-    public int Capacity => ChannelCapacity;
+    /// <summary>İzleme için kanal kapasitesi (yapılandırmadan).</summary>
+    public int Capacity => _channelCapacity;
 
     /// <summary>Ağ geçidi açıldığından bu yana işlenen toplam değer sayısı.</summary>
     public long TotalProcessed => Interlocked.Read(ref _totalProcessed);
@@ -89,29 +101,31 @@ public sealed class IngestionWorker : BackgroundService
 
     /// <summary>
     /// Yapıcı: kanalı kurar ve bağımlılıkları enjekte eder.
+    /// Kanal kapasitesi <c>ChannelCapacity</c> yapılandırma değerinden okunur;
+    /// 0 veya negatifse varsayılan (5 000) kullanılır.
     /// </summary>
-    /// <param name="tagFilter">Deadband vb. filtreleme sözleşmesi.</param>
-    /// <param name="batchWriter">Toplu SQLite yazıcısı.</param>
-    /// <param name="alarmEngine">Alarm kural değerlendirme motoru (eski).</param>
-    /// <param name="scadaAlarms">SCADA alarm değerlendirme motoru.</param>
-    /// <param name="broadcaster">Canlı değerleri SignalR'a yayınlayan servis.</param>
-    /// <param name="logger">Günlükçü.</param>
     public IngestionWorker(
         ITagFilter tagFilter,
         ISqliteBatchWriter batchWriter,
         IAlarmEngine alarmEngine,
         AlarmEvaluatorService scadaAlarms,
+        CalculatedTagEvaluator calculated,
         TelemetryBroadcaster broadcaster,
+        IConfiguration configuration,
         ILogger<IngestionWorker> logger)
     {
         _tagFilter = tagFilter;
         _batchWriter = batchWriter;
         _alarmEngine = alarmEngine;
         _scadaAlarms = scadaAlarms;
+        _calculated = calculated;
         _broadcaster = broadcaster;
         _logger = logger;
 
-        _channel = Channel.CreateBounded<TagValue>(new BoundedChannelOptions(ChannelCapacity)
+        var configured = configuration.GetValue<int>("ChannelCapacity");
+        _channelCapacity = configured > 0 ? configured : DefaultChannelCapacity;
+
+        _channel = Channel.CreateBounded<TagValue>(new BoundedChannelOptions(_channelCapacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true,
@@ -128,23 +142,15 @@ public sealed class IngestionWorker : BackgroundService
             _lastKnownValues.Clear();
         }
 
-        // Yığın listesi: kapasite 500 olarak başlatılır, yazma sonrası yeni liste oluşturulur.
         var batch = new List<SensorRecord>(BatchCapacity);
+        _logger.LogInformation("IngestionWorker başlatıldı. Kanal kapasitesi: {Capacity}", _channelCapacity);
 
-        _logger.LogInformation("IngestionWorker başlatıldı. Kanal kapasitesi: {Capacity}", ChannelCapacity);
-
-        // Yığın; ya BatchCapacity dolunca ya da FlushInterval geçince yazılır.
-        // ZAMAN TABANLI FLUSH KRİTİKTİR: yalnızca boyut tetikleyicisi varken az
-        // sayıda etiketli kurulumlarda (örn. 9 etiket @ 500ms) 500 kayda ulaşmak
-        // dakikalar sürüyor ve o süre boyunca veri yalnızca bellekte kalıyordu —
-        // çökme/yeniden başlatma durumunda tamamen kayboluyordu.
         var lastFlush = DateTime.UtcNow;
 
         try
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                // Veri bekle; ancak flush zamanı geldiğinde uyanmak için zaman aşımı koy.
                 using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 waitCts.CancelAfter(FlushInterval);
 
@@ -160,29 +166,21 @@ public sealed class IngestionWorker : BackgroundService
 
                 if (!channelOpen)
                 {
-                    break; // Kanal tamamlandı.
+                    break;
                 }
 
-                // Kuyruktaki tüm hazır değerleri işle (senkron drenaj).
                 while (_channel.Reader.TryRead(out var tagValue))
                 {
                     try
                     {
-                        if (!ProcessValue(tagValue, _lastKnownValues, batch))
+                        var accepted = await HandleValueAsync(tagValue, batch, stoppingToken);
+
+                        foreach (var derived in _calculated.OnTagValue(tagValue))
                         {
-                            continue;
+                            await HandleValueAsync(derived, batch, stoppingToken);
                         }
 
-                        // Canlı görünüm için SignalR yayın kuyruğuna ekle (non-blocking).
-                        _broadcaster.Enqueue(tagValue);
-
-                        // SCADA alarm kuralları (HighHigh/High/Low/LowLow/DigitalMatch).
-                        await _scadaAlarms.EvaluateAsync(tagValue, stoppingToken);
-
-                        // Eski alarm motoru (geriye dönük uyumluluk).
-                        await _alarmEngine.EvaluateAsync(tagValue, stoppingToken);
-
-                        if (batch.Count >= BatchCapacity)
+                        if (accepted && batch.Count >= BatchCapacity)
                         {
                             await FlushBatchAsync(batch, stoppingToken);
                             batch = new List<SensorRecord>(BatchCapacity);
@@ -196,7 +194,6 @@ public sealed class IngestionWorker : BackgroundService
                     }
                 }
 
-                // Zaman tabanlı flush.
                 if (batch.Count > 0 && DateTime.UtcNow - lastFlush >= FlushInterval)
                 {
                     try
@@ -220,7 +217,6 @@ public sealed class IngestionWorker : BackgroundService
             _logger.LogInformation("IngestionWorker durduruluyor; kalan {Count} kayıt yazılıyor.", batch.Count);
         }
 
-        // Kalan kayıtları yaz (kanal kapandığında veya durdurma isteğinde).
         if (batch.Count > 0)
         {
             try
@@ -237,6 +233,53 @@ public sealed class IngestionWorker : BackgroundService
     }
 
     /// <summary>
+    /// Bir <see cref="TagValue"/> değerini alım kanalına yazar.
+    /// Kanal doluysa (<see cref="FullMode"/> Wait), bu çağrı senkron/async olarak bekler.
+    /// Backpressure durumunda periyodik uyarı loglanır.
+    /// </summary>
+    public async ValueTask WriteAsync(TagValue value, CancellationToken ct = default)
+    {
+        var ratio = (double)_channel.Reader.Count / _channelCapacity;
+        if (ratio >= 0.80)
+        {
+            var now = DateTime.UtcNow.Ticks;
+            if (now - Interlocked.Read(ref _lastBackpressureLogTicks) > BackpressureLogInterval.Ticks)
+            {
+                Interlocked.Exchange(ref _lastBackpressureLogTicks, now);
+                _logger.LogWarning(
+                    "Backpressure: kanal %{FillPercent:F0} dolu ({Current}/{Capacity}). " +
+                    "Adaptörler yavaşlatılmalı veya kapasite artırılmalıdır.",
+                    ratio * 100, _channel.Reader.Count, _channelCapacity);
+            }
+        }
+
+        await _channel.Writer.WriteAsync(value, ct);
+    }
+
+    /// <summary>
+    /// Tek bir değeri hattın tamamından geçirir: deadband filtresi → canlı yayın
+    /// → alarm değerlendirmesi → yığına ekleme. Fiziksel ve hesaplanan etiketler
+    /// için ortaktır.
+    /// </summary>
+    /// <returns>Değer filtreden geçip yığına eklendiyse true.</returns>
+    private async Task<bool> HandleValueAsync(
+        TagValue tagValue,
+        List<SensorRecord> batch,
+        CancellationToken ct)
+    {
+        if (!ProcessValue(tagValue, _lastKnownValues, batch))
+        {
+            return false;
+        }
+
+        _broadcaster.Enqueue(tagValue);
+        await _scadaAlarms.EvaluateAsync(tagValue, ct);
+        await _alarmEngine.EvaluateAsync(tagValue, ct);
+
+        return true;
+    }
+
+    /// <summary>
     /// Deadband filtresini uygular, geçen değerler için son bilinen değeri günceller
     /// ve yığına bir kayıt ekler. Filtreden geçtiyse <c>true</c> döner.
     /// </summary>
@@ -245,7 +288,6 @@ public sealed class IngestionWorker : BackgroundService
         IDictionary<string, TagValue> lastKnownValues,
         ICollection<SensorRecord> batch)
     {
-        // Önceki değer varsa filtreye ilet, yoksa null ile ilet (filtre ilk değeri işler).
         lastKnownValues.TryGetValue(current.TagId, out var previous);
 
         if (!_tagFilter.ShouldProcess(current, previous))
@@ -253,13 +295,11 @@ public sealed class IngestionWorker : BackgroundService
             return false;
         }
 
-        // Son bilinen değeri güncelle (izleme görünümü için kilitle korunur).
         lock (_lastKnownLock)
         {
             _lastKnownValues[current.TagId] = current;
         }
 
-        // Alım hızı sayaçları.
         Interlocked.Increment(ref _totalProcessed);
         lock (_rateLock)
         {

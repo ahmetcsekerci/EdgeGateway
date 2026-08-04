@@ -18,6 +18,10 @@ import {
   CircleGauge,
   BellRing,
   Grid3x3,
+  SlidersHorizontal,
+  Power,
+  MousePointerClick,
+  Keyboard,
 } from "lucide-react";
 import type { WidgetType } from "./types";
 import {
@@ -31,6 +35,12 @@ import {
   ValueLabelWidget,
   type WidgetProps,
 } from "./ProcessWidgets";
+import {
+  SetpointWidget,
+  CommandToggleWidget,
+  PushButtonWidget,
+  SliderWidget,
+} from "./ControlWidgets";
 import {
   KpiCardWidget,
   BarChartWidget,
@@ -46,11 +56,13 @@ export interface WidgetDefinition {
   icon: ComponentType<{ size?: number; className?: string }>;
   component: ComponentType<WidgetProps>;
   /** Palette grubu. */
-  group: "process" | "executive";
+  group: "process" | "executive" | "control";
   /** Tek etiket yerine etiket listesi kullanır. */
   multiTag?: boolean;
   /** Canlı veri bağlantısı gerektirmez. */
   noBinding?: boolean;
+  /** PLC'ye yazma yapar — SBO onayı zorunludur. */
+  isControl?: boolean;
 }
 
 export const WIDGET_DEFINITIONS: WidgetDefinition[] = [
@@ -63,6 +75,12 @@ export const WIDGET_DEFINITIONS: WidgetDefinition[] = [
   { type: "toggle", label: "Switch", icon: ToggleLeft, component: ToggleWidget, group: "process" },
   { type: "multistate", label: "State Label", icon: Tag, component: MultiStateWidget, group: "process" },
   { type: "valueLabel", label: "Value", icon: Hash, component: ValueLabelWidget, group: "process" },
+
+  // ---------- Kontrol (yazma — SBO onaylı) ----------
+  { type: "setpoint", label: "Setpoint", icon: Keyboard, component: SetpointWidget, group: "control", isControl: true },
+  { type: "commandToggle", label: "Cmd Switch", icon: Power, component: CommandToggleWidget, group: "control", isControl: true },
+  { type: "pushButton", label: "Push Button", icon: MousePointerClick, component: PushButtonWidget, group: "control", isControl: true },
+  { type: "slider", label: "Slider", icon: SlidersHorizontal, component: SliderWidget, group: "control", isControl: true },
 
   // ---------- Yönetici ----------
   { type: "kpiCard", label: "KPI Card", icon: Hash, component: KpiCardWidget, group: "executive" },

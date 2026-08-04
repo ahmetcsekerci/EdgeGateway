@@ -36,6 +36,12 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
+    # Log rotation: json-file driver ile 10MB x 3 dosya (toplam ~30MB).
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       opc-plc:
         condition: service_started
@@ -75,6 +81,10 @@ services:
       - Jwt__Secret=${JWT_SECRET:-}
       - Jwt__Username=${JWT_USERNAME:-admin}
       - Jwt__Password=${JWT_PASSWORD:-}
+      # ---- AI DÜZEN ÜRETİMİ (İsteğe bağlı) ----
+      # DeepSeek API anahtarı. Tanımlanmazsa kural tabanlı düzen motoru kullanılır.
+      # https://platform.deepseek.com → API Keys → Create new key
+      # - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
     networks:
       - edge-net
     # NOT: Chiseled runtime-deps görüntüsünde /bin/sh YOKTUR,

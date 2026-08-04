@@ -5,14 +5,10 @@ using EdgeGateway.Infrastructure.Sqlite;
 
 namespace EdgeGateway.Host.Kpi;
 
-/// <summary>
-/// Enerji tüketimi hesaplama motoru.
-/// SensorData tablosundan enerji etiketlerini okuyarak kWh, tepe güç ve maliyet hesaplar.
-/// </summary>
 public sealed class EnergyEngine : IEnergyEngine
 {
     private readonly ISqliteConnectionFactory _connectionFactory;
-    private EnergySnapshot? _lastSnapshot;
+    private volatile EnergySnapshot? _lastSnapshot;
 
     public EnergyEngine(ISqliteConnectionFactory connectionFactory)
     {
@@ -29,12 +25,12 @@ public sealed class EnergyEngine : IEnergyEngine
         var windowStart = DateTime.UtcNow.AddHours(-windowHours).ToString("O");
         var now = DateTime.UtcNow;
 
-        // Enerji etiketleri: 'power_kw' (anlık güç), 'energy_total_kwh' (toplam sayaç okuması)
+        // DAP038: nullable tuple ensures zero-row detection for value-type returns.
         var energyResult = await connection.QuerySingleOrDefaultAsync<(
             double AvgPowerKw,
             double PeakPowerKw,
             double MeterReadingTotal
-        )>(
+        )?>(
             """
             SELECT
                 COALESCE(AVG(CASE WHEN TagId = 'power_kw' THEN Value END), 0) AS AvgPowerKw,
@@ -46,45 +42,25 @@ public sealed class EnergyEngine : IEnergyEngine
             """,
             new { WindowStart = windowStart });
 
-        double avgPower = energyResult.AvgPowerKw;
-        double peakPower = energyResult.PeakPowerKw;
-        double meterReading = energyResult.MeterReadingTotal;
+        var e = energyResult ?? (AvgPowerKw: 0.0, PeakPowerKw: 0.0, MeterReadingTotal: 0.0);
 
-        // Toplam enerji: ortalama güç × pencere süresi
-        double totalEnergyKwh = avgPower * windowHours;
-
-        // Anlık güç: son 1 dakikadaki ortalama güç
-        var instantPower = await connection.QuerySingleOrDefaultAsync<double?>(
-            """
-            SELECT Value
-            FROM SensorData
-            WHERE TagId = 'power_kw'
-              AND Timestamp >= @OneMinAgo
-            ORDER BY Id DESC
-            LIMIT 1;
-            """,
-            new { OneMinAgo = DateTime.UtcNow.AddMinutes(-1).ToString("O") });
-
-        double instantPowerKw = instantPower ?? avgPower;
-
-        // Maliyet hesaplama (varsayılan: 0.15 EUR/kWh, ayarlanabilir)
-        double costPerKwh = 0.15;
-        double estimatedDailyCost = totalEnergyKwh * costPerKwh;
-        double estimatedMonthlyCost = estimatedDailyCost * 30;
+        var totalKwh = e.AvgPowerKw * windowHours;
+        // assume cost per kWh is configurable — hardcoded default 0.15
+        const double costPerKwh = 0.15;
 
         var snapshot = new EnergySnapshot
         {
-            TotalEnergyKwh = Math.Round(totalEnergyKwh, 3),
-            InstantPowerKw = Math.Round(instantPowerKw, 2),
-            PeakPowerKw = Math.Round(peakPower, 2),
-            AveragePowerKw = Math.Round(avgPower, 2),
-            EstimatedDailyCost = Math.Round(estimatedDailyCost, 2),
-            EstimatedMonthlyCost = Math.Round(estimatedMonthlyCost, 2),
+            TotalEnergyKwh = Math.Round(totalKwh, 2),
+            InstantPowerKw = Math.Round(e.AvgPowerKw, 2),
+            PeakPowerKw = Math.Round(e.PeakPowerKw, 2),
+            AveragePowerKw = Math.Round(e.AvgPowerKw, 2),
+            EstimatedDailyCost = Math.Round(totalKwh / windowHours * 24 * costPerKwh, 2),
+            EstimatedMonthlyCost = Math.Round(totalKwh / windowHours * 720 * costPerKwh, 2),
             CostPerKwh = costPerKwh,
-            MeterReadingTotal = Math.Round(meterReading, 3),
+            MeterReadingTotal = Math.Round(e.MeterReadingTotal, 2),
             WindowStartUtc = DateTime.UtcNow.AddHours(-windowHours),
             WindowEndUtc = now,
-            CalculatedAtUtc = now
+            CalculatedAtUtc = DateTime.UtcNow,
         };
 
         _lastSnapshot = snapshot;

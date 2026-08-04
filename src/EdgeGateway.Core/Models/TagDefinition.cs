@@ -43,6 +43,24 @@ public class TagDefinition
     /// <summary>Deadband eşik değeri (0 ise adaptör/eşik filtresi varsayılanı kullanılır).</summary>
     public double Deadband { get; set; }
 
+    /// <summary>
+    /// Bu etiket fiziksel bir cihazdan değil, bir formülden mi türetiliyor?
+    /// true ise <see cref="Expression"/> değerlendirilir.
+    /// </summary>
+    public bool IsCalculated { get; set; }
+
+    /// <summary>
+    /// Hesaplanan etiket formülü. Diğer etiketlere "[TagId]" ile atıf yapılır.
+    /// Örn: "([ns=3;s=FastUInt1] * 2.5) / 10"
+    /// </summary>
+    public string Expression { get; set; } = string.Empty;
+
+    /// <summary>
+    /// OPC UA AccessLevel karşılığı: etikete kontrol komutu (yazma) gönderilebilir mi?
+    /// false ise /api/tags/{id}/write reddedilir.
+    /// </summary>
+    public bool Writable { get; set; }
+
     /// <summary>Kaydın oluşturulduğu zaman.</summary>
     public DateTimeOffset CreatedAt { get; set; }
 

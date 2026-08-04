@@ -38,3 +38,9 @@ cloudflared/credentials.json
 .DS_Store
 *.swp
 /src/EdgeGateway.Infrastructure.Retention/obj
+/src/EdgeGateway.Infrastructure.Sqlite/obj
+/src/EdgeGateway.Infrastructure.Retention/obj
+/src/EdgeGateway.Host/obj
+/src/EdgeGateway.Core/obj
+/src/EdgeGateway.Infrastructure.Retention/obj
+/src/EdgeGateway.Infrastructure.Sqlite/obj

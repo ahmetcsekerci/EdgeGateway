@@ -7,6 +7,7 @@ using EdgeGateway.Core.Filters;
 using EdgeGateway.Host.Adapters;
 using EdgeGateway.Host.Alarm;
 using EdgeGateway.Host.Kpi;
+using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Scada;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Config;
@@ -232,9 +233,49 @@ try
     builder.Services.AddSingleton<HistoryQueryService>();
     builder.Services.AddHostedService<AlarmEvaluatorBootstrap>();
 
+    // --- Hesaplanan (türetilmiş) etiket motoru ---
+    builder.Services.AddSingleton<CalculatedTagEvaluator>();
+    builder.Services.AddHostedService<CalculatedTagBootstrap>();
+
+    // --- Etiket yazma (supervisory control) + denetim izi ---
+    builder.Services.AddSingleton<TagWriteService>();
+
+    // --- Kiosk / çalışma zamanı gösterim profilleri ---
+    builder.Services.AddSingleton<KioskConfigRepository>();
+
+    // --- AI düzen üretimi (DeepSeek + kural tabanlı geri düşüş) ---
+    // Anahtar öncelik sırası: DeepSeek:ApiKey → DEEPSEEK_API_KEY ortam değişkeni.
+    var deepSeekOptions = new DeepSeekOptions
+    {
+        ApiKey = ConfigOrDefault(builder.Configuration, "DeepSeek:ApiKey",
+                     Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY") ?? string.Empty),
+        BaseUrl = ConfigOrDefault(builder.Configuration, "DeepSeek:BaseUrl", "https://api.deepseek.com"),
+        Model = ConfigOrDefault(builder.Configuration, "DeepSeek:Model", "deepseek-chat"),
+        TimeoutSeconds = int.TryParse(builder.Configuration["DeepSeek:TimeoutSeconds"], out var aiTimeout)
+            ? aiTimeout : 60,
+    };
+    builder.Services.AddSingleton(deepSeekOptions);
+
+    if (deepSeekOptions.IsConfigured)
+    {
+        Log.Information("AI düzen üretimi: DeepSeek etkin (model {Model}).", deepSeekOptions.Model);
+    }
+    else
+    {
+        Log.Information(
+            "AI düzen üretimi: API anahtarı yok — kural tabanlı motor kullanılacak " +
+            "(DEEPSEEK_API_KEY ile etkinleştirin).");
+    }
+
+    builder.Services.AddHttpClient<DeepSeekClient>();
+    builder.Services.AddSingleton<AiLayoutGeneratorService>();
+
     // --- KPI / Executive Dashboard motorları ---
     builder.Services.AddSingleton<IOeeEngine, OeeEngine>();
     builder.Services.AddSingleton<IEnergyEngine, EnergyEngine>();
+
+    // --- Excel içe/dışa aktarım servisi (ClosedXML) ---
+    builder.Services.AddSingleton<ExcelService>();
 
     // --- Etiket keşif tarayıcısı ---
     builder.Services.AddSingleton<IDiscoveryScanner, DiscoveryScanner>();
@@ -335,6 +376,7 @@ try
     // --- Yönetim/izleme API uç noktaları ---
     app.MapEdgeGatewayApi();
     app.MapScadaApi();
+    app.MapAiApi();
     app.MapBackupEndpoints();
 
     // --- Prometheus metrik endpoint'i ---

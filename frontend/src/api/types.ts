@@ -49,6 +49,16 @@ export interface TagDefinition {
   adapterInstance: string;
   scanRateMs: number;
   deadband: number;
+
+  /** Değeri fiziksel cihazdan değil formülden türetilir. */
+  isCalculated: boolean;
+
+  /** Hesaplanan etiket formülü; diğer etiketlere "[TagId]" ile atıf yapar. */
+  expression: string;
+
+  /** OPC UA AccessLevel: kontrol komutu (yazma) kabul eder mi? */
+  writable: boolean;
+
   createdAt?: string;
   updatedAt?: string;
 }

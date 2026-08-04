@@ -49,7 +49,130 @@ public static class ScadaEndpoints
 
         // --------------------------------------------------------- Geçmiş
         app.MapGet("/api/history/trend", GetTrend);
+
+        // ------------------------------------------------ Kontrol (yazma)
+        app.MapPost("/api/tags/{id:long}/write", WriteTag);
+        app.MapGet("/api/tags/write-logs", GetWriteLogs);
+
+        // ------------------------------------------ Hesaplanan etiketler
+        app.MapPost("/api/tags/expression/test", TestExpression);
+        app.MapPost("/api/tags/expression/validate", ValidateExpression);
+
+        // ---------------------------------------------- Kiosk profilleri
+        var kiosk = app.MapGroup("/api/kiosk-configs");
+        kiosk.MapGet("/", GetKioskConfigs);
+        kiosk.MapGet("/default/{type}", GetDefaultKioskConfig);
+        kiosk.MapPost("/", SaveKioskConfig);
+        kiosk.MapDelete("/{id}", DeleteKioskConfig);
     }
+
+    // ======================================================= Kontrol (yazma)
+
+    /// <summary>
+    /// POST /api/tags/{id}/write  —  { "value": 123.45, "userId": "operator" }
+    /// Select-Before-Operate onayı istemcide alınır; sunucu erişim denetimi yapar
+    /// ve her denemeyi denetim iznine kaydeder.
+    /// </summary>
+    private static async Task<IResult> WriteTag(
+        TagWriteService writer,
+        long id,
+        TagWriteRequest request,
+        CancellationToken ct)
+    {
+        if (!double.IsFinite(request.Value))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "Değer sonlu bir sayı olmalıdır." });
+        }
+
+        var result = await writer.WriteAsync(id, request.Value, request.UserId, ct);
+
+        // Reddedilen yazma 403 döner — istemci bunu hata olarak göstermelidir.
+        return result.Success ? Results.Ok(result) : Results.Json(result, statusCode: 403);
+    }
+
+    private static async Task<IResult> GetWriteLogs(
+        TagWriteService writer, string? tagId, int? limit, CancellationToken ct)
+        => Results.Ok(await writer.GetAuditLogAsync(tagId, limit ?? 200, ct));
+
+    // ================================================= Hesaplanan etiketler
+
+    /// <summary>Canlı değerlerle ifadeyi test eder.</summary>
+    private static IResult TestExpression(
+        CalculatedTagEvaluator evaluator, ExpressionRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Expression))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "İfade boş olamaz." });
+        }
+        return Results.Ok(evaluator.Test(request.Expression));
+    }
+
+    /// <summary>Yalnızca sözdizimini doğrular (canlı değer gerekmez).</summary>
+    private static IResult ValidateExpression(ExpressionRequest request)
+    {
+        var result = ExpressionEvaluator.Validate(request.Expression);
+        return Results.Ok(new ExpressionTestResult
+        {
+            Valid = result.Success,
+            Evaluated = false,
+            Error = result.Error,
+            ReferencedTags = ExpressionEvaluator.ExtractTagReferences(request.Expression).ToList(),
+        });
+    }
+
+    // ===================================================== Kiosk profilleri
+
+    private static async Task<IResult> GetKioskConfigs(
+        KioskConfigRepository repo, string? type, CancellationToken ct)
+        => Results.Ok(await repo.GetAllAsync(type, ct));
+
+    private static async Task<IResult> GetDefaultKioskConfig(
+        KioskConfigRepository repo, string type, CancellationToken ct)
+    {
+        var cfg = await repo.GetDefaultAsync(type, ct);
+        return cfg is null ? Results.NoContent() : Results.Ok(cfg);
+    }
+
+    private static async Task<IResult> SaveKioskConfig(
+        KioskConfigRepository repo, KioskConfig config, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(config.Name))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "Profil adı zorunludur." });
+        }
+
+        if (!KioskModes.IsValid(config.Mode))
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = $"Geçersiz mode '{config.Mode}'. Beklenen: single | carousel."
+            });
+        }
+
+        if (!LayoutTypes.IsValid(config.LayoutType))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = $"Geçersiz layoutType '{config.LayoutType}'." });
+        }
+
+        if (config.Mode == KioskModes.Carousel && config.LayoutIds.Count < 2)
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = "Karusel modu en az iki ekran gerektirir."
+            });
+        }
+
+        if (config.LayoutIds.Count == 0)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "En az bir ekran seçilmelidir." });
+        }
+
+        return Results.Ok(await repo.SaveAsync(config, ct));
+    }
+
+    private static async Task<IResult> DeleteKioskConfig(
+        KioskConfigRepository repo, string id, CancellationToken ct)
+        => await repo.DeleteAsync(id, ct) ? Results.NoContent() : Results.NotFound();
 
     // ============================================================ Düzenler
 
@@ -398,6 +521,21 @@ public static class ScadaEndpoints
 }
 
 // ------------------------------------------------------------------- DTO'lar
+
+/// <summary>Etiket yazma (kontrol komutu) isteği.</summary>
+public sealed class TagWriteRequest
+{
+    public double Value { get; set; }
+
+    /// <summary>Komutu veren operatör (denetim izi için).</summary>
+    public string? UserId { get; set; }
+}
+
+/// <summary>İfade test/doğrulama isteği.</summary>
+public sealed class ExpressionRequest
+{
+    public string Expression { get; set; } = string.Empty;
+}
 
 /// <summary>Alarm onaylama isteği.</summary>
 public sealed class AckRequest
