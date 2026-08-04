@@ -1,37 +1,58 @@
+// =====================================================
+// EdgeGateway — Protocol Adapters & Runtime Configuration
+//
+// Adaptörler ağ geçidi içinde kod ile kaydedilir (OPC UA + MQTT) ve
+// /api/monitoring/status üzerinden canlı sağlık durumu raporlanır.
+// Bu sayfa o durumu gösterir ve backend'in GERÇEKTEN desteklediği
+// çalışma zamanı ayarlarını (/api/config) düzenler.
+// =====================================================
+
 import { useEffect, useState, useCallback } from "react";
-import { getRuntimeConfig, updateRuntimeConfig } from "@/api/client";
-import type { RuntimeConfig, AdapterConfiguration } from "@/api/types";
-import { Cable, Plus, Trash2, Loader2, X, Play, Square } from "lucide-react";
+import {
+  getRuntimeConfig,
+  updateRuntimeConfig,
+  getGatewayStatus,
+} from "@/api/client";
+import type { RuntimeConfig, AdapterStatus } from "@/api/types";
+import {
+  Cable,
+  Loader2,
+  X,
+  Save,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+} from "lucide-react";
 
-const ADAPTER_TYPES = ["ModbusTcp", "OPCUa", "MQTT"];
-
-const emptyAdapter: AdapterConfiguration = {
-  instanceName: "",
-  adapterType: "ModbusTcp",
-  parameters: {},
-  tags: [],
-  autoStart: true,
+const healthColor: Record<string, string> = {
+  Healthy: "text-green-400 border-green-800 bg-green-900/30",
+  Degraded: "text-yellow-400 border-yellow-800 bg-yellow-900/30",
+  Faulted: "text-red-400 border-red-800 bg-red-900/30",
+  Stopped: "text-gray-500 border-gray-700 bg-gray-800/50",
 };
 
 export default function AdaptersPage() {
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
+  const [draft, setDraft] = useState<RuntimeConfig | null>(null);
+  const [adapters, setAdapters] = useState<AdapterStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Modal
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editAdapter, setEditAdapter] =
-    useState<AdapterConfiguration>(emptyAdapter);
-  const [paramJson, setParamJson] = useState("{}");
+  const [savedAt, setSavedAt] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const c = await getRuntimeConfig();
-      setConfig(c);
-    } catch {
-      // ignore — adapters managed through runtime config
+      const [cfg, status] = await Promise.all([
+        getRuntimeConfig(),
+        getGatewayStatus(),
+      ]);
+      setConfig(cfg);
+      setDraft(cfg);
+      setAdapters(status.adapterHealths ?? []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load configuration");
     } finally {
       setLoading(false);
     }
@@ -41,12 +62,42 @@ export default function AdaptersPage() {
     load();
   }, [load]);
 
-  const saveConfig = async (updated: RuntimeConfig) => {
+  // Adaptör sağlığını canlı tut (yapılandırma formunu bozmadan).
+  useEffect(() => {
+    const iv = setInterval(async () => {
+      try {
+        const status = await getGatewayStatus();
+        setAdapters(status.adapterHealths ?? []);
+      } catch {
+        // Yoklama hatası kritik değil.
+      }
+    }, 5000);
+    return () => clearInterval(iv);
+  }, []);
+
+  const handleSave = async () => {
+    if (!draft) return;
+
+    if (draft.mqttPort < 1 || draft.mqttPort > 65535) {
+      setError("MQTT port must be between 1 and 65535.");
+      return;
+    }
+    if (!/^\d{1,2}:\d{2}:\d{2}$/.test(draft.purgeCheckInterval)) {
+      setError("Purge check interval must look like 00:10:00 (hh:mm:ss).");
+      return;
+    }
+    if (draft.purgeMaxAgeDays <= 0) {
+      setError("Retention days must be greater than zero.");
+      return;
+    }
+
     setSaving(true);
     setError(null);
     try {
-      await updateRuntimeConfig(updated);
-      setConfig(updated);
+      const saved = await updateRuntimeConfig(draft);
+      setConfig(saved);
+      setDraft(saved);
+      setSavedAt(new Date().toLocaleTimeString());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -54,68 +105,8 @@ export default function AdaptersPage() {
     }
   };
 
-  // --------- CRUD ---------
-  const openCreate = () => {
-    setEditAdapter({ ...emptyAdapter, instanceName: `adapter-${Date.now()}` });
-    setParamJson("{}");
-    setModalOpen(true);
-  };
-
-  const openEdit = (a: AdapterConfiguration) => {
-    setEditAdapter({ ...a });
-    setParamJson(JSON.stringify(a.parameters ?? {}, null, 2));
-    setModalOpen(true);
-  };
-
-  const handleSaveAdapter = async () => {
-    let params: Record<string, unknown> = {};
-    try {
-      params = JSON.parse(paramJson);
-    } catch {
-      setError("Invalid JSON in parameters");
-      return;
-    }
-
-    const updatedAdapter: AdapterConfiguration = {
-      ...editAdapter,
-      parameters: params,
-    };
-    const current = config;
-    if (!current) return;
-
-    let adapters: AdapterConfiguration[];
-    const idx = current.adapters.findIndex(
-      (a) => a.instanceName === editAdapter.instanceName,
-    );
-    if (idx >= 0) {
-      adapters = [...current.adapters];
-      adapters[idx] = updatedAdapter;
-    } else {
-      adapters = [...current.adapters, updatedAdapter];
-    }
-
-    await saveConfig({ ...current, adapters });
-    setModalOpen(false);
-  };
-
-  const handleDelete = async (instanceName: string) => {
-    if (!config) return;
-    const adapters = config.adapters.filter(
-      (a) => a.instanceName !== instanceName,
-    );
-    await saveConfig({ ...config, adapters });
-  };
-
-  const handleToggleAutoStart = async (
-    instanceName: string,
-    autoStart: boolean,
-  ) => {
-    if (!config) return;
-    const adapters = config.adapters.map((a) =>
-      a.instanceName === instanceName ? { ...a, autoStart } : a,
-    );
-    await saveConfig({ ...config, adapters });
-  };
+  const dirty =
+    !!config && !!draft && JSON.stringify(config) !== JSON.stringify(draft);
 
   if (loading) {
     return (
@@ -125,8 +116,6 @@ export default function AdaptersPage() {
     );
   }
 
-  const adapters = config?.adapters ?? [];
-
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -135,181 +124,169 @@ export default function AdaptersPage() {
           Protocol Adapters
         </h2>
         <button
-          onClick={openCreate}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500"
+          onClick={load}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 border border-gray-700"
         >
-          <Plus size={14} /> Add Adapter
+          <RefreshCw size={14} /> Refresh
         </button>
       </div>
 
       {error && (
         <div className="px-4 py-2 rounded bg-red-900/40 border border-red-800 text-red-300 text-sm flex items-center justify-between">
-          <span>{error}</span>
+          <span className="flex items-center gap-2">
+            <AlertTriangle size={14} />
+            {error}
+          </span>
           <button onClick={() => setError(null)} className="hover:text-white">
             <X size={14} />
           </button>
         </div>
       )}
 
-      {adapters.length === 0 ? (
-        <div className="bg-gray-900 border border-gray-800 rounded-lg px-4 py-12 text-center text-gray-500">
-          No protocol adapters configured. Add one to start ingesting PLC/device
-          data.
+      {/* ---------- Live adapter health ---------- */}
+      <div className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+        <div className="px-4 py-3 border-b border-gray-800">
+          <h3 className="text-sm font-semibold text-white">
+            Registered Adapters
+          </h3>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Adapters are provisioned by the gateway at startup. Assign tags to
+            them from the Tags page (Protocol / Adapter Instance).
+          </p>
         </div>
-      ) : (
-        <div className="grid gap-3">
-          {adapters.map((a) => (
-            <div
-              key={a.instanceName}
-              className="bg-gray-900 border border-gray-800 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
-              <div className="space-y-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-white font-mono text-sm font-semibold">
-                    {a.instanceName}
-                  </span>
-                  <span className="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400">
-                    {a.adapterType}
-                  </span>
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded-full ${
-                      a.autoStart
-                        ? "bg-green-900/50 text-green-400 border border-green-800"
-                        : "bg-gray-800 text-gray-500 border border-gray-700"
-                    }`}
-                  >
-                    {a.autoStart ? "Auto-Start" : "Manual"}
-                  </span>
-                </div>
-                <div className="text-xs text-gray-500">
-                  {a.tags?.length ?? 0} tags &middot;{" "}
-                  {a.parameters && Object.keys(a.parameters).length > 0
-                    ? `${Object.keys(a.parameters).length} params`
-                    : "no params"}
-                </div>
-              </div>
-              <div className="flex gap-1.5 shrink-0">
-                <button
-                  onClick={() => openEdit(a)}
-                  className="px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700"
-                >
-                  Edit
-                </button>
-                <button
-                  onClick={() =>
-                    handleToggleAutoStart(a.instanceName, !a.autoStart)
-                  }
-                  className={`px-3 py-1.5 rounded text-xs flex items-center gap-1 ${
-                    a.autoStart
-                      ? "bg-yellow-900/40 text-yellow-400 hover:bg-yellow-900/60"
-                      : "bg-green-900/40 text-green-400 hover:bg-green-900/60"
-                  }`}
-                  title={
-                    a.autoStart ? "Disable auto-start" : "Enable auto-start"
-                  }
-                >
-                  {a.autoStart ? <Square size={12} /> : <Play size={12} />}
-                  {a.autoStart ? "Disable" : "Enable"}
-                </button>
-                <button
-                  onClick={() => handleDelete(a.instanceName)}
-                  className="p-1.5 rounded text-gray-500 hover:text-red-400 hover:bg-red-900/30"
-                  title="Delete adapter"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
 
-      {/* --------- Modal --------- */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
-              <h3 className="text-sm font-semibold text-white">
-                {editAdapter.instanceName ? "Edit Adapter" : "Add Adapter"}
-              </h3>
+        {adapters.length === 0 ? (
+          <div className="px-4 py-8 text-center text-gray-500 text-sm">
+            No adapters registered.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-950 text-gray-400 text-left">
+                <tr>
+                  <th className="px-4 py-2 font-medium">Instance</th>
+                  <th className="px-4 py-2 font-medium">Type</th>
+                  <th className="px-4 py-2 font-medium">Health</th>
+                  <th className="px-4 py-2 font-medium">Tags</th>
+                  <th className="px-4 py-2 font-medium">Last Read</th>
+                  <th className="px-4 py-2 font-medium">Reads (OK/Fail)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-800">
+                {adapters.map((a) => (
+                  <tr key={a.instanceName} className="hover:bg-gray-800/40">
+                    <td className="px-4 py-2 text-white font-mono text-xs">
+                      {a.instanceName}
+                    </td>
+                    <td className="px-4 py-2 text-gray-400">{a.adapterType}</td>
+                    <td className="px-4 py-2">
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium border ${
+                          healthColor[a.health] ?? healthColor.Stopped
+                        }`}
+                      >
+                        {a.health}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2 text-gray-400">
+                      {a.subscribedTags}
+                    </td>
+                    <td className="px-4 py-2 text-gray-500 text-xs font-mono">
+                      {a.lastSuccessfulRead
+                        ? new Date(a.lastSuccessfulRead).toLocaleTimeString()
+                        : "—"}
+                    </td>
+                    <td className="px-4 py-2 text-gray-400">
+                      {a.successfulReadCount} / {a.failedReadCount}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* ---------- Runtime configuration ---------- */}
+      {draft && (
+        <div className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-800 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-white">
+              Runtime Configuration
+            </h3>
+            {savedAt && !dirty && (
+              <span className="flex items-center gap-1 text-xs text-green-400">
+                <CheckCircle2 size={12} /> Saved at {savedAt}
+              </span>
+            )}
+          </div>
+
+          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <NumberField
+              label="Deadband (absolute)"
+              value={draft.deadband}
+              step="0.1"
+              onChange={(v) => setDraft({ ...draft, deadband: v })}
+              hint="Values changing less than this are discarded."
+            />
+            <TextField
+              label="MQTT Host"
+              value={draft.mqttHost}
+              onChange={(v) => setDraft({ ...draft, mqttHost: v })}
+            />
+            <NumberField
+              label="MQTT Port"
+              value={draft.mqttPort}
+              onChange={(v) => setDraft({ ...draft, mqttPort: v })}
+            />
+            <TextField
+              label="MQTT Topic"
+              value={draft.mqttTopic}
+              onChange={(v) => setDraft({ ...draft, mqttTopic: v })}
+              hint="Wildcards supported, e.g. sensors/#"
+            />
+            <TextField
+              label="Purge Check Interval"
+              value={draft.purgeCheckInterval}
+              onChange={(v) => setDraft({ ...draft, purgeCheckInterval: v })}
+              hint="hh:mm:ss — production default 00:10:00"
+            />
+            <TextField
+              label="Purge Disk Path"
+              value={draft.purgeDiskPath}
+              onChange={(v) => setDraft({ ...draft, purgeDiskPath: v })}
+            />
+            <NumberField
+              label="Retention (days)"
+              value={draft.purgeMaxAgeDays}
+              onChange={(v) => setDraft({ ...draft, purgeMaxAgeDays: v })}
+              hint="Sensor data older than this is purged."
+            />
+          </div>
+
+          <div className="px-4 py-3 border-t border-gray-800 flex items-center justify-between gap-3 flex-wrap">
+            <p className="text-xs text-gray-500 max-w-md">
+              MQTT and purge changes are persisted to /data/config.json and
+              applied on the next restart. Deadband applies immediately.
+            </p>
+            <div className="flex gap-2">
               <button
-                onClick={() => setModalOpen(false)}
-                className="text-gray-500 hover:text-white"
+                onClick={() => setDraft(config)}
+                disabled={!dirty || saving}
+                className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 disabled:opacity-40"
               >
-                <X size={16} />
+                Reset
               </button>
-            </div>
-            <div className="p-4 space-y-3">
-              <label className="block text-sm">
-                <span className="text-gray-400 text-xs">Instance Name</span>
-                <input
-                  type="text"
-                  value={editAdapter.instanceName}
-                  onChange={(e) =>
-                    setEditAdapter({
-                      ...editAdapter,
-                      instanceName: e.target.value,
-                    })
-                  }
-                  className="mt-1 w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 focus:outline-none focus:border-industrial-600"
-                />
-              </label>
-              <label className="block text-sm">
-                <span className="text-gray-400 text-xs">Adapter Type</span>
-                <select
-                  value={editAdapter.adapterType}
-                  onChange={(e) =>
-                    setEditAdapter({
-                      ...editAdapter,
-                      adapterType: e.target.value,
-                    })
-                  }
-                  className="mt-1 w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 focus:outline-none"
-                >
-                  {ADAPTER_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-sm">
-                <span className="text-gray-400 text-xs">Parameters (JSON)</span>
-                <textarea
-                  value={paramJson}
-                  onChange={(e) => setParamJson(e.target.value)}
-                  rows={5}
-                  className="mt-1 w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 font-mono focus:outline-none focus:border-industrial-600"
-                />
-              </label>
-              <label className="flex items-center gap-2 text-sm text-gray-300">
-                <input
-                  type="checkbox"
-                  checked={editAdapter.autoStart}
-                  onChange={(e) =>
-                    setEditAdapter({
-                      ...editAdapter,
-                      autoStart: e.target.checked,
-                    })
-                  }
-                  className="rounded bg-gray-800 border-gray-600"
-                />
-                Auto-Start on Gateway Boot
-              </label>
-            </div>
-            <div className="px-4 py-3 border-t border-gray-800 flex justify-end gap-2">
               <button
-                onClick={() => setModalOpen(false)}
-                className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700"
+                onClick={handleSave}
+                disabled={!dirty || saving}
+                className="flex items-center gap-1.5 px-4 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-40"
               >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveAdapter}
-                disabled={saving}
-                className="px-4 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-50 flex items-center gap-1.5"
-              >
-                {saving && <Loader2 size={12} className="animate-spin" />}
+                {saving ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <Save size={12} />
+                )}
                 Save
               </button>
             </div>
@@ -317,5 +294,59 @@ export default function AdaptersPage() {
         </div>
       )}
     </div>
+  );
+}
+
+// ------- form primitives -------
+function TextField({
+  label,
+  value,
+  onChange,
+  hint,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  hint?: string;
+}) {
+  return (
+    <label className="block text-sm">
+      <span className="text-gray-400 text-xs">{label}</span>
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="mt-1 w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 focus:outline-none focus:border-industrial-600"
+      />
+      {hint && <span className="text-gray-600 text-[11px]">{hint}</span>}
+    </label>
+  );
+}
+
+function NumberField({
+  label,
+  value,
+  onChange,
+  hint,
+  step,
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  hint?: string;
+  step?: string;
+}) {
+  return (
+    <label className="block text-sm">
+      <span className="text-gray-400 text-xs">{label}</span>
+      <input
+        type="number"
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="mt-1 w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 focus:outline-none focus:border-industrial-600"
+      />
+      {hint && <span className="text-gray-600 text-[11px]">{hint}</span>}
+    </label>
   );
 }

@@ -382,7 +382,10 @@ public sealed class AlarmEngine : IAlarmEngine
         if (rows > 0)
         {
             _logger.LogInformation("Alarm cleared: RuleId={RuleId}, TagId={TagId}", ruleId, tagId);
-            await _hub.Clients.All.SendAsync("AlarmCleared", new { RuleId = ruleId, TagId = tagId, ClearedAt = clearedAt }, ct);
+            await _hub.Clients.All.SendAsync(
+                "AlarmCleared",
+                new AlarmClearedDto { RuleId = ruleId, TagId = tagId, ClearedAt = clearedAt },
+                ct);
         }
     }
 

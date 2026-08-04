@@ -21,6 +21,7 @@ import {
   acknowledgeAlarms,
 } from "@/api/client";
 import type { AlarmSummary, AlarmInstance } from "@/api/types";
+import { severityLabel } from "@/api/types";
 import { useEdgeSignalR } from "@/hooks/useEdgeSignalR";
 
 type SeverityFilter = "All" | "Critical" | "Warning" | "Info";
@@ -70,28 +71,42 @@ export default function AlarmCenter() {
     }
   }, [lastReceived, fetchData]);
 
-  const handleAcknowledge = async (alarmId: string) => {
+  const handleAcknowledge = async (alarmId: number) => {
     try {
       await acknowledgeAlarms([alarmId]);
-      // Optimistic update
+      // Iyimser guncelleme — sunucu durumu bir sonraki yoklamada dogrulanir.
       setAlarms((prev) =>
         prev.map((a) =>
-          a.id === alarmId ? { ...a, isAcknowledged: true } : a,
+          a.id === alarmId
+            ? {
+                ...a,
+                state: "Acknowledged",
+                acknowledgedAt: new Date().toISOString(),
+              }
+            : a,
         ),
       );
     } catch (err) {
       console.error("Failed to acknowledge alarm:", err);
+      setError(
+        err instanceof Error ? err.message : "Failed to acknowledge alarm",
+      );
     }
   };
+
+  /** Alarm onaylandi mi? Backend state alanini kullanir. */
+  const isAcknowledged = (a: AlarmInstance) =>
+    a.state === "Acknowledged" || a.acknowledgedAt != null;
 
   // Filter and search
   const filteredAlarms = alarms.filter((alarm) => {
     const matchesSeverity =
-      severityFilter === "All" || alarm.severity === severityFilter;
+      severityFilter === "All" ||
+      severityLabel(alarm.severity) === severityFilter;
     const matchesSearch =
       search === "" ||
-      alarm.tagName.toLowerCase().includes(search.toLowerCase()) ||
-      alarm.message.toLowerCase().includes(search.toLowerCase());
+      alarm.tagId.toLowerCase().includes(search.toLowerCase()) ||
+      alarm.ruleName.toLowerCase().includes(search.toLowerCase());
     return matchesSeverity && matchesSearch;
   });
 
@@ -149,7 +164,7 @@ export default function AlarmCenter() {
               <span className="text-xs text-slate-400">Active</span>
             </div>
             <p className="mt-2 text-2xl font-bold text-white">
-              {summary.totalActive}
+              {summary.criticalActive + summary.warningActive + summary.infoActive}
             </p>
           </div>
           <div className="rounded-xl border border-red-500/20 bg-slate-900/60 p-4 backdrop-blur-sm">
@@ -158,7 +173,7 @@ export default function AlarmCenter() {
               <span className="text-xs text-slate-400">Critical</span>
             </div>
             <p className="mt-2 text-2xl font-bold text-white">
-              {summary.critical}
+              {summary.criticalActive}
             </p>
           </div>
           <div className="rounded-xl border border-amber-500/20 bg-slate-900/60 p-4 backdrop-blur-sm">
@@ -167,7 +182,7 @@ export default function AlarmCenter() {
               <span className="text-xs text-slate-400">Warning</span>
             </div>
             <p className="mt-2 text-2xl font-bold text-white">
-              {summary.warning}
+              {summary.warningActive}
             </p>
           </div>
           <div className="rounded-xl border border-blue-500/20 bg-slate-900/60 p-4 backdrop-blur-sm">
@@ -175,7 +190,7 @@ export default function AlarmCenter() {
               <Bell size={16} className="text-blue-400" />
               <span className="text-xs text-slate-400">Info</span>
             </div>
-            <p className="mt-2 text-2xl font-bold text-white">{summary.info}</p>
+            <p className="mt-2 text-2xl font-bold text-white">{summary.infoActive}</p>
           </div>
         </div>
       )}
@@ -248,8 +263,8 @@ export default function AlarmCenter() {
                   <th className="py-3 px-4 font-medium">Severity</th>
                   <th className="py-3 px-4 font-medium">Tag</th>
                   <th className="py-3 px-4 font-medium">Value</th>
-                  <th className="py-3 px-4 font-medium">Message</th>
-                  <th className="py-3 px-4 font-medium">Triggered</th>
+                  <th className="py-3 px-4 font-medium">Rule</th>
+                  <th className="py-3 px-4 font-medium">Occurred</th>
                   <th className="py-3 px-4 font-medium">Action</th>
                 </tr>
               </thead>
@@ -258,13 +273,14 @@ export default function AlarmCenter() {
                   <tr
                     key={alarm.id}
                     className={`border-b border-slate-800/30 last:border-0 transition-colors hover:bg-slate-800/30 ${
-                      !alarm.isAcknowledged && alarm.severity === "Critical"
+                      !isAcknowledged(alarm) &&
+                      severityLabel(alarm.severity) === "Critical"
                         ? "bg-red-500/5"
                         : ""
                     }`}
                   >
                     <td className="py-3 px-4">
-                      {alarm.isAcknowledged ? (
+                      {isAcknowledged(alarm) ? (
                         <CheckCircle2 size={16} className="text-emerald-400" />
                       ) : (
                         <span className="relative flex h-2 w-2">
@@ -276,33 +292,33 @@ export default function AlarmCenter() {
 
                     <td className="py-3 px-4">
                       <span
-                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${severityBadge[alarm.severity]}`}
+                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${severityBadge[severityLabel(alarm.severity)]}`}
                       >
-                        {alarm.severity}
+                        {severityLabel(alarm.severity)}
                       </span>
                     </td>
 
                     <td className="py-3 px-4 font-medium text-white">
-                      {alarm.tagName}
+                      {alarm.tagId}
                     </td>
 
                     <td className="py-3 px-4 text-slate-300 font-mono text-xs">
-                      {alarm.triggeredValue.toFixed(2)}
+                      {alarm.triggerValue.toFixed(2)}
                     </td>
 
                     <td className="py-3 px-4 text-slate-400 max-w-xs truncate">
-                      {alarm.message}
+                      {alarm.ruleName}
                     </td>
 
                     <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
                       <div className="flex items-center gap-1">
                         <Clock size={12} />
-                        {new Date(alarm.triggeredAt).toLocaleTimeString()}
+                        {new Date(alarm.occurredAt).toLocaleTimeString()}
                       </div>
                     </td>
 
                     <td className="py-3 px-4">
-                      {!alarm.isAcknowledged ? (
+                      {!isAcknowledged(alarm) ? (
                         <button
                           onClick={() => handleAcknowledge(alarm.id)}
                           className="rounded-lg bg-emerald-600/20 px-3 py-1 text-xs font-medium text-emerald-400 hover:bg-emerald-600/30 transition-colors"

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getTags, createTag, deleteTag } from "@/api/client";
+import { getTags, createTag, updateTag, deleteTag } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
 import {
   Plus,
@@ -19,32 +19,49 @@ import DiscoveryModal from "@/components/DiscoveryModal";
 // --------- helpers ---------
 const PAGE_SIZE = 15;
 
+// C# EdgeGateway.Core.Models.TagDefinition ile birebir eslesir.
 const emptyTag: TagDefinition = {
   tagId: "",
-  tagName: "",
+  name: "",
   description: "",
-  dataType: "Float64",
-  minValue: null,
-  maxValue: null,
-  deadband: null,
-  deadbandType: "Absolute",
-  isActive: true,
-  metadata: null,
-  createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
+  unit: "",
+  enabled: true,
+  address: "",
+  dataType: "float",
+  protocol: "opcua",
+  adapterInstance: "opcua-primary",
+  scanRateMs: 0,
+  deadband: 0,
 };
+
+const PROTOCOL_OPTIONS = ["opcua", "modbus", "mqtt"];
+
+const DATA_TYPE_OPTIONS = [
+  "float",
+  "double",
+  "int16",
+  "uint16",
+  "int32",
+  "uint32",
+  "int64",
+  "uint64",
+  "bool",
+  "string",
+];
 
 // --------- Excel Template ---------
 const TEMPLATE_HEADERS = [
   "tagId",
-  "tagName",
+  "name",
   "description",
+  "address",
+  "unit",
   "dataType",
-  "minValue",
-  "maxValue",
+  "protocol",
+  "adapterInstance",
+  "scanRateMs",
   "deadband",
-  "deadbandType",
-  "isActive",
+  "enabled",
 ];
 
 // --------- Component ---------
@@ -66,7 +83,7 @@ export default function TagsPage() {
   const [saving, setSaving] = useState(false);
 
   // Delete confirm
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TagDefinition | null>(null);
 
   // Discovery modal
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
@@ -97,15 +114,17 @@ export default function TagsPage() {
       list = list.filter(
         (t) =>
           t.tagId.toLowerCase().includes(q) ||
-          t.tagName.toLowerCase().includes(q) ||
+          t.name.toLowerCase().includes(q) ||
+          t.address.toLowerCase().includes(q) ||
           t.description.toLowerCase().includes(q),
       );
     }
-    if (filterActive === "active") list = list.filter((t) => t.isActive);
-    if (filterActive === "inactive") list = list.filter((t) => !t.isActive);
+    if (filterActive === "active") list = list.filter((t) => t.enabled);
+    if (filterActive === "inactive") list = list.filter((t) => !t.enabled);
     if (filterProtocol !== "all") {
-      // Use metadata for protocol hint when available
-      list = list.filter((t) => t.metadata?.["protocol"] === filterProtocol);
+      list = list.filter(
+        (t) => (t.protocol || "").toLowerCase() === filterProtocol,
+      );
     }
     return list;
   }, [tags, search, filterActive, filterProtocol]);
@@ -115,11 +134,7 @@ export default function TagsPage() {
 
   // --------- CRUD ---------
   const openCreate = () => {
-    setEditingTag({
-      ...emptyTag,
-      tagId: crypto.randomUUID(),
-      updatedAt: new Date().toISOString(),
-    });
+    setEditingTag({ ...emptyTag });
     setModalOpen(true);
   };
 
@@ -129,9 +144,20 @@ export default function TagsPage() {
   };
 
   const handleSave = async () => {
+    if (!editingTag.tagId.trim()) {
+      setError("Tag ID is required.");
+      return;
+    }
+
     setSaving(true);
+    setError(null);
     try {
-      await createTag(editingTag);
+      // Var olan kayit satir kimligiyle guncellenir, yenisi POST ile olusturulur.
+      if (editingTag.id != null) {
+        await updateTag(editingTag.id, editingTag);
+      } else {
+        await createTag(editingTag);
+      }
       setModalOpen(false);
       await load();
     } catch (e) {
@@ -143,8 +169,13 @@ export default function TagsPage() {
 
   const confirmDelete = async () => {
     if (!deleteTarget) return;
+    if (deleteTarget.id == null) {
+      setError("Tag has no database id; reload the list and try again.");
+      setDeleteTarget(null);
+      return;
+    }
     try {
-      await deleteTag(deleteTarget);
+      await deleteTag(deleteTarget.id);
       setDeleteTarget(null);
       await load();
     } catch (e) {
@@ -164,38 +195,48 @@ export default function TagsPage() {
         defval: "",
       });
 
-      const imported: TagDefinition[] = rows.map((r) => ({
-        tagId: String(r.tagId || crypto.randomUUID()),
-        tagName: String(r.tagName || ""),
-        description: String(r.description || ""),
-        dataType: String(r.dataType || "Float64"),
-        minValue:
-          r.minValue !== "" && r.minValue != null ? Number(r.minValue) : null,
-        maxValue:
-          r.maxValue !== "" && r.maxValue != null ? Number(r.maxValue) : null,
-        deadband:
-          r.deadband !== "" && r.deadband != null ? Number(r.deadband) : null,
-        deadbandType: String(r.deadbandType || "Absolute"),
-        isActive: String(r.isActive).toLowerCase() !== "false",
-        metadata: null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      }));
+      const imported: TagDefinition[] = rows.map((r) => {
+        const tagId = String(r.tagId || "").trim();
+        const protocol = String(r.protocol || "opcua").toLowerCase();
+        return {
+          tagId,
+          name: String(r.name || ""),
+          description: String(r.description || ""),
+          // Adres bos ise TagId adres olarak kullanilir (OPC UA NodeId sik sik ayni).
+          address: String(r.address || tagId),
+          unit: String(r.unit || ""),
+          dataType: String(r.dataType || "float"),
+          protocol,
+          adapterInstance: String(r.adapterInstance || `${protocol}-primary`),
+          scanRateMs:
+            r.scanRateMs !== "" && r.scanRateMs != null
+              ? Number(r.scanRateMs)
+              : 0,
+          deadband:
+            r.deadband !== "" && r.deadband != null ? Number(r.deadband) : 0,
+          enabled: String(r.enabled ?? "true").toLowerCase() !== "false",
+        };
+      });
 
       setSaving(true);
       let ok = 0;
       let fail = 0;
       for (const t of imported) {
+        if (!t.tagId) {
+          fail++;
+          continue;
+        }
         try {
           await createTag(t);
           ok++;
-        } catch {
+        } catch (err) {
+          console.error(`Import failed for tag '${t.tagId}':`, err);
           fail++;
         }
       }
       await load();
       setSaving(false);
-      if (fail) setError(`${ok} imported, ${fail} failed.`);
+      if (fail) setError(`${ok} imported, ${fail} failed. See console for details.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Excel parse failed");
     } finally {
@@ -207,14 +248,16 @@ export default function TagsPage() {
   const handleExport = () => {
     const data = filtered.map((t) => ({
       tagId: t.tagId,
-      tagName: t.tagName,
+      name: t.name,
       description: t.description,
+      address: t.address,
+      unit: t.unit,
       dataType: t.dataType,
-      minValue: t.minValue ?? "",
-      maxValue: t.maxValue ?? "",
-      deadband: t.deadband ?? "",
-      deadbandType: t.deadbandType,
-      isActive: t.isActive,
+      protocol: t.protocol,
+      adapterInstance: t.adapterInstance,
+      scanRateMs: t.scanRateMs,
+      deadband: t.deadband,
+      enabled: t.enabled,
     }));
     const ws = XLSX.utils.json_to_sheet(data, { header: TEMPLATE_HEADERS });
     const wb = XLSX.utils.book_new();
@@ -310,9 +353,9 @@ export default function TagsPage() {
           className="px-3 py-1.5 rounded bg-gray-900 border border-gray-700 text-sm text-gray-300 focus:outline-none"
         >
           <option value="all">All Protocols</option>
-          <option value="Modbus">Modbus</option>
-          <option value="OPC-UA">OPC UA</option>
-          <option value="MQTT">MQTT</option>
+          <option value="opcua">OPC UA</option>
+          <option value="modbus">Modbus</option>
+          <option value="mqtt">MQTT</option>
         </select>
         <select
           value={filterActive}
@@ -346,8 +389,9 @@ export default function TagsPage() {
                   <th className="px-4 py-2 font-medium w-10">#</th>
                   <th className="px-4 py-2 font-medium">Tag ID</th>
                   <th className="px-4 py-2 font-medium">Name</th>
+                  <th className="px-4 py-2 font-medium">Address</th>
+                  <th className="px-4 py-2 font-medium">Protocol</th>
                   <th className="px-4 py-2 font-medium">Type</th>
-                  <th className="px-4 py-2 font-medium">Deadband</th>
                   <th className="px-4 py-2 font-medium">Status</th>
                   <th className="px-4 py-2 font-medium w-20">Actions</th>
                 </tr>
@@ -361,26 +405,25 @@ export default function TagsPage() {
                     <td className="px-4 py-2 text-white font-mono text-xs">
                       {t.tagId}
                     </td>
-                    <td className="px-4 py-2 text-gray-200">
-                      {t.tagName || "—"}
+                    <td className="px-4 py-2 text-gray-200">{t.name || "—"}</td>
+                    <td className="px-4 py-2 text-gray-400 font-mono text-xs">
+                      {t.address || "—"}
+                    </td>
+                    <td className="px-4 py-2 text-gray-400 text-xs">
+                      {t.protocol || "—"}
                     </td>
                     <td className="px-4 py-2 text-gray-400 font-mono text-xs">
                       {t.dataType}
                     </td>
-                    <td className="px-4 py-2 text-gray-400">
-                      {t.deadband != null
-                        ? `${t.deadband} (${t.deadbandType})`
-                        : "—"}
-                    </td>
                     <td className="px-4 py-2">
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                          t.isActive
+                          t.enabled
                             ? "bg-green-900/50 text-green-400 border border-green-800"
                             : "bg-gray-800 text-gray-500 border border-gray-700"
                         }`}
                       >
-                        {t.isActive ? "Active" : "Inactive"}
+                        {t.enabled ? "Active" : "Inactive"}
                       </span>
                     </td>
                     <td className="px-4 py-2">
@@ -393,7 +436,7 @@ export default function TagsPage() {
                           <Edit size={14} />
                         </button>
                         <button
-                          onClick={() => setDeleteTarget(t.tagId)}
+                          onClick={() => setDeleteTarget(t)}
                           className="p-1 rounded hover:bg-red-900/40 text-gray-400 hover:text-red-400"
                           title="Delete"
                         >
@@ -441,7 +484,7 @@ export default function TagsPage() {
           <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
               <h3 className="text-sm font-semibold text-white">
-                {editingTag.tagId ? "Edit Tag" : "Create Tag"}
+                {editingTag.id != null ? "Edit Tag" : "Create Tag"}
               </h3>
               <button
                 onClick={() => setModalOpen(false)}
@@ -458,8 +501,8 @@ export default function TagsPage() {
               />
               <Field
                 label="Tag Name"
-                value={editingTag.tagName}
-                onChange={(v) => setEditingTag((t) => ({ ...t, tagName: v }))}
+                value={editingTag.name}
+                onChange={(v) => setEditingTag((t) => ({ ...t, name: v }))}
               />
               <Field
                 label="Description"
@@ -468,86 +511,74 @@ export default function TagsPage() {
                   setEditingTag((t) => ({ ...t, description: v }))
                 }
               />
-              <Select
-                label="Data Type"
-                value={editingTag.dataType}
-                options={[
-                  "Float64",
-                  "Float32",
-                  "Int32",
-                  "Int16",
-                  "Boolean",
-                  "String",
-                ]}
-                onChange={(v) => setEditingTag((t) => ({ ...t, dataType: v }))}
+              <Field
+                label="Address (NodeId / Register / Topic)"
+                value={editingTag.address}
+                onChange={(v) => setEditingTag((t) => ({ ...t, address: v }))}
               />
               <div className="grid grid-cols-2 gap-3">
-                <Field
-                  label="Min Value"
-                  value={
-                    editingTag.minValue != null
-                      ? String(editingTag.minValue)
-                      : ""
-                  }
+                <Select
+                  label="Protocol"
+                  value={editingTag.protocol}
+                  options={PROTOCOL_OPTIONS}
                   onChange={(v) =>
                     setEditingTag((t) => ({
                       ...t,
-                      minValue: v ? Number(v) : null,
+                      protocol: v,
+                      // Ornek adi elle degistirilmediyse protokolle birlikte guncelle.
+                      adapterInstance: `${v}-primary`,
                     }))
                   }
-                  type="number"
                 />
-                <Field
-                  label="Max Value"
-                  value={
-                    editingTag.maxValue != null
-                      ? String(editingTag.maxValue)
-                      : ""
-                  }
-                  onChange={(v) =>
-                    setEditingTag((t) => ({
-                      ...t,
-                      maxValue: v ? Number(v) : null,
-                    }))
-                  }
-                  type="number"
+                <Select
+                  label="Data Type"
+                  value={editingTag.dataType}
+                  options={DATA_TYPE_OPTIONS}
+                  onChange={(v) => setEditingTag((t) => ({ ...t, dataType: v }))}
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <Field
-                  label="Deadband"
-                  value={
-                    editingTag.deadband != null
-                      ? String(editingTag.deadband)
-                      : ""
-                  }
+                  label="Adapter Instance"
+                  value={editingTag.adapterInstance}
                   onChange={(v) =>
-                    setEditingTag((t) => ({
-                      ...t,
-                      deadband: v ? Number(v) : null,
-                    }))
+                    setEditingTag((t) => ({ ...t, adapterInstance: v }))
+                  }
+                />
+                <Field
+                  label="Unit"
+                  value={editingTag.unit}
+                  onChange={(v) => setEditingTag((t) => ({ ...t, unit: v }))}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Field
+                  label="Scan Rate (ms, 0 = adapter default)"
+                  value={String(editingTag.scanRateMs)}
+                  onChange={(v) =>
+                    setEditingTag((t) => ({ ...t, scanRateMs: Number(v) || 0 }))
                   }
                   type="number"
                 />
-                <Select
-                  label="Deadband Type"
-                  value={editingTag.deadbandType}
-                  options={["Absolute", "Percent"]}
+                <Field
+                  label="Deadband (0 = global default)"
+                  value={String(editingTag.deadband)}
                   onChange={(v) =>
-                    setEditingTag((t) => ({ ...t, deadbandType: v }))
+                    setEditingTag((t) => ({ ...t, deadband: Number(v) || 0 }))
                   }
+                  type="number"
                 />
               </div>
               <label className="flex items-center gap-2 text-sm text-gray-300">
                 <input
                   type="checkbox"
-                  checked={editingTag.isActive}
+                  checked={editingTag.enabled}
                   onChange={(e) =>
-                    setEditingTag((t) => ({ ...t, isActive: e.target.checked }))
+                    setEditingTag((t) => ({ ...t, enabled: e.target.checked }))
                   }
                   className="rounded bg-gray-800 border-gray-600"
                 />
-                Active
+                Enabled (collect data for this tag)
               </label>
             </div>
             <div className="px-4 py-3 border-t border-gray-800 flex justify-end gap-2">
@@ -584,7 +615,7 @@ export default function TagsPage() {
             <Trash2 size={32} className="mx-auto text-red-400 mb-3" />
             <p className="text-gray-200 text-sm mb-1">Delete this tag?</p>
             <p className="text-gray-500 text-xs font-mono break-all mb-4">
-              {deleteTarget}
+              {deleteTarget.tagId}
             </p>
             <div className="flex justify-center gap-3">
               <button

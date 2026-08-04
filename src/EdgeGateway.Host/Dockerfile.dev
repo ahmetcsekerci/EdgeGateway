@@ -1,10 +1,24 @@
 # syntax=docker/dockerfile:1
-# ---------- Development / macOS M1 ARM64 Build (Non-AOT, Non-Chiseled) ----------
-# Bu Dockerfile, Mac M1/M2/M3 üzerinde hızlı geliştirme/test döngüsü için
-# Native AOT ve Chiseled görüntü kullanmaz. Üretim build'i için Dockerfile kullanılır.
+# ---------- Geliştirme / Hızlı Derleme (Non-AOT, Non-Chiseled) ----------
+# Native AOT ve chiseled görüntü kullanmaz; derleme çok daha hızlıdır ve
+# konteynerde shell bulunduğu için healthcheck/hata ayıklama mümkündür.
+# Üretim imajı için src/EdgeGateway.Host/Dockerfile kullanın.
 
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+# ---------- Aşama 1: React SPA derlemesi ----------
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend
+WORKDIR /frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY frontend/ ./
+RUN npm run build
+
+# ---------- Aşama 2: .NET derlemesi ----------
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
+
+ARG TARGETARCH
 
 # Katman önbelleği için önce .csproj ve .sln kopyalanır.
 COPY src/EdgeGateway.Core/EdgeGateway.Core.csproj src/EdgeGateway.Core/
@@ -13,41 +27,42 @@ COPY src/EdgeGateway.Infrastructure.Retention/EdgeGateway.Infrastructure.Retenti
 COPY src/EdgeGateway.Host/EdgeGateway.Host.csproj src/EdgeGateway.Host/
 COPY EdgeGateway.sln .
 
-RUN dotnet restore EdgeGateway.sln
+RUN dotnet restore EdgeGateway.sln -r linux-$TARGETARCH
 
-# Tüm kaynakları kopyala ve self-contained ARM64 build yap.
 COPY src/ src/
 
 RUN dotnet publish src/EdgeGateway.Host/EdgeGateway.Host.csproj -c Release \
-    -r linux-arm64 \
+    -r linux-$TARGETARCH \
     --self-contained true \
     -p:PublishAot=false \
     -o /app/publish
 
-# React SPA statik dosyalarını (wwwroot) publish çıktısına kopyala.
-COPY src/EdgeGateway.Host/wwwroot/ /app/publish/wwwroot/
+# Derlenmiş React SPA'yı publish çıktısına kopyala (aşama 1'den — asla bayat değil).
+COPY --from=frontend /src/EdgeGateway.Host/wwwroot/ /app/publish/wwwroot/
 
-# ---------- Aşama 2: Çalışma zamanı (ASP.NET runtime, shell mevcut) ----------
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble-arm64v8 AS final
+# ---------- Aşama 3: Çalışma zamanı (ASP.NET runtime, shell mevcut) ----------
+FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble AS final
 WORKDIR /app
 
-ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-ENV ASPNETCORE_URLS=http://0.0.0.0:8080
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+    ASPNETCORE_URLS=http://0.0.0.0:8080 \
+    EDGE_DATA_PATH=/data
 
-# Veri dizini oluştur.
-RUN mkdir -p /data && chmod 755 /data
+# Healthcheck için curl; veri dizinini non-root kullanıcıya devret.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /data/logs /data/certificates /data/backups \
+    && chown -R $APP_UID:$APP_UID /data
 
 COPY --from=build /app/publish/ .
 
-# Healthcheck için curl ekle (geliştirme kolaylığı).
-# NOT: macOS Docker Desktop QEMU ARM64 emülasyonunda apt GPG imza hatası oluşabilir.
-# --allow-insecure-repositories ve || true ile bu hata tolere edilir.
-RUN apt-get update --allow-insecure-repositories -o Acquire::AllowInsecureRepositories=true 2>&1 || true; \
-    apt-get install -y --no-install-recommends --allow-unauthenticated curl 2>&1 || true; \
-    rm -rf /var/lib/apt/lists/* 2>/dev/null || true
+# Üretim imajıyla aynı güvenlik duruşu: root olarak çalışma.
+USER $APP_UID
 
-# curl varsa healthcheck aktif, yoksa Docker compose seviyesinde kontrol yapılır.
-HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=15s \
+EXPOSE 8080
+
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=20s \
     CMD curl -f http://localhost:8080/health || exit 1
 
 ENTRYPOINT ["dotnet", "EdgeGateway.Host.dll"]

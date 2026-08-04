@@ -2,15 +2,10 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { useEdgeSignalR } from "@/hooks/useEdgeSignalR";
 import { getTagSnapshots } from "@/api/client";
 import type { TagValue, TagSnapshot } from "@/api/types";
+import { qualityLabel } from "@/api/types";
 import { Activity, Wifi, WifiOff, Loader2, Gauge } from "lucide-react";
 
 const MAX_POINTS = 200;
-
-function qualityLabel(q: number): { label: string; color: string } {
-  if (q === 192) return { label: "Good", color: "text-green-400" };
-  if (q === 1) return { label: "Uncertain", color: "text-yellow-400" };
-  return { label: "Bad", color: "text-red-400" };
-}
 
 export default function LivePage() {
   const [snapshots, setSnapshots] = useState<TagSnapshot[]>([]);
@@ -272,17 +267,17 @@ export default function LivePage() {
                     s.tagId.toLowerCase().includes(tagFilter.toLowerCase()),
                 )
                 .map((s) => {
-                  const q = qualityLabel(s.lastQuality);
+                  const q = qualityLabel(s.quality);
                   return (
                     <tr key={s.tagId} className="hover:bg-gray-800/40">
                       <td className="px-4 py-1.5 text-white font-mono text-xs">
                         {s.tagId}
                       </td>
                       <td className="px-4 py-1.5 text-gray-200 text-xs">
-                        {s.tagName || "—"}
+                        {s.name || "—"}
                       </td>
                       <td className="px-4 py-1.5 text-white font-mono text-xs">
-                        {s.lastValue != null ? s.lastValue.toFixed(4) : "—"}
+                        {s.value != null ? s.value.toFixed(4) : "—"}
                       </td>
                       <td
                         className={`px-4 py-1.5 text-xs font-medium ${q.color}`}
@@ -290,8 +285,8 @@ export default function LivePage() {
                         {q.label}
                       </td>
                       <td className="px-4 py-1.5 text-gray-500 text-xs font-mono">
-                        {s.lastTimestamp
-                          ? new Date(s.lastTimestamp).toLocaleTimeString()
+                        {s.timestamp
+                          ? new Date(s.timestamp).toLocaleTimeString()
                           : "—"}
                       </td>
                     </tr>

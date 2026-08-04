@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Filters;
 using EdgeGateway.Host.Adapters;
@@ -21,6 +22,9 @@ using Microsoft.IdentityModel.Tokens;
 using Serilog;
 using Serilog.Events;
 
+// ---- Kalıcı veri dizinlerini hazırla (log/sertifika/yedek) --------------
+EdgeGateway.Host.GatewayPaths.EnsureCreated();
+
 // ---- Serilog yapılandırılmış loglama (AOT-güvenli, kod-tabanlı) ---------
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Information()
@@ -29,7 +33,7 @@ Log.Logger = new LoggerConfiguration()
     .Enrich.WithMachineName()
     .WriteTo.Console(outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}")
     .WriteTo.File(
-        path: "/data/logs/edgegateway-.log",
+        path: Path.Combine(EdgeGateway.Host.GatewayPaths.LogsDirectory, "edgegateway-.log"),
         rollingInterval: RollingInterval.Day,
         retainedFileCountLimit: 30,
         fileSizeLimitBytes: 10 * 1024 * 1024,
@@ -52,9 +56,34 @@ try
     });
 
     // --- Kimlik doğrulama: JWT Bearer (HS256) ---
-    var jwtSecret = builder.Configuration.GetValue<string>("Jwt:Secret") ?? "EdgeGateway-DefaultSecret-ChangeMe!";
+    const string defaultJwtSecret = "EdgeGateway-DefaultSecret-ChangeMe!";
+    var jwtSecret = builder.Configuration.GetValue<string>("Jwt:Secret") ?? defaultJwtSecret;
     var jwtIssuer = builder.Configuration.GetValue<string>("Jwt:Issuer") ?? "EdgeGateway";
     var jwtAudience = builder.Configuration.GetValue<string>("Jwt:Audience") ?? "EdgeGatewayApi";
+
+    // ÜRETİMDE varsayılan imzalama anahtarı kabul edilemez: bu anahtar herkese
+    // açık kaynak kodda olduğundan, herhangi biri geçerli admin token'ı üretebilir.
+    if (string.Equals(jwtSecret, defaultJwtSecret, StringComparison.Ordinal))
+    {
+        if (builder.Environment.IsProduction())
+        {
+            throw new InvalidOperationException(
+                "Jwt:Secret yapılandırılmamış. Üretimde varsayılan imzalama anahtarı kullanılamaz — " +
+                "Jwt__Secret ortam değişkenini en az 32 karakterlik rastgele bir değerle ayarlayın.");
+        }
+
+        Log.Warning(
+            "GÜVENLİK: Varsayılan JWT imzalama anahtarı kullanılıyor. " +
+            "Üretime almadan önce Jwt__Secret ortam değişkenini ayarlayın.");
+    }
+
+    var jwtPassword = builder.Configuration.GetValue<string>("Jwt:Password");
+    if (string.IsNullOrWhiteSpace(jwtPassword) && builder.Environment.IsProduction())
+    {
+        throw new InvalidOperationException(
+            "Jwt:Password yapılandırılmamış. Üretimde varsayılan yönetici parolası kullanılamaz — " +
+            "Jwt__Username ve Jwt__Password ortam değişkenlerini ayarlayın.");
+    }
 
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         .AddJwtBearer(options =>
@@ -87,10 +116,38 @@ try
     });
 
     // --- SignalR: Gerçek zamanlı veri akışı (WebSocket taşıma, SSE geri dönüş) ---
-    builder.Services.AddSignalR();
+    // Hub yükleri de source-generated bağlamı kullanır; aksi halde Native AOT
+    // yayınında reflection tabanlı serileştirme çalışma zamanında başarısız olur.
+    builder.Services.AddSignalR()
+        .AddJsonProtocol(options =>
+        {
+            options.PayloadSerializerOptions.TypeInfoResolverChain.Insert(0, EdgeJsonContext.Default);
+        });
 
     // --- Çalışma zamanı yapılandırması (UI üzerinden güncellenebilir, /data/config.json) ---
     var runtimeConfig = RuntimeConfigStore.Load();
+
+    // Ortam değişkenleri (docker-compose: MQTT__Host, MQTT__Port, MQTT__Topic)
+    // kayıtlı config.json değerlerinin ÜZERİNE yazar. Aksi halde konteyner
+    // ortam ayarları sessizce yok sayılırdı.
+    var mqttHost = builder.Configuration["MQTT:Host"];
+    if (!string.IsNullOrWhiteSpace(mqttHost))
+    {
+        runtimeConfig.MqttHost = mqttHost;
+    }
+
+    if (int.TryParse(builder.Configuration["MQTT:Port"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var mqttPort)
+        && mqttPort is > 0 and <= 65535)
+    {
+        runtimeConfig.MqttPort = mqttPort;
+    }
+
+    var mqttTopic = builder.Configuration["MQTT:Topic"];
+    if (!string.IsNullOrWhiteSpace(mqttTopic))
+    {
+        runtimeConfig.MqttTopic = mqttTopic;
+    }
+
     builder.Services.AddSingleton(runtimeConfig);
 
     // --- Yapılandırma bölümlerini seçeneklere bağla (AOT-güvenli: dinamik bağlayıcı yok) ---
@@ -160,6 +217,10 @@ try
     // --- Etiket keşif tarayıcısı ---
     builder.Services.AddSingleton<IDiscoveryScanner, DiscoveryScanner>();
 
+    // --- Canlı telemetri yayıncısı (SignalR, 250ms'de bir toplu mesaj) ---
+    builder.Services.AddSingleton<TelemetryBroadcaster>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<TelemetryBroadcaster>());
+
     // --- Ana işlem hattı: singleton olarak kaydedilir; adaptörler Writer'a erişebilir ---
     builder.Services.AddSingleton<IngestionWorker>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<IngestionWorker>());
@@ -173,18 +234,65 @@ try
     // --- Protokol Adaptör Kayıt Defteri (çoklu adaptör yönetimi) ---
     builder.Services.AddSingleton<ProtocolAdapterRegistry>();
 
-    // --- MQTT test adaptörü (mosquitto'dan veri alır ve hatta iletir) ---
+    // --- Etiket → adaptör dağıtıcısı (keşif sonrası canlı abonelik yenileme) ---
+    builder.Services.AddSingleton<AdapterTagSynchronizer>();
+
+    // --- OPC UA adaptörü: endüstriyel PLC/sunucu aboneliği ---
+    // Uç nokta öncelik sırası: OpcUa:DefaultEndpoint yapılandırması → opc-plc varsayılanı.
+    var opcUaEndpoint = builder.Configuration["OpcUa:DefaultEndpoint"] ?? "opc.tcp://opc-plc:50000";
+    var opcUaPublishingInterval =
+        int.TryParse(builder.Configuration["OpcUa:PublishingIntervalMs"], out var opcInterval) ? opcInterval : 500;
+    var opcUaUseSecurity = bool.TryParse(builder.Configuration["OpcUa:UseSecurity"], out var opcSec) && opcSec;
+
+    // Üretimde OPC UA sunucu sertifikasını doğrula (MITM koruması).
+    // Simülatör/geliştirme ortamında kendinden imzalı sertifikalar kabul edilir.
+    var opcUaAcceptUntrusted =
+        !bool.TryParse(builder.Configuration["OpcUa:AcceptUntrustedCertificates"], out var opcAccept)
+            ? !builder.Environment.IsProduction()
+            : opcAccept;
+
+    builder.Services.AddSingleton<IProtocolAdapter>(sp =>
+    {
+        var logger = sp.GetRequiredService<ILogger<OpcUaAdapter>>();
+        var config = new AdapterConfiguration
+        {
+            InstanceName = AdapterTypeKey.Instances.OpcUa,
+            AdapterType = "OpcUa",
+            AutoStart = true,
+            Parameters = new JsonObject
+            {
+                ["EndpointUrl"] = opcUaEndpoint,
+                ["PublishingIntervalMs"] = opcUaPublishingInterval,
+                ["SessionTimeoutMs"] = 30000,
+                ["UseSecurity"] = opcUaUseSecurity,
+                ["AcceptUntrustedCertificates"] = opcUaAcceptUntrusted,
+                ["ReconnectInitialDelayMs"] = 1000,
+                ["ReconnectMaxDelayMs"] = 30000
+            }
+        };
+        return new OpcUaAdapter(config, logger);
+    });
+
+    // --- MQTT adaptörü (mosquitto'dan veri alır ve hatta iletir) ---
     builder.Services.AddSingleton<IProtocolAdapter>(sp =>
     {
         var logger = sp.GetRequiredService<ILogger<MqttTestAdapter>>();
         var config = new AdapterConfiguration
         {
-            InstanceName = "mqtt-test",
+            InstanceName = AdapterTypeKey.Instances.Mqtt,
             AdapterType = "MqttTest",
-            AutoStart = true
+            AutoStart = true,
+            Parameters = new JsonObject
+            {
+                ["Host"] = runtimeConfig.MqttHost,
+                ["Port"] = runtimeConfig.MqttPort,
+                ["Topic"] = runtimeConfig.MqttTopic
+            }
         };
         return new MqttTestAdapter(config, logger);
     });
+
+    // Adaptörleri kayıt defterine ekler, etiketleri dağıtır ve başlatır.
     builder.Services.AddHostedService<AdapterHostedService>();
 
     var app = builder.Build();

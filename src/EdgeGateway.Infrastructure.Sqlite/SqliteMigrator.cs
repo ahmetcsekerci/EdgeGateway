@@ -39,6 +39,12 @@ public sealed class SqliteMigrator
             Description TEXT NOT NULL DEFAULT '',
             Unit TEXT NOT NULL DEFAULT '',
             Enabled INTEGER NOT NULL DEFAULT 1,
+            Address TEXT NOT NULL DEFAULT '',
+            DataType TEXT NOT NULL DEFAULT 'float',
+            Protocol TEXT NOT NULL DEFAULT '',
+            AdapterInstance TEXT NOT NULL DEFAULT '',
+            ScanRateMs INTEGER NOT NULL DEFAULT 0,
+            Deadband REAL NOT NULL DEFAULT 0,
             CreatedAt TEXT NOT NULL,
             UpdatedAt TEXT NOT NULL
         );
@@ -92,12 +98,67 @@ public sealed class SqliteMigrator
         _connectionFactory = connectionFactory;
     }
 
+    /// <summary>
+    /// Mevcut veritabanlarına sonradan eklenen sütunlar.
+    /// <c>CREATE TABLE IF NOT EXISTS</c> var olan tabloyu değiştirmediğinden,
+    /// eski kurulumlar bu ALTER adımlarıyla yükseltilir.
+    /// </summary>
+    private static readonly (string Table, string Column, string Definition)[] ColumnMigrations =
+    [
+        ("Tags", "Address", "TEXT NOT NULL DEFAULT ''"),
+        ("Tags", "DataType", "TEXT NOT NULL DEFAULT 'float'"),
+        ("Tags", "Protocol", "TEXT NOT NULL DEFAULT ''"),
+        ("Tags", "AdapterInstance", "TEXT NOT NULL DEFAULT ''"),
+        ("Tags", "ScanRateMs", "INTEGER NOT NULL DEFAULT 0"),
+        ("Tags", "Deadband", "REAL NOT NULL DEFAULT 0"),
+    ];
+
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>
     public async Task MigrateAsync(CancellationToken cancellationToken = default)
     {
         using var connection = _connectionFactory.CreateConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = SchemaScript;
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        connection.Open();
+
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = SchemaScript;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await ApplyColumnMigrationsAsync(connection, cancellationToken);
+    }
+
+    /// <summary>Eksik sütunları tespit edip ekler (idempotent).</summary>
+    private static async Task ApplyColumnMigrationsAsync(
+        Microsoft.Data.Sqlite.SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        foreach (var group in ColumnMigrations.GroupBy(m => m.Table))
+        {
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            using (var pragma = connection.CreateCommand())
+            {
+                pragma.CommandText = $"PRAGMA table_info({group.Key});";
+                using var reader = await pragma.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    // PRAGMA table_info sütunları: cid, name, type, notnull, dflt_value, pk
+                    existing.Add(reader.GetString(1));
+                }
+            }
+
+            foreach (var (table, column, definition) in group)
+            {
+                if (existing.Contains(column))
+                {
+                    continue;
+                }
+
+                using var alter = connection.CreateCommand();
+                alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+                await alter.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
     }
 }

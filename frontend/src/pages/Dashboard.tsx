@@ -3,13 +3,20 @@ import { getGatewayStatus } from "@/api/client";
 import type { GatewayStatus } from "@/api/types";
 import { Cpu, HardDrive, Activity, Radio, AlertTriangle } from "lucide-react";
 
-function formatUptime(ticks: string | number | undefined | null): string {
-  const safe = String(ticks ?? "");
-  const m = safe.match(/^(\d+)\./);
-  if (!m) return safe;
-  const days = Math.floor(Number(m[1]) / 86_400_000);
-  const hrs = Math.floor((Number(m[1]) % 86_400_000) / 3_600_000);
-  const min = Math.floor((Number(m[1]) % 3_600_000) / 60_000);
+/**
+ * Backend uptime'ı "dd.hh:mm:ss" (TimeSpan) biçiminde gönderir.
+ * Örn. "02.05:14:09" → "2d 5h 14m", "00.00:03:21" → "3m".
+ */
+function formatUptime(uptime: string | undefined | null): string {
+  if (!uptime) return "—";
+
+  const m = uptime.match(/^(?:(\d+)\.)?(\d{1,2}):(\d{2}):(\d{2})$/);
+  if (!m) return uptime;
+
+  const days = Number(m[1] ?? 0);
+  const hrs = Number(m[2]);
+  const min = Number(m[3]);
+
   if (days > 0) return `${days}d ${hrs}h ${min}m`;
   if (hrs > 0) return `${hrs}h ${min}m`;
   return `${min}m`;
@@ -69,15 +76,21 @@ export default function Dashboard() {
           icon={<Cpu size={20} />}
           label="Ingest Rate"
           value={status ? `${status.ingestRate}/s` : "—"}
-          sub={status ? `${status.tagCount} tags` : ""}
+          sub={
+            status
+              ? `${status.enabledTags} / ${status.configuredTags} tags enabled`
+              : ""
+          }
         />
         <StatCard
           icon={<Activity size={20} />}
           label="Channel Depth"
           value={
-            status ? `${status.channelDepth} / ${status.channelCapacity}` : "—"
+            status
+              ? `${status.pendingChannelItems} / ${status.channelCapacity}`
+              : "—"
           }
-          sub={status ? "pending" : ""}
+          sub={status ? `${status.sensorDataCount} records stored` : ""}
         />
         <StatCard
           icon={<HardDrive size={20} />}
@@ -108,6 +121,7 @@ export default function Dashboard() {
                 <th className="px-4 py-2 font-medium">Adapter</th>
                 <th className="px-4 py-2 font-medium">Type</th>
                 <th className="px-4 py-2 font-medium">Health</th>
+                <th className="px-4 py-2 font-medium">Tags</th>
                 <th className="px-4 py-2 font-medium">Last Read</th>
                 <th className="px-4 py-2 font-medium">Reads (OK/Fail)</th>
               </tr>
@@ -123,6 +137,9 @@ export default function Dashboard() {
                     className={`px-4 py-2 font-medium ${healthColor[a.health] ?? ""}`}
                   >
                     {a.health}
+                  </td>
+                  <td className="px-4 py-2 text-gray-400">
+                    {a.subscribedTags}
                   </td>
                   <td className="px-4 py-2 text-gray-500 text-xs font-mono">
                     {a.lastSuccessfulRead

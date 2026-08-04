@@ -1,6 +1,6 @@
 {
   "Version": 1,
-  "Hash": "4Cqx1pm8N7Oac9rcRhi1U9Vbzm6HUiDRGPX5l5eFhjg=",
+  "Hash": "wq3+35ntijIZzCEcF5Ka6ib4Q73Dv+IOtsZ6dcRCI88=",
   "Source": "EdgeGateway.Host",
   "BasePath": "_content/EdgeGateway.Host",
   "Mode": "Default",
@@ -10,19 +10,19 @@
     {
       "Name": "EdgeGateway.Host/wwwroot",
       "Source": "EdgeGateway.Host",
-      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/",
+      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/",
       "BasePath": "_content/EdgeGateway.Host",
       "Pattern": "**"
     }
   ],
   "Assets": [
     {
-      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/assets/index-_bySl0BX.css",
+      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/assets/index-Cquv0gly.js",
       "SourceId": "EdgeGateway.Host",
       "SourceType": "Discovered",
-      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/",
+      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/",
       "BasePath": "_content/EdgeGateway.Host",
-      "RelativePath": "assets/index-_bySl0BX.css",
+      "RelativePath": "assets/index-Cquv0gly.js",
       "AssetKind": "All",
       "AssetMode": "All",
       "AssetRole": "Primary",
@@ -33,15 +33,15 @@
       "AssetTraitValue": "",
       "CopyToOutputDirectory": "Never",
       "CopyToPublishDirectory": "PreserveNewest",
-      "OriginalItemSpec": "wwwroot/assets/index-_bySl0BX.css"
+      "OriginalItemSpec": "wwwroot/assets/index-Cquv0gly.js"
     },
     {
-      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/assets/index-BeMDekFw.js",
+      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/assets/index-DdWCTLo7.css",
       "SourceId": "EdgeGateway.Host",
       "SourceType": "Discovered",
-      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/",
+      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/",
       "BasePath": "_content/EdgeGateway.Host",
-      "RelativePath": "assets/index-BeMDekFw.js",
+      "RelativePath": "assets/index-DdWCTLo7.css",
       "AssetKind": "All",
       "AssetMode": "All",
       "AssetRole": "Primary",
@@ -52,32 +52,13 @@
       "AssetTraitValue": "",
       "CopyToOutputDirectory": "Never",
       "CopyToPublishDirectory": "PreserveNewest",
-      "OriginalItemSpec": "wwwroot/assets/index-BeMDekFw.js"
+      "OriginalItemSpec": "wwwroot/assets/index-DdWCTLo7.css"
     },
     {
-      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/assets/index-BeMDekFw.js.map",
+      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/favicon.svg",
       "SourceId": "EdgeGateway.Host",
       "SourceType": "Discovered",
-      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/",
-      "BasePath": "_content/EdgeGateway.Host",
-      "RelativePath": "assets/index-BeMDekFw.js.map",
-      "AssetKind": "All",
-      "AssetMode": "All",
-      "AssetRole": "Primary",
-      "AssetMergeBehavior": "PreferTarget",
-      "AssetMergeSource": "",
-      "RelatedAsset": "",
-      "AssetTraitName": "",
-      "AssetTraitValue": "",
-      "CopyToOutputDirectory": "Never",
-      "CopyToPublishDirectory": "PreserveNewest",
-      "OriginalItemSpec": "wwwroot/assets/index-BeMDekFw.js.map"
-    },
-    {
-      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/favicon.svg",
-      "SourceId": "EdgeGateway.Host",
-      "SourceType": "Discovered",
-      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/",
+      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/",
       "BasePath": "_content/EdgeGateway.Host",
       "RelativePath": "favicon.svg",
       "AssetKind": "All",
@@ -93,10 +74,10 @@
       "OriginalItemSpec": "wwwroot/favicon.svg"
     },
     {
-      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/icons.svg",
+      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/icons.svg",
       "SourceId": "EdgeGateway.Host",
       "SourceType": "Discovered",
-      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/",
+      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/",
       "BasePath": "_content/EdgeGateway.Host",
       "RelativePath": "icons.svg",
       "AssetKind": "All",
@@ -112,10 +93,10 @@
       "OriginalItemSpec": "wwwroot/icons.svg"
     },
     {
-      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/index.html",
+      "Identity": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/index.html",
       "SourceId": "EdgeGateway.Host",
       "SourceType": "Discovered",
-      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/",
+      "ContentRoot": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/",
       "BasePath": "_content/EdgeGateway.Host",
       "RelativePath": "index.html",
       "AssetKind": "All",

@@ -722,11 +722,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Infrastructure.Sqlite/EdgeGateway.Infrastructure.Sqlite.csproj",
+      "projectUniqueName": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Infrastructure.Sqlite/EdgeGateway.Infrastructure.Sqlite.csproj",
       "projectName": "EdgeGateway.Infrastructure.Sqlite",
-      "projectPath": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Infrastructure.Sqlite/EdgeGateway.Infrastructure.Sqlite.csproj",
+      "projectPath": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Infrastructure.Sqlite/EdgeGateway.Infrastructure.Sqlite.csproj",
       "packagesPath": "/Users/ahmetsekerci/.nuget/packages/",
-      "outputPath": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Infrastructure.Sqlite/obj/",
+      "outputPath": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Infrastructure.Sqlite/obj/",
       "projectStyle": "PackageReference",
       "configFilePaths": [
         "/Users/ahmetsekerci/.nuget/NuGet/NuGet.Config"
@@ -741,8 +741,8 @@
         "net8.0": {
           "targetAlias": "net8.0",
           "projectReferences": {
-            "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/EdgeGateway.Core.csproj": {
-              "projectPath": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Core/EdgeGateway.Core.csproj"
+            "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Core/EdgeGateway.Core.csproj": {
+              "projectPath": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Core/EdgeGateway.Core.csproj"
             }
           }
         }

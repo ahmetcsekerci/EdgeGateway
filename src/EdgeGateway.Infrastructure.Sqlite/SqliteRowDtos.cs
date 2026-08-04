@@ -35,8 +35,37 @@ public sealed class TagRowDto
     public string Description { get; set; } = string.Empty;
     public string Unit { get; set; } = string.Empty;
     public bool Enabled { get; set; }
+
+    // Protokol eşlemesi: bu alanlar olmadan içe aktarılan etiket hiçbir
+    // adaptöre bağlanamaz (abonelik kurulmaz, telemetri akmaz).
+    public string Address { get; set; } = string.Empty;
+    public string DataType { get; set; } = "float";
+    public string Protocol { get; set; } = string.Empty;
+    public string AdapterInstance { get; set; } = string.Empty;
+    public int ScanRateMs { get; set; }
+    public double Deadband { get; set; }
+
     public string CreatedAt { get; set; } = string.Empty;
     public string UpdatedAt { get; set; } = string.Empty;
+
+    /// <summary>Satırı çekirdek modele dönüştürür.</summary>
+    public TagDefinition ToTagDefinition() => new()
+    {
+        Id = Id,
+        TagId = TagId,
+        Name = Name,
+        Description = Description,
+        Unit = Unit,
+        Enabled = Enabled,
+        Address = Address,
+        DataType = DataType,
+        Protocol = Protocol,
+        AdapterInstance = AdapterInstance,
+        ScanRateMs = ScanRateMs,
+        Deadband = Deadband,
+        CreatedAt = SqliteTimestampParser.Parse(CreatedAt),
+        UpdatedAt = SqliteTimestampParser.Parse(UpdatedAt),
+    };
 }
 
 /// <summary>Senkronizasyon durumu okuma DTO'su (NULL'a duyarlı, AOT güvenli).</summary>

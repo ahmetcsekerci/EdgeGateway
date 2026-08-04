@@ -108,6 +108,8 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
   const [importResult, setImportResult] = useState<{
     imported: number;
     failed: number;
+    subscribed: number;
+    error?: string;
   } | null>(null);
 
   // ---------- Reset on close/open ----------
@@ -133,10 +135,16 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
   }, []);
 
   // ---------- Step 1 → 2: Start discovery ----------
+  //
+  // Backend /api/tags/discover SENKRONDUR: tarama bitince sonucu döndürür.
+  // Bu yüzden tek bir POST atılır ve istek uçuştayken ilerleme uç noktası
+  // yalnızca GÖRSEL geri bildirim için yoklanır. (Önceki sürüm tarama bitince
+  // ikinci bir POST atarak taramayı baştan çalıştırıyordu.)
   const startDiscovery = async () => {
     setScanError(null);
     setProgress(null);
     setDiscoveredTags([]);
+    setSelectedIds(new Set());
     setStep("scanning");
 
     // Normalize input before sending to backend
@@ -146,50 +154,39 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
       connectionString,
     );
 
+    // Canlı ilerleme göstergesi (tarama sürerken).
+    pollingRef.current = setInterval(async () => {
+      try {
+        setProgress(await getDiscoveryProgress());
+      } catch (err) {
+        // İlerleme yoklaması kritik değil — taramayı bozmasın.
+        console.debug("Discovery progress poll failed:", err);
+      }
+    }, 1000);
+
     try {
-      // Kick off the async discovery
-      const initial = await discoverTags({
+      const result = await discoverTags({
         adapterType: normalizedType,
         connectionString: normalizedConnection || undefined,
       });
-      setProgress(initial.progress);
-      setDiscoveredTags(initial.tags);
 
-      if (!initial.progress.isScanning) {
-        // Already complete (small network)
-        stopPolling();
-        setStep("review");
-        return;
+      stopPolling();
+      setProgress(result.progress);
+      setDiscoveredTags(result.tags);
+
+      // Sunucu taradı ama hiçbir şey bulamadıysa NEDENİNİ göster.
+      if (result.tags.length === 0 && result.progress?.errorMessage) {
+        setScanError(result.progress.errorMessage);
       }
 
-      // Start polling for progress
-      pollingRef.current = setInterval(async () => {
-        try {
-          const p = await getDiscoveryProgress();
-          setProgress(p);
-
-          if (!p.isScanning) {
-            // Poll once more for final tags
-            stopPolling();
-
-            // Fetch final discovered tags (use normalized values)
-            const final = await discoverTags({
-              adapterType: normalizedType,
-              connectionString: normalizedConnection || undefined,
-            });
-            setDiscoveredTags(final.tags);
-            setStep("review");
-          }
-        } catch {
-          // keep polling silently
-        }
-      }, 1500);
+      setStep("review");
     } catch (err) {
       console.error("Discovery API Error:", err);
       stopPolling();
       setScanError(
         err instanceof Error ? err.message : "Discovery request failed",
       );
+      // "scanning" adımında kal ki hata mesajı ve "Back" düğmesi görünsün.
     }
   };
 
@@ -210,13 +207,17 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
       const result = await importDiscoveredTags(tagsToImport);
       setImportResult({
         imported: result.imported,
-        failed: tagsToImport.length - result.imported,
+        failed: Math.max(0, tagsToImport.length - result.imported),
+        subscribed: result.subscribed,
       });
       setStep("done");
     } catch (err) {
+      console.error("Tag import failed:", err);
       setImportResult({
         imported: 0,
         failed: tagsToImport.length,
+        subscribed: 0,
+        error: err instanceof Error ? err.message : "Import request failed",
       });
       setStep("done");
     } finally {
@@ -439,31 +440,41 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
           )}
 
           {/* ===================== STEP 3: Review discovered tags ===================== */}
-          {step === "review" &&
-            discoveredTags.length === 0 &&
-            ((() => {
-              console.error(
-                "Discovery: No tags found for protocol",
-                adapterType,
-                "endpoint",
-                connectionString || "(not specified)",
-              );
-              return null;
-            })(),
-            (
-              <div className="text-center py-8 space-y-3">
-                <AlertTriangle size={36} className="mx-auto text-yellow-500" />
-                <p className="text-gray-400 text-sm">
-                  No tags were discovered on the {adapterType} network.
+          {step === "review" && discoveredTags.length === 0 && (
+            <div className="text-center py-8 space-y-3">
+              <AlertTriangle size={36} className="mx-auto text-yellow-500" />
+              <p className="text-gray-400 text-sm">
+                No tags were discovered on the {adapterType} network.
+              </p>
+
+              {/* Sunucunun bildirdiği gerçek hata — teşhis için kritik. */}
+              {scanError && (
+                <p className="text-red-300 text-xs font-mono px-4 break-words">
+                  {scanError}
                 </p>
-                <button
-                  onClick={() => setStep("select")}
-                  className="text-industrial-400 text-sm underline hover:text-industrial-300"
-                >
-                  Try a different protocol
-                </button>
-              </div>
-            ))}
+              )}
+
+              <p className="text-gray-600 text-xs font-mono">
+                {normalizeAdapterType(adapterType)} ·{" "}
+                {normalizeConnectionString(adapterType, connectionString) ||
+                  "(default endpoint)"}
+              </p>
+
+              {progress && (
+                <p className="text-gray-600 text-xs">
+                  {progress.totalScanned} nodes scanned · {progress.errors}{" "}
+                  errors
+                </p>
+              )}
+
+              <button
+                onClick={() => setStep("select")}
+                className="text-industrial-400 text-sm underline hover:text-industrial-300"
+              >
+                Try a different protocol
+              </button>
+            </div>
+          )}
 
           {step === "review" && discoveredTags.length > 0 && (
             <>
@@ -517,7 +528,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
                           {t.tagId}
                         </td>
                         <td className="px-3 py-2 text-gray-400">
-                          {t.tagName || "—"}
+                          {t.name || "—"}
                         </td>
                         <td className="px-3 py-2 text-gray-500">
                           {t.dataType}
@@ -557,10 +568,16 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
           {/* ===================== STEP 4: Done ===================== */}
           {step === "done" && importResult && (
             <div className="text-center py-6 space-y-4">
-              <CheckCircle size={44} className="mx-auto text-green-400" />
+              {importResult.imported > 0 ? (
+                <CheckCircle size={44} className="mx-auto text-green-400" />
+              ) : (
+                <AlertTriangle size={44} className="mx-auto text-red-400" />
+              )}
               <div>
                 <p className="text-lg font-semibold text-white">
-                  Import Complete
+                  {importResult.imported > 0
+                    ? "Import Complete"
+                    : "Import Failed"}
                 </p>
                 <p className="text-sm text-gray-400 mt-1">
                   {importResult.imported} tag
@@ -569,6 +586,18 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
                     ? `, ${importResult.failed} failed`
                     : ""}
                 </p>
+                {importResult.imported > 0 && (
+                  <p className="text-xs text-industrial-400 mt-1">
+                    {importResult.subscribed} tag
+                    {importResult.subscribed !== 1 ? "s" : ""} now subscribed on
+                    the live pipeline
+                  </p>
+                )}
+                {importResult.error && (
+                  <p className="text-xs text-red-300 font-mono mt-2 px-4 break-words">
+                    {importResult.error}
+                  </p>
+                )}
               </div>
               <button
                 onClick={() => {

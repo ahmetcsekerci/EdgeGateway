@@ -1,7 +1,12 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
+using FluentModbus;
 using Microsoft.Extensions.Logging;
+using MQTTnet;
+using MQTTnet.Client;
+using MQTTnet.Protocol;
 using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.Configuration;
@@ -16,6 +21,9 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
 {
     private readonly ProtocolAdapterRegistry _registry;
     private readonly ILogger<DiscoveryScanner> _logger;
+    /// <summary>MQTT keşfinde canlı konuların dinleneceği süre (saniye).</summary>
+    private const int MqttListenSeconds = 5;
+
     private DiscoveryProgress _progress = new();
 
     public DiscoveryScanner(ProtocolAdapterRegistry registry, ILogger<DiscoveryScanner> logger)
@@ -41,38 +49,27 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
 
         try
         {
-            // Normalize adapter type for case-insensitive match including "opc-ua" → "opcua"
-            var normalized = adapterType.ToLowerInvariant().Replace("-", "");
-            var registered = _registry.Get(normalized);
-            if (registered is null)
-            {
-                // Try legacy lookup with original casing
-                registered = _registry.Get(adapterType);
-            }
+            // "OPC-UA", "opcua", "OpcUa", "opc.ua" → hepsi "opcua" kanonik anahtarına iner.
+            var normalized = AdapterTypeKey.Normalize(adapterType);
 
-            if (registered is null)
-            {
-                var known = _registry.GetAll().Select(r => r.Configuration.AdapterType).Distinct();
-                _progress.ErrorMessage = $"Unknown adapter type '{adapterType}'. Known: {string.Join(", ", known)}";
-                _progress.CompletedAt = DateTime.UtcNow;
-                _progress.IsScanning = false;
-                return discovered;
-            }
+            _logger.LogInformation(
+                "Etiket keşfi başlıyor: adapterType={AdapterType} (kanonik={Normalized}), connectionString={ConnectionString}",
+                adapterType, normalized, string.IsNullOrWhiteSpace(connectionString) ? "(varsayılan)" : connectionString);
 
+            // NOT: Keşif, kayıtlı bir adaptör örneği GEREKTİRMEZ. Kullanıcı henüz
+            // adaptör yapılandırmamış olsa bile ağı tarayabilmelidir. Kayıt defteri
+            // yalnızca yapılandırılmış etiketleri geri dönüş olarak sunmak için kullanılır.
             switch (normalized)
             {
-                case "modbus":
-                case "modbustcp":
-                    await foreach (var tag in ScanModbusAsync(connectionString, ct))
-                        discovered.Add(tag);
+                case AdapterTypeKey.Modbus:
+                    discovered.AddRange(await ScanModbusAsync(connectionString, ct));
                     break;
 
-                case "mqtt":
-                    await foreach (var tag in ScanMqttTopicsAsync(ct))
-                        discovered.Add(tag);
+                case AdapterTypeKey.Mqtt:
+                    discovered.AddRange(await ScanMqttTopicsAsync(connectionString, ct));
                     break;
 
-                case "opcua":
+                case AdapterTypeKey.OpcUa:
                     {
                         var opcTags = await ScanOpcUaNodesAsync(connectionString, ct);
                         discovered.AddRange(opcTags);
@@ -80,17 +77,36 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                     break;
 
                 default:
-                    var configTags = registered.Configuration.Tags;
-                    if (configTags is { Count: > 0 })
                     {
-                        discovered.AddRange(configTags);
-                        _progress.TotalScanned = configTags.Count;
-                        _progress.TagsDiscovered = configTags.Count;
+                        // Bilinmeyen protokol: kayıtlı bir adaptör varsa onun
+                        // yapılandırılmış etiketlerini döndür, yoksa açıklayıcı hata ver.
+                        var registered = _registry.GetByType(adapterType);
+                        var configTags = registered?.Configuration.Tags;
+                        if (configTags is { Count: > 0 })
+                        {
+                            discovered.AddRange(configTags);
+                            _progress.TotalScanned = configTags.Count;
+                        }
+                        else
+                        {
+                            var known = _registry.GetAll()
+                                .Select(r => r.Configuration.AdapterType)
+                                .Distinct()
+                                .ToList();
+                            _progress.Errors++;
+                            _progress.ErrorMessage =
+                                $"Desteklenmeyen protokol '{adapterType}'. Desteklenenler: opcua, modbus, mqtt." +
+                                (known.Count > 0 ? $" Kayıtlı adaptörler: {string.Join(", ", known)}." : string.Empty);
+                        }
                     }
                     break;
             }
 
             _progress.TagsDiscovered = discovered.Count;
+
+            _logger.LogInformation(
+                "Etiket keşfi tamamlandı: {Count} etiket, {Errors} hata.",
+                discovered.Count, _progress.Errors);
         }
         catch (Exception ex)
         {
@@ -108,95 +124,295 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
 
     // --- Modbus tarayici ---
 
-    private async IAsyncEnumerable<TagDefinition> ScanModbusAsync(
+    /// <summary>
+    /// Modbus keşfi: cihaza GERÇEKTEN bağlanır ve istenen holding register
+    /// aralığını okur; yalnızca cihazın yanıt verdiği adresler döndürülür.
+    ///
+    /// Modbus'ta gözatma (browse) yoktur, bu yüzden aralık taranır — ancak
+    /// okunamayan adresler artık etiket olarak üretilmez. (Önceki sürüm hiç
+    /// bağlanmadan 100 uydurma register döndürüyordu.)
+    /// connectionString biçimi: "host:port" veya "host:port/başlangıç-bitiş".
+    /// </summary>
+    private async Task<List<TagDefinition>> ScanModbusAsync(
         string connectionString,
-        [EnumeratorCancellation] CancellationToken ct)
+        CancellationToken ct)
     {
-        int startRegister = 40001;
-        int endRegister = 40100;
+        var (host, port, startRegister, endRegister) = ParseModbusConnection(connectionString);
+        var discovered = new List<TagDefinition>();
 
-        if (!string.IsNullOrWhiteSpace(connectionString))
+        _logger.LogInformation(
+            "Modbus kesif: {Host}:{Port} uzerinde {Start}-{End} holding register araligi taranıyor.",
+            host, port, startRegister, endRegister);
+
+        ModbusTcpClient? client = null;
+        try
         {
-            var parts = connectionString.Split('/');
-            if (parts.Length == 2)
+            client = new ModbusTcpClient { ConnectTimeout = 5000, ReadTimeout = 5000 };
+            await Task.Run(() => client.Connect($"{host}:{port}"), ct).ConfigureAwait(false);
+
+            const byte unitIdentifier = 1;
+
+            for (var reg = startRegister; reg <= endRegister; reg++)
             {
-                var range = parts[1].Split('-');
-                if (range.Length == 2)
+                ct.ThrowIfCancellationRequested();
+
+                _progress.CurrentAddress = $"HR{reg}";
+                _progress.TotalScanned++;
+
+                try
                 {
-                    int.TryParse(range[0], out startRegister);
-                    int.TryParse(range[1], out endRegister);
+                    // Modbus adresleme: 4xxxx gösterimi 0-tabanlı ofsete çevrilir.
+                    var offset = reg >= 40001 ? reg - 40001 : reg;
+
+                    // ReadHoldingRegisters Span<T> döndürür; Span async metotta
+                    // tutulamayacağı için dizi kopyası senkron lambda içinde alınır.
+                    var data = await Task.Run(
+                        () => client.ReadHoldingRegisters<ushort>(unitIdentifier, (ushort)offset, 1).ToArray(),
+                        ct).ConfigureAwait(false);
+
+                    if (data.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    discovered.Add(new TagDefinition
+                    {
+                        TagId = $"HR{reg}",
+                        Name = $"Holding Register {reg}",
+                        Description = "Modbus TCP holding register (okuma ile doğrulandı)",
+                        Address = $"{reg}",
+                        Unit = "",
+                        Enabled = true,
+                        DataType = "uint16",
+                        Protocol = AdapterTypeKey.Modbus,
+                        AdapterInstance = AdapterTypeKey.Instances.Modbus
+                    });
+
+                    _progress.TagsDiscovered = discovered.Count;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Cihaz bu adresi desteklemiyor (IllegalDataAddress) — atla.
                 }
             }
         }
-
-        for (int reg = startRegister; reg <= endRegister; reg++)
+        catch (OperationCanceledException)
         {
-            ct.ThrowIfCancellationRequested();
-            _progress.CurrentAddress = $"HR{reg}";
-            _progress.TotalScanned++;
-            _progress.TagsDiscovered++;
-
-            yield return new TagDefinition
-            {
-                TagId = $"HR{reg}",
-                Name = $"Holding Register {reg}",
-                Description = "Modbus TCP register",
-                Address = $"{reg}",
-                Unit = "",
-                Enabled = true
-            };
-
-            if ((reg - startRegister) % 50 == 0)
-                await Task.Delay(10, ct);
+            throw;
         }
+        catch (Exception ex)
+        {
+            _progress.Errors++;
+            _progress.ErrorMessage = $"Modbus cihazına bağlanılamadı ({host}:{port}): {ex.Message}";
+            _logger.LogError(ex, "Modbus kesif hatasi: {Host}:{Port}", host, port);
+        }
+        finally
+        {
+            try { client?.Disconnect(); } catch { /* yok say */ }
+            client?.Dispose();
+        }
+
+        if (discovered.Count == 0 && _progress.ErrorMessage is null)
+        {
+            _progress.ErrorMessage =
+                $"{host}:{port} cihazı {startRegister}-{endRegister} aralığındaki hiçbir register'a yanıt vermedi.";
+        }
+
+        return discovered;
+    }
+
+    /// <summary>"host:port" veya "host:port/başlangıç-bitiş" biçimini çözümler.</summary>
+    private static (string Host, int Port, int Start, int End) ParseModbusConnection(string connectionString)
+    {
+        var host = "127.0.0.1";
+        var port = 502;
+        var start = 40001;
+        var end = 40100;
+
+        if (!string.IsNullOrWhiteSpace(connectionString))
+        {
+            var value = connectionString.Trim();
+
+            var slash = value.IndexOf('/');
+            if (slash >= 0)
+            {
+                var range = value[(slash + 1)..].Split('-');
+                if (range.Length == 2
+                    && int.TryParse(range[0], out var parsedStart)
+                    && int.TryParse(range[1], out var parsedEnd)
+                    && parsedEnd >= parsedStart)
+                {
+                    start = parsedStart;
+                    // Tarama süresini sınırla: en fazla 500 register.
+                    end = Math.Min(parsedEnd, parsedStart + 500);
+                }
+                value = value[..slash];
+            }
+
+            var colon = value.LastIndexOf(':');
+            if (colon > 0)
+            {
+                if (int.TryParse(value[(colon + 1)..], out var parsedPort) && parsedPort is > 0 and <= 65535)
+                {
+                    port = parsedPort;
+                }
+                host = value[..colon];
+            }
+            else if (value.Length > 0)
+            {
+                host = value;
+            }
+        }
+
+        return (host, port, start, end);
     }
 
     // --- MQTT tarayici ---
 
-    private async IAsyncEnumerable<TagDefinition> ScanMqttTopicsAsync(
-        [EnumeratorCancellation] CancellationToken ct)
+    /// <summary>
+    /// MQTT keşfi: broker'a bağlanır, joker konuya (varsayılan "#") abone olur ve
+    /// kısa bir dinleme penceresi boyunca GERÇEKTEN yayınlanan konuları toplar.
+    ///
+    /// MQTT'de konu listesini sorgulayan bir protokol çağrısı yoktur; tek doğru
+    /// yöntem bir süre dinlemektir. (Önceki sürüm sabit kodlanmış örnek konuları
+    /// keşfedilmiş gibi döndürüyordu.)
+    /// connectionString biçimi: "host:port" veya "host:port/topic-filtresi".
+    /// </summary>
+    private async Task<List<TagDefinition>> ScanMqttTopicsAsync(
+        string connectionString,
+        CancellationToken ct)
     {
-        var registered = _registry.Get("mqtt");
-        if (registered?.Configuration?.Tags is { Count: > 0 } tags)
+        var (host, port, topicFilter) = ParseMqttConnection(connectionString);
+        var observed = new Dictionary<string, double?>(StringComparer.Ordinal);
+
+        _logger.LogInformation(
+            "MQTT kesif: {Host}:{Port} uzerinde '{Filter}' dinleniyor ({Seconds}sn).",
+            host, port, topicFilter, MqttListenSeconds);
+
+        IMqttClient? client = null;
+        try
         {
-            foreach (var tag in tags)
+            client = new MqttFactory().CreateMqttClient();
+
+            client.ApplicationMessageReceivedAsync += args =>
             {
-                if (ct.IsCancellationRequested) yield break;
-                _progress.TotalScanned++;
-                _progress.TagsDiscovered++;
-                _progress.CurrentAddress = tag.TagId;
-                yield return tag;
-            }
-            yield break;
-        }
+                var topic = args.ApplicationMessage.Topic;
+                if (!string.IsNullOrEmpty(topic))
+                {
+                    var payload = args.ApplicationMessage.ConvertPayloadToString();
+                    observed[topic] =
+                        double.TryParse(payload, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+                            ? v
+                            : null;
 
-        var sampleTopics = new[] {
-            ("plant/line1/temperature", "Line 1 Temperature", "°C"),
-            ("plant/line1/pressure", "Line 1 Pressure", "bar"),
-            ("plant/line1/flow", "Line 1 Flow Rate", "L/min"),
-            ("plant/line1/state", "Line 1 Machine State", ""),
-            ("plant/energy/power", "Total Power", "kW"),
-        };
+                    _progress.CurrentAddress = topic;
+                    _progress.TotalScanned = observed.Count;
+                    _progress.TagsDiscovered = observed.Count;
+                }
 
-        foreach (var (topic, name, unit) in sampleTopics)
-        {
-            if (ct.IsCancellationRequested) yield break;
-            _progress.TotalScanned++;
-            _progress.TagsDiscovered++;
-            _progress.CurrentAddress = topic;
-
-            yield return new TagDefinition
-            {
-                TagId = topic,
-                Name = name,
-                Description = "MQTT Topic",
-                Address = topic,
-                Unit = unit,
-                Enabled = true
+                return Task.CompletedTask;
             };
 
-            await Task.Delay(5, ct);
+            var options = new MqttClientOptionsBuilder()
+                .WithTcpServer(host, port)
+                .WithClientId($"edge-discovery-{Guid.NewGuid():N}")
+                .WithCleanSession()
+                .Build();
+
+            await client.ConnectAsync(options, ct).ConfigureAwait(false);
+            await client.SubscribeAsync(topicFilter, MqttQualityOfServiceLevel.AtMostOnce, ct)
+                .ConfigureAwait(false);
+
+            // Retained mesajlar hemen gelir; periyodik yayınları yakalamak için bekle.
+            await Task.Delay(TimeSpan.FromSeconds(MqttListenSeconds), ct).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _progress.Errors++;
+            _progress.ErrorMessage =
+                $"MQTT broker'a bağlanılamadı ({host}:{port}): {ex.Message}";
+            _logger.LogError(ex, "MQTT kesif hatasi: {Host}:{Port}", host, port);
+        }
+        finally
+        {
+            if (client is not null)
+            {
+                try { await client.DisconnectAsync(cancellationToken: CancellationToken.None); }
+                catch { /* yok say */ }
+                client.Dispose();
+            }
+        }
+
+        if (observed.Count == 0 && _progress.ErrorMessage is null)
+        {
+            _progress.ErrorMessage =
+                $"'{topicFilter}' filtresinde {MqttListenSeconds} saniye boyunca hiç mesaj yayınlanmadı. " +
+                "Cihazların veri gönderdiğinden emin olun veya dinleme filtresini genişletin.";
+        }
+
+        return observed
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => new TagDefinition
+            {
+                TagId = kv.Key,
+                Name = kv.Key.Split('/').LastOrDefault() ?? kv.Key,
+                Description = "MQTT konusu (canlı dinleme ile keşfedildi)",
+                Address = kv.Key,
+                Unit = "",
+                Enabled = true,
+                DataType = kv.Value is not null ? "double" : "string",
+                Protocol = AdapterTypeKey.Mqtt,
+                AdapterInstance = AdapterTypeKey.Instances.Mqtt
+            })
+            .ToList();
+    }
+
+    /// <summary>"host:port" veya "host:port/filtre" biçimini çözümler.</summary>
+    private static (string Host, int Port, string TopicFilter) ParseMqttConnection(string connectionString)
+    {
+        var host = "mosquitto";
+        var port = 1883;
+        var filter = "#";
+
+        if (!string.IsNullOrWhiteSpace(connectionString))
+        {
+            var value = connectionString.Trim();
+
+            var slash = value.IndexOf('/');
+            if (slash >= 0)
+            {
+                var candidate = value[(slash + 1)..];
+                if (!string.IsNullOrWhiteSpace(candidate))
+                {
+                    filter = candidate;
+                }
+                value = value[..slash];
+            }
+
+            var colon = value.LastIndexOf(':');
+            if (colon > 0)
+            {
+                if (int.TryParse(value[(colon + 1)..], out var parsedPort) && parsedPort is > 0 and <= 65535)
+                {
+                    port = parsedPort;
+                }
+                host = value[..colon];
+            }
+            else if (value.Length > 0)
+            {
+                host = value;
+            }
+        }
+
+        return (host, port, filter);
     }
 
     // --- OPC UA tarayici (gercek sunucuya baglanir) ---
@@ -280,14 +496,18 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                 _progress.CurrentAddress = tag.Address ?? tag.TagId;
                 result.Add(tag);
             }
+
+            // Keşfedilen düğümlerin gerçek veri tiplerini tek toplu okuma ile doldur.
+            ResolveDataTypes(session, result);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "OPC UA kesif hatasi: {Endpoint}", endpointUrl);
+            _progress.Errors++;
             _progress.ErrorMessage = ex.Message;
 
             // Fallback: kayitli adaptor etiketlerini dondur
-            var registered = _registry.Get("opcua");
+            var registered = _registry.GetByType(AdapterTypeKey.OpcUa);
             if (registered?.Configuration?.Tags is { Count: > 0 } tags)
             {
                 foreach (var tag in tags)
@@ -352,13 +572,13 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                 ApplicationCertificate = new CertificateIdentifier
                 {
                     StoreType = CertificateStoreType.Directory,
-                    StorePath = "/data/certificates/discovery/own",
+                    StorePath = Path.Combine(GatewayPaths.CertificatesDirectory, "discovery", "own"),
                     SubjectName = "CN=EdgeGateway-Discovery,O=EdgeGateway,C=DE"
                 },
                 TrustedPeerCertificates = new CertificateTrustList
                 {
                     StoreType = CertificateStoreType.Directory,
-                    StorePath = "/data/certificates/discovery/trusted"
+                    StorePath = Path.Combine(GatewayPaths.CertificatesDirectory, "discovery", "trusted")
                 },
                 AutoAcceptUntrustedCertificates = true
             },
@@ -381,7 +601,10 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
         var nodesToBrowse = new Queue<NodeId>();
         nodesToBrowse.Enqueue(startNodeId);
 
-        var visited = new HashSet<NodeId>();
+        // OPC UA sunucusunun kendi teşhis ağacı (Server klasörü) yüzlerce değişken
+        // içerir ve süreç etiketi değildir. Atlanmazsa node bütçesinin yarısından
+        // fazlasını yiyip gerçek PLC etiketlerinin bulunmasını engeller.
+        var visited = new HashSet<NodeId> { ObjectIds.Server };
         int totalBrowsed = 0;
 
         while (nodesToBrowse.Count > 0 && totalBrowsed < maxNodes)
@@ -444,7 +667,11 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                         Description = $"OPC UA Variable — {reference.BrowseName?.Name ?? nodeIdStr}",
                         Address = nodeIdStr,
                         Unit = "",
-                        Enabled = true
+                        Enabled = true,
+                        // Bu iki alan, içe aktarım sonrası etiketin OPC UA adaptörüne
+                        // bağlanmasını sağlar (AdapterTagSynchronizer eşleştirmesi).
+                        Protocol = AdapterTypeKey.OpcUa,
+                        AdapterInstance = AdapterTypeKey.Instances.OpcUa
                     };
                 }
                 else if (reference.NodeClass == NodeClass.Object)
@@ -456,6 +683,91 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
             await Task.Delay(2, ct);
         }
     }
+
+    /// <summary>
+    /// Keşfedilen düğümlerin Value niteliğini tek bir toplu Read çağrısıyla okur ve
+    /// her etiketin <see cref="TagDefinition.DataType"/> alanını gerçek CLR tipine göre
+    /// doldurur. Okuma başarısız olursa etiketler varsayılan tiple kalır.
+    /// </summary>
+    private void ResolveDataTypes(Session session, List<TagDefinition> tags)
+    {
+        if (tags.Count == 0) return;
+
+        // Sunucular Read için işlem sınırı uygular (MaxNodesPerRead, tipik 1000'in
+        // altında). Tek seferde 500 düğüm istemek BadTooManyOperations ile
+        // reddedilebildiğinden okuma parçalara bölünür.
+        const int chunkSize = 100;
+        var resolved = 0;
+
+        for (var offset = 0; offset < tags.Count; offset += chunkSize)
+        {
+            var chunk = tags.GetRange(offset, Math.Min(chunkSize, tags.Count - offset));
+
+            try
+            {
+                // NodeId.Parse: "ns=4;i=6249" biçimini DOĞRU çözer. new NodeId(string)
+                // ise metni namespace 0'da bir String identifier sanar ve okuma başarısız olur.
+                var readIds = new ReadValueIdCollection(chunk.Select(tag => new ReadValueId
+                {
+                    NodeId = NodeId.Parse(tag.Address),
+                    AttributeId = Attributes.Value
+                }));
+
+                session.Read(
+                    null,
+                    0,
+                    TimestampsToReturn.Neither,
+                    readIds,
+                    out var values,
+                    out _);
+
+                if (values is null) continue;
+
+                for (var i = 0; i < chunk.Count && i < values.Count; i++)
+                {
+                    var dataValue = values[i];
+                    if (dataValue is null || StatusCode.IsBad(dataValue.StatusCode)) continue;
+
+                    var value = dataValue.Value;
+                    if (value is not null)
+                    {
+                        chunk[i].DataType = MapClrTypeToDataType(value);
+                        resolved++;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                // Veri tipi çözümlemesi en iyi çaba (best-effort) işlemidir; keşfi bozmaz.
+                _logger.LogWarning(ex,
+                    "OPC UA kesif: {Offset}-{End} araligindaki veri tipleri cozumlenemedi.",
+                    offset, offset + chunk.Count);
+            }
+        }
+
+        _logger.LogInformation(
+            "OPC UA kesif: {Resolved}/{Total} etiketin veri tipi sunucudan cozumlendi.",
+            resolved, tags.Count);
+    }
+
+    /// <summary>OPC UA'dan okunan CLR değerini ağ geçidi veri tipi adına çevirir.</summary>
+    private static string MapClrTypeToDataType(object value) => value switch
+    {
+        double => "double",
+        float => "float",
+        short => "int16",
+        ushort => "uint16",
+        int => "int32",
+        uint => "uint32",
+        long => "int64",
+        ulong => "uint64",
+        byte => "byte",
+        sbyte => "sbyte",
+        bool => "bool",
+        string => "string",
+        DateTime => "datetime",
+        _ => "float"
+    };
 
     // --- Yardımcı endpoint seçimi (OpcUaAdapter ile aynı strateji) ---
 
@@ -535,19 +847,63 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
         ITagRepository repository,
         CancellationToken ct = default)
     {
-        int imported = 0;
-        foreach (var tag in tags)
+        var toImport = tags as IReadOnlyList<TagDefinition> ?? tags.ToList();
+        if (toImport.Count == 0)
         {
-            try
+            return 0;
+        }
+
+        // Eksik protokol meta verisini tamamla: UI'dan gelen etiketlerde bu alanlar
+        // boş olabilir; boş kalırsa etiket hiçbir adaptöre bağlanmaz.
+        foreach (var tag in toImport)
+        {
+            if (string.IsNullOrWhiteSpace(tag.Address) && !string.IsNullOrWhiteSpace(tag.TagId))
             {
-                await repository.AddAsync(tag, ct);
-                imported++;
+                tag.Address = tag.TagId;
             }
-            catch
+
+            if (string.IsNullOrWhiteSpace(tag.Protocol) && LooksLikeOpcUaNodeId(tag.Address))
             {
-                _progress.Errors++;
+                tag.Protocol = AdapterTypeKey.OpcUa;
+            }
+
+            if (string.IsNullOrWhiteSpace(tag.AdapterInstance))
+            {
+                tag.AdapterInstance = AdapterTypeKey.Normalize(tag.Protocol) switch
+                {
+                    AdapterTypeKey.OpcUa => AdapterTypeKey.Instances.OpcUa,
+                    AdapterTypeKey.Modbus => AdapterTypeKey.Instances.Modbus,
+                    AdapterTypeKey.Mqtt => AdapterTypeKey.Instances.Mqtt,
+                    _ => tag.AdapterInstance
+                };
             }
         }
-        return imported;
+
+        try
+        {
+            // Tek transaction içinde upsert: aynı etiketin yeniden içe aktarılması
+            // hata vermez, mevcut kaydı günceller.
+            var imported = await repository.BulkUpsertAsync(toImport, ct);
+            _logger.LogInformation("{Count} etiket içe aktarıldı (upsert).", imported);
+            return imported;
+        }
+        catch (Exception ex)
+        {
+            _progress.Errors++;
+            _progress.ErrorMessage = ex.Message;
+            _logger.LogError(ex, "Etiket içe aktarımı başarısız ({Count} etiket).", toImport.Count);
+            return 0;
+        }
+    }
+
+    /// <summary>"ns=3;s=FastUInt1" / "i=2258" biçimli bir OPC UA NodeId mi?</summary>
+    private static bool LooksLikeOpcUaNodeId(string? address)
+    {
+        if (string.IsNullOrWhiteSpace(address)) return false;
+        return address.StartsWith("ns=", StringComparison.OrdinalIgnoreCase)
+            || address.StartsWith("i=", StringComparison.OrdinalIgnoreCase)
+            || address.StartsWith("s=", StringComparison.OrdinalIgnoreCase)
+            || address.StartsWith("g=", StringComparison.OrdinalIgnoreCase)
+            || address.StartsWith("b=", StringComparison.OrdinalIgnoreCase);
     }
 }

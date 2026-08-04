@@ -14,7 +14,7 @@ public static class RuntimeConfigStore
     public static string ResolvePath()
     {
         var env = Environment.GetEnvironmentVariable("EDGE_CONFIG_PATH");
-        return string.IsNullOrWhiteSpace(env) ? "/data/config.json" : env;
+        return string.IsNullOrWhiteSpace(env) ? GatewayPaths.DefaultConfigFile : env;
     }
 
     /// <summary>Yapılandırmayı dosyadan okur; dosya yoksa veya bozuksa varsayılana döner.</summary>

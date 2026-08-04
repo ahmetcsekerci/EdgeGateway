@@ -38,4 +38,41 @@ public sealed class GatewayStatus
 
     /// <summary>Son senkronizasyonun başarılı olup olmadığı.</summary>
     public bool LastSyncSuccess { get; set; }
+
+    /// <summary>Ağ geçidinin ayakta kalma süresi (ISO-8601 süre biçimi, örn. "01:23:45").</summary>
+    public string Uptime { get; set; } = "00:00:00";
+
+    /// <summary>Veri hattının saniyede işlediği değer sayısı (kayan pencere ortalaması).</summary>
+    public double IngestRate { get; set; }
+
+    /// <summary>Kayıtlı her protokol adaptörünün canlı sağlık durumu.</summary>
+    public List<AdapterStatus> AdapterHealths { get; set; } = new();
+}
+
+/// <summary>
+/// Tek bir protokol adaptörünün izleme görünümü. Yönetim panosundaki
+/// "Adapter Health" tablosunu besler.
+/// </summary>
+public sealed class AdapterStatus
+{
+    /// <summary>Adaptörün benzersiz örnek adı (örn. "opcua-primary").</summary>
+    public string InstanceName { get; set; } = string.Empty;
+
+    /// <summary>Adaptör tipi (örn. "OpcUa", "MqttTest").</summary>
+    public string AdapterType { get; set; } = string.Empty;
+
+    /// <summary>Sağlık durumu: Stopped / Healthy / Degraded / Faulted.</summary>
+    public string Health { get; set; } = "Stopped";
+
+    /// <summary>Son başarılı okuma zaman damgası (UTC), hiç okunmadıysa null.</summary>
+    public DateTime? LastSuccessfulRead { get; set; }
+
+    /// <summary>Toplam başarılı okuma sayısı.</summary>
+    public long SuccessfulReadCount { get; set; }
+
+    /// <summary>Toplam başarısız okuma sayısı.</summary>
+    public long FailedReadCount { get; set; }
+
+    /// <summary>Bu adaptöre atanmış (abone olunan) etiket sayısı.</summary>
+    public int SubscribedTags { get; set; }
 }

@@ -1,27 +1,23 @@
 {
   "Files": [
     {
-      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/assets/index-BeMDekFw.js",
-      "PackagePath": "staticwebassets/assets/index-BeMDekFw.js"
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/assets/index-Cquv0gly.js",
+      "PackagePath": "staticwebassets/assets/index-Cquv0gly.js"
     },
     {
-      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/assets/index-BeMDekFw.js.map",
-      "PackagePath": "staticwebassets/assets/index-BeMDekFw.js.map"
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/assets/index-DdWCTLo7.css",
+      "PackagePath": "staticwebassets/assets/index-DdWCTLo7.css"
     },
     {
-      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/assets/index-_bySl0BX.css",
-      "PackagePath": "staticwebassets/assets/index-_bySl0BX.css"
-    },
-    {
-      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/favicon.svg",
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/favicon.svg",
       "PackagePath": "staticwebassets/favicon.svg"
     },
     {
-      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/icons.svg",
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/icons.svg",
       "PackagePath": "staticwebassets/icons.svg"
     },
     {
-      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/src/EdgeGateway.Host/wwwroot/index.html",
+      "Id": "/Users/ahmetsekerci/Projects/EdgeGateway/.claude/worktrees/iiot-gateway-production-363d0c/src/EdgeGateway.Host/wwwroot/index.html",
       "PackagePath": "staticwebassets/index.html"
     },
     {

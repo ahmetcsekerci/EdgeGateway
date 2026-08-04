@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Api;
 using Microsoft.Extensions.Logging;
 
 namespace EdgeGateway.Host.Workers;
@@ -15,15 +16,30 @@ public sealed class IngestionWorker : BackgroundService
     private const int ChannelCapacity = 5000;
     private const int BatchCapacity = 500;
 
+    /// <summary>
+    /// Yığın dolmasa bile en geç bu sürede SQLite'a yazılır. Veri kaybı penceresini
+    /// sınırlar (çökme durumunda en fazla bu süre kadar veri kaybedilir).
+    /// </summary>
+    private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(5);
+
     private readonly Channel<TagValue> _channel;
     private readonly ITagFilter _tagFilter;
     private readonly ISqliteBatchWriter _batchWriter;
     private readonly IAlarmEngine _alarmEngine;
+    private readonly TelemetryBroadcaster _broadcaster;
     private readonly ILogger<IngestionWorker> _logger;
 
     // İzleme ve canlı görünüm için her etiketin son bilinen değeri.
     private readonly Dictionary<string, TagValue> _lastKnownValues = new();
     private readonly object _lastKnownLock = new();
+
+    // Alım hızı (ingest rate) ölçümü — kayan pencere.
+    private const double RateWindowSeconds = 5.0;
+    private readonly object _rateLock = new();
+    private long _totalProcessed;
+    private long _rateWindowCount;
+    private DateTime _rateWindowStart = DateTime.UtcNow;
+    private double _lastRate;
 
     /// <summary>Adaptörlerin veri yazabilmesi için dışarıya açık kanal yazıcısı.</summary>
     public ChannelWriter<TagValue> Writer => _channel.Writer;
@@ -33,6 +49,32 @@ public sealed class IngestionWorker : BackgroundService
 
     /// <summary>İzleme için kanal kapasitesi.</summary>
     public int Capacity => ChannelCapacity;
+
+    /// <summary>Ağ geçidi açıldığından bu yana işlenen toplam değer sayısı.</summary>
+    public long TotalProcessed => Interlocked.Read(ref _totalProcessed);
+
+    /// <summary>
+    /// Saniyede işlenen değer sayısı. Kayan pencere (varsayılan 5sn) üzerinden
+    /// hesaplanır; pencere dolmadan sorgulanırsa son hesaplanan değer döner.
+    /// </summary>
+    public double IngestRatePerSecond
+    {
+        get
+        {
+            lock (_rateLock)
+            {
+                var elapsed = (DateTime.UtcNow - _rateWindowStart).TotalSeconds;
+                if (elapsed >= RateWindowSeconds)
+                {
+                    _lastRate = _rateWindowCount / elapsed;
+                    _rateWindowCount = 0;
+                    _rateWindowStart = DateTime.UtcNow;
+                }
+
+                return Math.Round(_lastRate, 2);
+            }
+        }
+    }
 
     /// <summary>İzleme için her etiketin son bilinen değerlerinin anlık kopyası.</summary>
     public IReadOnlyList<TagValue> GetLastKnownValues()
@@ -49,16 +91,19 @@ public sealed class IngestionWorker : BackgroundService
     /// <param name="tagFilter">Deadband vb. filtreleme sözleşmesi.</param>
     /// <param name="batchWriter">Toplu SQLite yazıcısı.</param>
     /// <param name="alarmEngine">Alarm kural değerlendirme motoru.</param>
+    /// <param name="broadcaster">Canlı değerleri SignalR'a yayınlayan servis.</param>
     /// <param name="logger">Günlükçü.</param>
     public IngestionWorker(
         ITagFilter tagFilter,
         ISqliteBatchWriter batchWriter,
         IAlarmEngine alarmEngine,
+        TelemetryBroadcaster broadcaster,
         ILogger<IngestionWorker> logger)
     {
         _tagFilter = tagFilter;
         _batchWriter = batchWriter;
         _alarmEngine = alarmEngine;
+        _broadcaster = broadcaster;
         _logger = logger;
 
         _channel = Channel.CreateBounded<TagValue>(new BoundedChannelOptions(ChannelCapacity)
@@ -83,29 +128,82 @@ public sealed class IngestionWorker : BackgroundService
 
         _logger.LogInformation("IngestionWorker başlatıldı. Kanal kapasitesi: {Capacity}", ChannelCapacity);
 
+        // Yığın; ya BatchCapacity dolunca ya da FlushInterval geçince yazılır.
+        // ZAMAN TABANLI FLUSH KRİTİKTİR: yalnızca boyut tetikleyicisi varken az
+        // sayıda etiketli kurulumlarda (örn. 9 etiket @ 500ms) 500 kayda ulaşmak
+        // dakikalar sürüyor ve o süre boyunca veri yalnızca bellekte kalıyordu —
+        // çökme/yeniden başlatma durumunda tamamen kayboluyordu.
+        var lastFlush = DateTime.UtcNow;
+
         try
         {
-            await foreach (var tagValue in _channel.Reader.ReadAllAsync(stoppingToken))
+            while (!stoppingToken.IsCancellationRequested)
             {
+                // Veri bekle; ancak flush zamanı geldiğinde uyanmak için zaman aşımı koy.
+                using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                waitCts.CancelAfter(FlushInterval);
+
+                bool channelOpen = true;
                 try
                 {
-                    var processed = ProcessValue(tagValue, _lastKnownValues, batch);
-                    if (processed)
+                    channelOpen = await _channel.Reader.WaitToReadAsync(waitCts.Token);
+                }
+                catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+                {
+                    // Flush zaman aşımı — veri yok, aşağıda süre kontrolü yapılır.
+                }
+
+                if (!channelOpen)
+                {
+                    break; // Kanal tamamlandı.
+                }
+
+                // Kuyruktaki tüm hazır değerleri işle (senkron drenaj).
+                while (_channel.Reader.TryRead(out var tagValue))
+                {
+                    try
                     {
-                        // Alarm kurallarını değerlendir (fire-and-forget değil, await ediyoruz).
+                        if (!ProcessValue(tagValue, _lastKnownValues, batch))
+                        {
+                            continue;
+                        }
+
+                        // Canlı görünüm için SignalR yayın kuyruğuna ekle (non-blocking).
+                        _broadcaster.Enqueue(tagValue);
+
+                        // Alarm kurallarını değerlendir.
                         await _alarmEngine.EvaluateAsync(tagValue, stoppingToken);
 
                         if (batch.Count >= BatchCapacity)
                         {
                             await FlushBatchAsync(batch, stoppingToken);
-                            // Yazma sonrası yeni liste oluştur (dolu olan artık kullanılmıyor).
                             batch = new List<SensorRecord>(BatchCapacity);
+                            lastFlush = DateTime.UtcNow;
                         }
                     }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex,
+                            "IngestionWorker değer işlerken beklenmeyen hata oluştu. TagId: {TagId}", tagValue.TagId);
+                    }
                 }
-                catch (Exception ex)
+
+                // Zaman tabanlı flush.
+                if (batch.Count > 0 && DateTime.UtcNow - lastFlush >= FlushInterval)
                 {
-                    _logger.LogError(ex, "IngestionWorker değer işlerken beklenmeyen hata oluştu. TagId: {TagId}", tagValue.TagId);
+                    try
+                    {
+                        await FlushBatchAsync(batch, stoppingToken);
+                        batch = new List<SensorRecord>(BatchCapacity);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Zamanlı toplu yazma başarısız; kayıtlar bir sonraki denemede yazılacak.");
+                    }
+                    finally
+                    {
+                        lastFlush = DateTime.UtcNow;
+                    }
                 }
             }
         }
@@ -151,6 +249,13 @@ public sealed class IngestionWorker : BackgroundService
         lock (_lastKnownLock)
         {
             _lastKnownValues[current.TagId] = current;
+        }
+
+        // Alım hızı sayaçları.
+        Interlocked.Increment(ref _totalProcessed);
+        lock (_rateLock)
+        {
+            _rateWindowCount++;
         }
 
         batch.Add(new SensorRecord
