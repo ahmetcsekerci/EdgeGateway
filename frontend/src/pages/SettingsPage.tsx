@@ -21,6 +21,7 @@ import {
   Loader2,
   Database,
 } from "lucide-react";
+import SmtpSettingsCard from "@/components/SmtpSettingsCard";
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B";
@@ -363,6 +364,9 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
+
+      {/* SMTP bildirim yapılandırması (SCADA alarm e-postaları). */}
+      <SmtpSettingsCard />
     </div>
   );
 }

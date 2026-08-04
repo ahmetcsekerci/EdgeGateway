@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Config;
+using EdgeGateway.Host.Scada;
 
 namespace EdgeGateway.Host.Api;
 
@@ -72,6 +73,20 @@ namespace EdgeGateway.Host.Api;
 // --- Canlı telemetri (SignalR) ---
 [JsonSerializable(typeof(TagValueDto))]
 [JsonSerializable(typeof(List<TagValueDto>))]
+
+// --- SCADA / HMI ---
+[JsonSerializable(typeof(ScadaLayout))]
+[JsonSerializable(typeof(List<ScadaLayout>))]
+[JsonSerializable(typeof(ScadaAlarmRule))]
+[JsonSerializable(typeof(List<ScadaAlarmRule>))]
+[JsonSerializable(typeof(ScadaAlarmEvent))]
+[JsonSerializable(typeof(List<ScadaAlarmEvent>))]
+[JsonSerializable(typeof(AckRequest))]
+[JsonSerializable(typeof(AckAllResponse))]
+[JsonSerializable(typeof(SmtpSettingsDto))]
+[JsonSerializable(typeof(EdgeGateway.Host.Scada.SmtpSendResult))]
+[JsonSerializable(typeof(EdgeGateway.Host.Scada.TrendSeries))]
+[JsonSerializable(typeof(EdgeGateway.Host.Scada.TrendResponse))]
 
 // --- Genel ---
 [JsonSerializable(typeof(HealthResponse))]

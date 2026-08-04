@@ -7,6 +7,7 @@ using EdgeGateway.Core.Filters;
 using EdgeGateway.Host.Adapters;
 using EdgeGateway.Host.Alarm;
 using EdgeGateway.Host.Kpi;
+using EdgeGateway.Host.Scada;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Config;
 using EdgeGateway.Host.Workers;
@@ -14,6 +15,7 @@ using EdgeGateway.Infrastructure.Retention;
 using EdgeGateway.Infrastructure.Sqlite;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -221,6 +223,15 @@ try
     // --- Alarm motoru (SignalR broadcast destekli) ---
     builder.Services.AddSingleton<IAlarmEngine, AlarmEngine>();
 
+    // --- SCADA/HMI katmanı: düzenler, alarm kuralları/olayları, SMTP, geçmiş ---
+    builder.Services.AddSingleton<IScadaLayoutRepository, SqliteScadaLayoutRepository>();
+    builder.Services.AddSingleton<IScadaAlarmRepository, SqliteScadaAlarmRepository>();
+    builder.Services.AddSingleton<ISmtpSettingsRepository, SqliteSmtpSettingsRepository>();
+    builder.Services.AddSingleton<SmtpNotificationService>();
+    builder.Services.AddSingleton<AlarmEvaluatorService>();
+    builder.Services.AddSingleton<HistoryQueryService>();
+    builder.Services.AddHostedService<AlarmEvaluatorBootstrap>();
+
     // --- KPI / Executive Dashboard motorları ---
     builder.Services.AddSingleton<IOeeEngine, OeeEngine>();
     builder.Services.AddSingleton<IEnergyEngine, EnergyEngine>();
@@ -323,6 +334,7 @@ try
 
     // --- Yönetim/izleme API uç noktaları ---
     app.MapEdgeGatewayApi();
+    app.MapScadaApi();
     app.MapBackupEndpoints();
 
     // --- Prometheus metrik endpoint'i ---
@@ -332,7 +344,38 @@ try
     app.MapHub<EdgeHub>("/hubs/edge");
 
     // --- React SPA geri dönüş (history API) ---
-    app.MapFallbackToFile("index.html");
+    // ÖNEMLİ: Yalnızca UI rotaları index.html'e düşmelidir. Koşulsuz bir
+    // MapFallbackToFile, eşleşmeyen /api/... GET isteklerine de 200 + HTML
+    // döndürür; bu, gerçek 404'leri gizler ve istemci tarafında "JSON yerine
+    // HTML geldi" hatalarına yol açar. API ve hub yolları hariç tutulur.
+    app.MapFallback(async context =>
+    {
+        var path = context.Request.Path;
+
+        if (path.StartsWithSegments("/api") ||
+            path.StartsWithSegments("/hubs") ||
+            path.StartsWithSegments("/metrics") ||
+            path.StartsWithSegments("/health") ||
+            path.StartsWithSegments("/ready"))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync(
+                $"{{\"error\":\"Endpoint bulunamadı: {path}\"}}");
+            return;
+        }
+
+        // SPA rotası: index.html döndür (React Router istemcide çözer).
+        var indexPath = Path.Combine(app.Environment.WebRootPath ?? "wwwroot", "index.html");
+        if (!File.Exists(indexPath))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        context.Response.ContentType = "text/html; charset=utf-8";
+        await context.Response.SendFileAsync(indexPath);
+    });
 
     // --- Başlangıçta şemayı (migration) uygula ---
     using (var scope = app.Services.CreateScope())

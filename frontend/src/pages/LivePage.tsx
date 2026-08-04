@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { useEdgeSignalR } from "@/hooks/useEdgeSignalR";
+import { useTelemetryConnected } from "@/telemetry/useTelemetry";
+import { telemetryStore } from "@/telemetry/TelemetryStore";
 import { getTagSnapshots } from "@/api/client";
 import type { TagValue, TagSnapshot } from "@/api/types";
 import { qualityLabel } from "@/api/types";
@@ -29,7 +30,10 @@ export default function LivePage() {
     });
   }, []);
 
-  const { connected, reconnecting } = useEdgeSignalR(onTagValue);
+  // Paylaşılan telemetri deposuna abone ol (AppLayout tek bağlantıyı yönetir).
+  useEffect(() => telemetryStore.subscribeAll(onTagValue), [onTagValue]);
+  const connected = useTelemetryConnected();
+  const reconnecting = false;
 
   // Fetch initial snapshots
   useEffect(() => {
