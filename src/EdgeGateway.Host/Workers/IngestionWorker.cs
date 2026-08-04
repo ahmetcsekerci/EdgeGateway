@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Api;
+using EdgeGateway.Host.Scada;
 using Microsoft.Extensions.Logging;
 
 namespace EdgeGateway.Host.Workers;
@@ -26,6 +27,7 @@ public sealed class IngestionWorker : BackgroundService
     private readonly ITagFilter _tagFilter;
     private readonly ISqliteBatchWriter _batchWriter;
     private readonly IAlarmEngine _alarmEngine;
+    private readonly AlarmEvaluatorService _scadaAlarms;
     private readonly TelemetryBroadcaster _broadcaster;
     private readonly ILogger<IngestionWorker> _logger;
 
@@ -90,19 +92,22 @@ public sealed class IngestionWorker : BackgroundService
     /// </summary>
     /// <param name="tagFilter">Deadband vb. filtreleme sözleşmesi.</param>
     /// <param name="batchWriter">Toplu SQLite yazıcısı.</param>
-    /// <param name="alarmEngine">Alarm kural değerlendirme motoru.</param>
+    /// <param name="alarmEngine">Alarm kural değerlendirme motoru (eski).</param>
+    /// <param name="scadaAlarms">SCADA alarm değerlendirme motoru.</param>
     /// <param name="broadcaster">Canlı değerleri SignalR'a yayınlayan servis.</param>
     /// <param name="logger">Günlükçü.</param>
     public IngestionWorker(
         ITagFilter tagFilter,
         ISqliteBatchWriter batchWriter,
         IAlarmEngine alarmEngine,
+        AlarmEvaluatorService scadaAlarms,
         TelemetryBroadcaster broadcaster,
         ILogger<IngestionWorker> logger)
     {
         _tagFilter = tagFilter;
         _batchWriter = batchWriter;
         _alarmEngine = alarmEngine;
+        _scadaAlarms = scadaAlarms;
         _broadcaster = broadcaster;
         _logger = logger;
 
@@ -171,7 +176,10 @@ public sealed class IngestionWorker : BackgroundService
                         // Canlı görünüm için SignalR yayın kuyruğuna ekle (non-blocking).
                         _broadcaster.Enqueue(tagValue);
 
-                        // Alarm kurallarını değerlendir.
+                        // SCADA alarm kuralları (HighHigh/High/Low/LowLow/DigitalMatch).
+                        await _scadaAlarms.EvaluateAsync(tagValue, stoppingToken);
+
+                        // Eski alarm motoru (geriye dönük uyumluluk).
                         await _alarmEngine.EvaluateAsync(tagValue, stoppingToken);
 
                         if (batch.Count >= BatchCapacity)

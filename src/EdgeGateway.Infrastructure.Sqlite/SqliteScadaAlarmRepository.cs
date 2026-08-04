@@ -1,0 +1,378 @@
+using System.Globalization;
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Core.Models;
+using Microsoft.Data.Sqlite;
+
+namespace EdgeGateway.Infrastructure.Sqlite;
+
+/// <summary>
+/// <c>alarm_rules</c> ve <c>alarm_events</c> tabloları üzerinde SCADA alarm
+/// kalıcılığı. Ham ADO.NET kullanılır (AOT güvenli, TEXT zaman damgaları elle çözülür).
+/// </summary>
+public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
+{
+    private const string RuleColumns =
+        "id, tag_id, name, severity, alarm_type, threshold_value, deadband, " +
+        "is_enabled, notify_email, created_at, updated_at";
+
+    private const string EventColumns =
+        "id, rule_id, tag_id, rule_name, severity, alarm_type, state, " +
+        "value_at_trigger, threshold_value, triggered_at, cleared_at, acknowledged_at, acknowledged_by";
+
+    private readonly ISqliteConnectionFactory _db;
+
+    public SqliteScadaAlarmRepository(ISqliteConnectionFactory db) => _db = db;
+
+    // =============================== Kurallar ===============================
+
+    /// <inheritdoc />
+    public Task<List<ScadaAlarmRule>> GetRulesAsync(CancellationToken ct = default) =>
+        QueryRulesAsync($"SELECT {RuleColumns} FROM alarm_rules ORDER BY tag_id, alarm_type", ct);
+
+    /// <inheritdoc />
+    public Task<List<ScadaAlarmRule>> GetEnabledRulesAsync(CancellationToken ct = default) =>
+        QueryRulesAsync($"SELECT {RuleColumns} FROM alarm_rules WHERE is_enabled = 1", ct);
+
+    private async Task<List<ScadaAlarmRule>> QueryRulesAsync(string sql, CancellationToken ct)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+
+        var rules = new List<ScadaAlarmRule>();
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            rules.Add(MapRule(reader));
+        }
+        return rules;
+    }
+
+    /// <inheritdoc />
+    public async Task<ScadaAlarmRule?> GetRuleByIdAsync(string id, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT {RuleColumns} FROM alarm_rules WHERE id = @Id";
+        cmd.Parameters.AddWithValue("@Id", id);
+
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? MapRule(reader) : null;
+    }
+
+    /// <inheritdoc />
+    public async Task<ScadaAlarmRule> SaveRuleAsync(ScadaAlarmRule rule, CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (string.IsNullOrWhiteSpace(rule.Id))
+        {
+            rule.Id = Guid.NewGuid().ToString("N");
+            rule.CreatedAt = now;
+        }
+        else if (rule.CreatedAt == default)
+        {
+            rule.CreatedAt = now;
+        }
+        rule.UpdatedAt = now;
+
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO alarm_rules
+                (id, tag_id, name, severity, alarm_type, threshold_value, deadband,
+                 is_enabled, notify_email, created_at, updated_at)
+            VALUES
+                (@Id, @TagId, @Name, @Severity, @AlarmType, @Threshold, @Deadband,
+                 @IsEnabled, @NotifyEmail, @CreatedAt, @UpdatedAt)
+            ON CONFLICT(id) DO UPDATE SET
+                tag_id = excluded.tag_id,
+                name = excluded.name,
+                severity = excluded.severity,
+                alarm_type = excluded.alarm_type,
+                threshold_value = excluded.threshold_value,
+                deadband = excluded.deadband,
+                is_enabled = excluded.is_enabled,
+                notify_email = excluded.notify_email,
+                updated_at = excluded.updated_at
+            """;
+        cmd.Parameters.AddWithValue("@Id", rule.Id);
+        cmd.Parameters.AddWithValue("@TagId", rule.TagId);
+        cmd.Parameters.AddWithValue("@Name", rule.Name);
+        cmd.Parameters.AddWithValue("@Severity", rule.Severity);
+        cmd.Parameters.AddWithValue("@AlarmType", rule.AlarmType);
+        cmd.Parameters.AddWithValue("@Threshold", rule.ThresholdValue);
+        cmd.Parameters.AddWithValue("@Deadband", rule.Deadband);
+        cmd.Parameters.AddWithValue("@IsEnabled", rule.IsEnabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("@NotifyEmail", rule.NotifyEmail ? 1 : 0);
+        cmd.Parameters.AddWithValue("@CreatedAt", Iso(rule.CreatedAt));
+        cmd.Parameters.AddWithValue("@UpdatedAt", Iso(rule.UpdatedAt));
+
+        await cmd.ExecuteNonQueryAsync(ct);
+        return rule;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> DeleteRuleAsync(string id, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM alarm_rules WHERE id = @Id";
+        cmd.Parameters.AddWithValue("@Id", id);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    // ================================ Olaylar ================================
+
+    /// <inheritdoc />
+    public async Task<ScadaAlarmEvent?> GetOpenEventAsync(string ruleId, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {EventColumns} FROM alarm_events
+            WHERE rule_id = @RuleId AND state IN ('ActiveUnack', 'ActiveAck')
+            ORDER BY id DESC LIMIT 1
+            """;
+        cmd.Parameters.AddWithValue("@RuleId", ruleId);
+
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? MapEvent(reader) : null;
+    }
+
+    /// <inheritdoc />
+    public async Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO alarm_events
+                (rule_id, tag_id, rule_name, severity, alarm_type, state,
+                 value_at_trigger, threshold_value, triggered_at, cleared_at,
+                 acknowledged_at, acknowledged_by)
+            VALUES
+                (@RuleId, @TagId, @RuleName, @Severity, @AlarmType, @State,
+                 @ValueAtTrigger, @ThresholdValue, @TriggeredAt, @ClearedAt,
+                 @AcknowledgedAt, @AcknowledgedBy);
+            SELECT last_insert_rowid();
+            """;
+        cmd.Parameters.AddWithValue("@RuleId", evt.RuleId);
+        cmd.Parameters.AddWithValue("@TagId", evt.TagId);
+        cmd.Parameters.AddWithValue("@RuleName", evt.RuleName);
+        cmd.Parameters.AddWithValue("@Severity", evt.Severity);
+        cmd.Parameters.AddWithValue("@AlarmType", evt.AlarmType);
+        cmd.Parameters.AddWithValue("@State", evt.State);
+        cmd.Parameters.AddWithValue("@ValueAtTrigger", evt.ValueAtTrigger);
+        cmd.Parameters.AddWithValue("@ThresholdValue", evt.ThresholdValue);
+        cmd.Parameters.AddWithValue("@TriggeredAt", Iso(evt.TriggeredAt));
+        cmd.Parameters.AddWithValue("@ClearedAt", (object?)IsoOrNull(evt.ClearedAt) ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@AcknowledgedAt", (object?)IsoOrNull(evt.AcknowledgedAt) ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@AcknowledgedBy", (object?)evt.AcknowledgedBy ?? DBNull.Value);
+
+        var id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
+        evt.Id = id;
+        return id;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> UpdateEventStateAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE alarm_events SET
+                state = @State,
+                cleared_at = @ClearedAt,
+                acknowledged_at = @AcknowledgedAt,
+                acknowledged_by = @AcknowledgedBy
+            WHERE id = @Id
+            """;
+        cmd.Parameters.AddWithValue("@Id", evt.Id);
+        cmd.Parameters.AddWithValue("@State", evt.State);
+        cmd.Parameters.AddWithValue("@ClearedAt", (object?)IsoOrNull(evt.ClearedAt) ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@AcknowledgedAt", (object?)IsoOrNull(evt.AcknowledgedAt) ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@AcknowledgedBy", (object?)evt.AcknowledgedBy ?? DBNull.Value);
+
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    /// <inheritdoc />
+    public Task<List<ScadaAlarmEvent>> GetActiveEventsAsync(CancellationToken ct = default) =>
+        QueryEventsAsync($"""
+            SELECT {EventColumns} FROM alarm_events
+            WHERE state IN ('ActiveUnack', 'ActiveAck')
+            ORDER BY
+                CASE severity WHEN 'Critical' THEN 3 WHEN 'Warning' THEN 2 ELSE 1 END DESC,
+                triggered_at DESC
+            """, ct);
+
+    /// <inheritdoc />
+    public Task<List<ScadaAlarmEvent>> GetEventHistoryAsync(int limit = 200, CancellationToken ct = default) =>
+        QueryEventsAsync($"""
+            SELECT {EventColumns} FROM alarm_events
+            ORDER BY triggered_at DESC
+            LIMIT {Math.Clamp(limit, 1, 5000)}
+            """, ct);
+
+    private async Task<List<ScadaAlarmEvent>> QueryEventsAsync(string sql, CancellationToken ct)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+
+        var events = new List<ScadaAlarmEvent>();
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            events.Add(MapEvent(reader));
+        }
+        return events;
+    }
+
+    /// <inheritdoc />
+    public async Task<ScadaAlarmEvent?> GetEventByIdAsync(long id, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT {EventColumns} FROM alarm_events WHERE id = @Id";
+        cmd.Parameters.AddWithValue("@Id", id);
+
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? MapEvent(reader) : null;
+    }
+
+    /// <inheritdoc />
+    public async Task<ScadaAlarmEvent?> AcknowledgeAsync(long id, string? acknowledgedBy, CancellationToken ct = default)
+    {
+        var evt = await GetEventByIdAsync(id, ct);
+        if (evt is null || !AlarmStates.IsUnacknowledged(evt.State))
+        {
+            return evt; // Yoksa veya zaten onaylıysa değişiklik yok.
+        }
+
+        evt.State = AlarmStates.IsActive(evt.State) ? AlarmStates.ActiveAck : AlarmStates.ClearedAck;
+        evt.AcknowledgedAt = DateTimeOffset.UtcNow;
+        evt.AcknowledgedBy = string.IsNullOrWhiteSpace(acknowledgedBy) ? "operator" : acknowledgedBy;
+
+        await UpdateEventStateAsync(evt, ct);
+        return evt;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> AcknowledgeAllAsync(string? acknowledgedBy, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE alarm_events SET
+                state = CASE state
+                    WHEN 'ActiveUnack' THEN 'ActiveAck'
+                    WHEN 'ClearedUnack' THEN 'ClearedAck'
+                    ELSE state END,
+                acknowledged_at = @At,
+                acknowledged_by = @By
+            WHERE state IN ('ActiveUnack', 'ClearedUnack')
+            """;
+        cmd.Parameters.AddWithValue("@At", Iso(DateTimeOffset.UtcNow));
+        cmd.Parameters.AddWithValue("@By", string.IsNullOrWhiteSpace(acknowledgedBy) ? "operator" : acknowledgedBy);
+        return await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<AlarmSummary> GetSummaryAsync(CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+
+        var summary = new AlarmSummary();
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT severity, COUNT(*) FROM alarm_events
+                WHERE state IN ('ActiveUnack', 'ActiveAck')
+                GROUP BY severity
+                """;
+            using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var count = reader.GetInt32(1);
+                switch (reader.GetString(0))
+                {
+                    case AlarmSeverities.Critical: summary.CriticalActive = count; break;
+                    case AlarmSeverities.Warning: summary.WarningActive = count; break;
+                    default: summary.InfoActive = count; break;
+                }
+            }
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM alarm_events WHERE triggered_at >= @Since";
+            cmd.Parameters.AddWithValue("@Since", Iso(DateTimeOffset.UtcNow.Date));
+            summary.TotalToday = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM alarm_events WHERE state IN ('ActiveUnack', 'ClearedUnack')";
+            summary.Unacknowledged = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
+        }
+
+        return summary;
+    }
+
+    // ---------------- yardımcılar ----------------
+
+    private static string Iso(DateTimeOffset value) => value.ToString("O", CultureInfo.InvariantCulture);
+
+    private static string? IsoOrNull(DateTimeOffset? value) =>
+        value.HasValue ? Iso(value.Value) : null;
+
+    private static DateTimeOffset ParseTs(string value) =>
+        DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+    private static DateTimeOffset? ParseTsOrNull(SqliteDataReader r, int ordinal) =>
+        r.IsDBNull(ordinal) ? null : ParseTs(r.GetString(ordinal));
+
+    private static ScadaAlarmRule MapRule(SqliteDataReader r) => new()
+    {
+        Id = r.GetString(0),
+        TagId = r.GetString(1),
+        Name = r.GetString(2),
+        Severity = r.GetString(3),
+        AlarmType = r.GetString(4),
+        ThresholdValue = r.GetDouble(5),
+        Deadband = r.GetDouble(6),
+        IsEnabled = r.GetInt32(7) != 0,
+        NotifyEmail = r.GetInt32(8) != 0,
+        CreatedAt = ParseTs(r.GetString(9)),
+        UpdatedAt = ParseTs(r.GetString(10)),
+    };
+
+    private static ScadaAlarmEvent MapEvent(SqliteDataReader r) => new()
+    {
+        Id = r.GetInt64(0),
+        RuleId = r.GetString(1),
+        TagId = r.GetString(2),
+        RuleName = r.GetString(3),
+        Severity = r.GetString(4),
+        AlarmType = r.GetString(5),
+        State = r.GetString(6),
+        ValueAtTrigger = r.GetDouble(7),
+        ThresholdValue = r.GetDouble(8),
+        TriggeredAt = ParseTs(r.GetString(9)),
+        ClearedAt = ParseTsOrNull(r, 10),
+        AcknowledgedAt = ParseTsOrNull(r, 11),
+        AcknowledgedBy = r.IsDBNull(12) ? null : r.GetString(12),
+    };
+}

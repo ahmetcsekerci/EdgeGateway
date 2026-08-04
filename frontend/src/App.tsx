@@ -8,6 +8,8 @@ import SettingsPage from "./pages/SettingsPage";
 import ExecutiveLayout from "./layouts/ExecutiveLayout";
 import ExecutiveDashboard from "./pages/ExecutiveDashboard";
 import AlarmCenter from "./pages/AlarmCenter";
+import ScadaDesigner from "./pages/ScadaDesigner";
+import ScadaAlarmConsole from "./pages/ScadaAlarmConsole";
 
 export default function App() {
   return (
@@ -18,6 +20,8 @@ export default function App() {
         <Route path="tags" element={<TagsPage />} />
         <Route path="adapters" element={<AdaptersPage />} />
         <Route path="live" element={<LivePage />} />
+        <Route path="scada" element={<ScadaDesigner />} />
+        <Route path="alarms" element={<ScadaAlarmConsole />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
 

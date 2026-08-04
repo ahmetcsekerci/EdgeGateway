@@ -4,10 +4,14 @@
 
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
+import AlarmBanner from "@/components/AlarmBanner";
+import { useTelemetryBridge, useTelemetryConnected } from "@/telemetry/useTelemetry";
 import {
   Gauge,
   Tags,
   Cable,
+  LayoutDashboard,
+  Bell,
   Settings,
   ChevronLeft,
   ChevronRight,
@@ -17,19 +21,23 @@ import {
   Loader2,
   Radio,
 } from "lucide-react";
-import { useEdgeSignalR } from "@/hooks/useEdgeSignalR";
 
 const navigation = [
   { to: "/app", label: "Dashboard", icon: Gauge, end: true },
   { to: "/app/tags", label: "Tags", icon: Tags },
   { to: "/app/adapters", label: "Adapters", icon: Cable },
   { to: "/app/live", label: "Live", icon: Radio },
+  { to: "/app/scada", label: "SCADA", icon: LayoutDashboard },
+  { to: "/app/alarms", label: "Alarms", icon: Bell },
   { to: "/app/settings", label: "Settings", icon: Settings },
 ];
 
 export default function AppLayout() {
   const [collapsed, setCollapsed] = useState(false);
-  const { connected, reconnecting } = useEdgeSignalR();
+  // Uygulama genelinde TEK SignalR bağlantısı: telemetri + alarm olayları.
+  useTelemetryBridge();
+  const connected = useTelemetryConnected();
+  const reconnecting = false;
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
@@ -114,6 +122,8 @@ export default function AppLayout() {
         {/* Page content */}
         <main className="flex-1 overflow-y-auto p-6">
           <Outlet />
+          {/* Onaylanmamış aktif alarmlar için kalıcı band. */}
+          <AlarmBanner />
         </main>
       </div>
     </div>

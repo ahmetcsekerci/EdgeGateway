@@ -1,0 +1,72 @@
+using EdgeGateway.Core.Models;
+
+namespace EdgeGateway.Core.Abstractions;
+
+/// <summary>SCADA ekran/pano düzenlerinin kalıcılık sözleşmesi.</summary>
+public interface IScadaLayoutRepository
+{
+    /// <summary>Tüm düzenleri döndürür; <paramref name="type"/> verilirse filtreler.</summary>
+    Task<List<ScadaLayout>> GetAllAsync(string? type = null, CancellationToken ct = default);
+
+    Task<ScadaLayout?> GetByIdAsync(string id, CancellationToken ct = default);
+
+    /// <summary>Belirtilen tipin varsayılan düzenini döndürür (yoksa ilk kayıt).</summary>
+    Task<ScadaLayout?> GetDefaultAsync(string type, CancellationToken ct = default);
+
+    /// <summary>Düzeni ekler veya günceller (upsert).</summary>
+    Task<ScadaLayout> SaveAsync(ScadaLayout layout, CancellationToken ct = default);
+
+    Task<bool> DeleteAsync(string id, CancellationToken ct = default);
+
+    /// <summary>Bir düzeni kendi tipi içinde varsayılan yapar (diğerlerini temizler).</summary>
+    Task<bool> SetDefaultAsync(string id, CancellationToken ct = default);
+}
+
+/// <summary>SCADA alarm kuralı ve olay kalıcılığı.</summary>
+public interface IScadaAlarmRepository
+{
+    // --- Kurallar ---
+    Task<List<ScadaAlarmRule>> GetRulesAsync(CancellationToken ct = default);
+    Task<List<ScadaAlarmRule>> GetEnabledRulesAsync(CancellationToken ct = default);
+    Task<ScadaAlarmRule?> GetRuleByIdAsync(string id, CancellationToken ct = default);
+    Task<ScadaAlarmRule> SaveRuleAsync(ScadaAlarmRule rule, CancellationToken ct = default);
+    Task<bool> DeleteRuleAsync(string id, CancellationToken ct = default);
+
+    // --- Olaylar ---
+    /// <summary>Bir kural için hâlâ aktif olan olayı döndürür (yoksa null).</summary>
+    Task<ScadaAlarmEvent?> GetOpenEventAsync(string ruleId, CancellationToken ct = default);
+
+    Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
+    Task<bool> UpdateEventStateAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
+
+    /// <summary>Aktif (devam eden) alarmlar — en kritik ve en yeni önce.</summary>
+    Task<List<ScadaAlarmEvent>> GetActiveEventsAsync(CancellationToken ct = default);
+
+    /// <summary>Geçmiş dâhil tüm olaylar.</summary>
+    Task<List<ScadaAlarmEvent>> GetEventHistoryAsync(int limit = 200, CancellationToken ct = default);
+
+    Task<ScadaAlarmEvent?> GetEventByIdAsync(long id, CancellationToken ct = default);
+
+    /// <summary>Bir olayı onaylar; durum ActiveUnack→ActiveAck / ClearedUnack→ClearedAck.</summary>
+    Task<ScadaAlarmEvent?> AcknowledgeAsync(long id, string? acknowledgedBy, CancellationToken ct = default);
+
+    /// <summary>Onaylanmamış tüm olayları toplu onaylar; onaylanan sayısını döndürür.</summary>
+    Task<int> AcknowledgeAllAsync(string? acknowledgedBy, CancellationToken ct = default);
+
+    Task<AlarmSummary> GetSummaryAsync(CancellationToken ct = default);
+}
+
+/// <summary>SMTP ayarlarının kalıcılığı.</summary>
+public interface ISmtpSettingsRepository
+{
+    Task<SmtpSettings> GetAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Ayarları kaydeder. <paramref name="plainPassword"/> null ise mevcut
+    /// şifreli parola korunur (UI parolayı geri göndermez).
+    /// </summary>
+    Task<SmtpSettings> SaveAsync(SmtpSettings settings, string? plainPassword, CancellationToken ct = default);
+
+    /// <summary>Gönderim için çözülmüş (açık) parolayı döndürür.</summary>
+    Task<string> GetDecryptedPasswordAsync(CancellationToken ct = default);
+}

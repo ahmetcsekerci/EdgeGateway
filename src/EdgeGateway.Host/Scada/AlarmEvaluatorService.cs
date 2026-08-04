@@ -1,0 +1,258 @@
+using System.Collections.Concurrent;
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Api;
+using Microsoft.AspNetCore.SignalR;
+
+namespace EdgeGateway.Host.Scada;
+
+/// <summary>
+/// SCADA alarm değerlendirme motoru.
+///
+/// Veri hattındaki her etiket değeri, o etikete tanımlı etkin kurallara göre
+/// değerlendirilir. Alarm yaşam döngüsü:
+///
+///   (yok) --tetik--> ActiveUnack --onay--> ActiveAck
+///      |                  |                    |
+///      |               temizlen             temizlen
+///      |                  v                    v
+///      +-------------> ClearedUnack        ClearedAck
+///                          |
+///                        onay
+///                          v
+///                      ClearedAck
+///
+/// Ölü bant (deadband), alarmın temizlenmesi için değerin eşiği ters yönde
+/// bu kadar aşmasını şart koşar; eşik civarında salınan sinyallerde
+/// alarm yağmurunu (chattering) engeller.
+/// </summary>
+public sealed class AlarmEvaluatorService
+{
+    private readonly IScadaAlarmRepository _repository;
+    private readonly IHubContext<EdgeHub> _hub;
+    private readonly SmtpNotificationService _notifier;
+    private readonly ILogger<AlarmEvaluatorService> _logger;
+
+    /// <summary>
+    /// Etkin kuralların bellek içi kopyası (TagId → kurallar).
+    /// Her telemetri değerinde veritabanına gitmemek için önbelleklenir.
+    /// </summary>
+    private volatile Dictionary<string, List<ScadaAlarmRule>> _rulesByTag = new(StringComparer.Ordinal);
+
+    /// <summary>RuleId → açık olay kimliği. Aynı kural için mükerrer olay açılmasını önler.</summary>
+    private readonly ConcurrentDictionary<string, long> _openEvents = new(StringComparer.Ordinal);
+
+    public AlarmEvaluatorService(
+        IScadaAlarmRepository repository,
+        IHubContext<EdgeHub> hub,
+        SmtpNotificationService notifier,
+        ILogger<AlarmEvaluatorService> logger)
+    {
+        _repository = repository;
+        _hub = hub;
+        _notifier = notifier;
+        _logger = logger;
+    }
+
+    /// <summary>Kural önbelleğini veritabanından yeniler (açılışta ve kural değişiminde).</summary>
+    public async Task ReloadRulesAsync(CancellationToken ct = default)
+    {
+        var rules = await _repository.GetEnabledRulesAsync(ct);
+
+        var byTag = new Dictionary<string, List<ScadaAlarmRule>>(StringComparer.Ordinal);
+        foreach (var rule in rules)
+        {
+            if (!byTag.TryGetValue(rule.TagId, out var list))
+            {
+                list = new List<ScadaAlarmRule>();
+                byTag[rule.TagId] = list;
+            }
+            list.Add(rule);
+        }
+
+        _rulesByTag = byTag;
+
+        // Yeniden başlatmada açık olayları hatırla (aksi halde mükerrer olay açılır).
+        _openEvents.Clear();
+        foreach (var active in await _repository.GetActiveEventsAsync(ct))
+        {
+            _openEvents[active.RuleId] = active.Id;
+        }
+
+        _logger.LogInformation(
+            "Alarm kuralları yüklendi: {RuleCount} kural / {TagCount} etiket, {OpenCount} açık alarm.",
+            rules.Count, byTag.Count, _openEvents.Count);
+    }
+
+    /// <summary>Tek bir telemetri değerini ilgili kurallara göre değerlendirir.</summary>
+    public async Task EvaluateAsync(TagValue value, CancellationToken ct = default)
+    {
+        // Sıcak yol: bu etikete kural yoksa hiçbir iş yapma.
+        if (!_rulesByTag.TryGetValue(value.TagId, out var rules) || rules.Count == 0)
+        {
+            return;
+        }
+
+        // Kalitesi kötü veriyle alarm tetiklemek yanıltıcı olur.
+        if (value.Quality != Quality.Good)
+        {
+            return;
+        }
+
+        foreach (var rule in rules)
+        {
+            try
+            {
+                await EvaluateRuleAsync(rule, value, ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Alarm kuralı değerlendirilemedi: {RuleName} ({TagId})", rule.Name, rule.TagId);
+            }
+        }
+    }
+
+    private async Task EvaluateRuleAsync(ScadaAlarmRule rule, TagValue value, CancellationToken ct)
+    {
+        var inAlarm = IsInAlarm(rule, value.Value);
+        var hasOpen = _openEvents.TryGetValue(rule.Id, out var openId);
+
+        if (inAlarm && !hasOpen)
+        {
+            await RaiseAsync(rule, value, ct);
+            return;
+        }
+
+        if (!inAlarm && hasOpen && ShouldClear(rule, value.Value))
+        {
+            await ClearAsync(rule, openId, ct);
+        }
+    }
+
+    /// <summary>Değer alarm koşulunu sağlıyor mu?</summary>
+    private static bool IsInAlarm(ScadaAlarmRule rule, double value) => rule.AlarmType switch
+    {
+        AlarmTypes.HighHigh or AlarmTypes.High => value > rule.ThresholdValue,
+        AlarmTypes.Low or AlarmTypes.LowLow => value < rule.ThresholdValue,
+        // Dijital eşleşme: kayan nokta toleransıyla karşılaştır.
+        AlarmTypes.DigitalMatch => Math.Abs(value - rule.ThresholdValue) < 0.5,
+        _ => false
+    };
+
+    /// <summary>
+    /// Ölü bant uygulanmış temizlenme koşulu. Değerin eşiği ters yönde
+    /// <see cref="ScadaAlarmRule.Deadband"/> kadar aşması gerekir.
+    /// </summary>
+    private static bool ShouldClear(ScadaAlarmRule rule, double value)
+    {
+        var db = Math.Abs(rule.Deadband);
+
+        return rule.AlarmType switch
+        {
+            AlarmTypes.HighHigh or AlarmTypes.High => value <= rule.ThresholdValue - db,
+            AlarmTypes.Low or AlarmTypes.LowLow => value >= rule.ThresholdValue + db,
+            AlarmTypes.DigitalMatch => Math.Abs(value - rule.ThresholdValue) >= 0.5,
+            _ => true
+        };
+    }
+
+    private async Task RaiseAsync(ScadaAlarmRule rule, TagValue value, CancellationToken ct)
+    {
+        var evt = new ScadaAlarmEvent
+        {
+            RuleId = rule.Id,
+            TagId = rule.TagId,
+            RuleName = string.IsNullOrWhiteSpace(rule.Name) ? $"{rule.TagId} {rule.AlarmType}" : rule.Name,
+            Severity = rule.Severity,
+            AlarmType = rule.AlarmType,
+            State = AlarmStates.ActiveUnack,
+            ValueAtTrigger = value.Value,
+            ThresholdValue = rule.ThresholdValue,
+            TriggeredAt = DateTimeOffset.UtcNow,
+        };
+
+        var id = await _repository.InsertEventAsync(evt, ct);
+        _openEvents[rule.Id] = id;
+
+        _logger.LogWarning(
+            "ALARM: {RuleName} — {TagId} = {Value} ({AlarmType} eşik {Threshold}, {Severity})",
+            evt.RuleName, evt.TagId, evt.ValueAtTrigger, evt.AlarmType, evt.ThresholdValue, evt.Severity);
+
+        await BroadcastAsync(evt, ct);
+
+        if (rule.NotifyEmail)
+        {
+            // E-posta gönderimi veri hattını bloklamamalı.
+            _ = _notifier.SendAlarmEmailAsync(evt);
+        }
+    }
+
+    private async Task ClearAsync(ScadaAlarmRule rule, long eventId, CancellationToken ct)
+    {
+        var evt = await _repository.GetEventByIdAsync(eventId, ct);
+        _openEvents.TryRemove(rule.Id, out _);
+
+        if (evt is null)
+        {
+            return;
+        }
+
+        // Onaylanmışsa doğrudan kapanır; onaylanmamışsa operatör onayı beklenir.
+        evt.State = evt.State == AlarmStates.ActiveAck
+            ? AlarmStates.ClearedAck
+            : AlarmStates.ClearedUnack;
+        evt.ClearedAt = DateTimeOffset.UtcNow;
+
+        await _repository.UpdateEventStateAsync(evt, ct);
+
+        _logger.LogInformation(
+            "Alarm temizlendi: {RuleName} — {TagId} (durum {State})",
+            evt.RuleName, evt.TagId, evt.State);
+
+        await BroadcastAsync(evt, ct);
+    }
+
+    /// <summary>Alarm olayını tüm SignalR istemcilerine yayınlar.</summary>
+    public async Task BroadcastAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
+    {
+        try
+        {
+            await _hub.Clients.All.SendAsync("AlarmEvent", evt, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Alarm olayı yayınlanamadı (SignalR).");
+        }
+    }
+}
+
+/// <summary>
+/// Açılışta alarm kurallarını yükleyen barındırılan servis.
+/// Veritabanı göçü tamamlandıktan sonra çalışır.
+/// </summary>
+public sealed class AlarmEvaluatorBootstrap : BackgroundService
+{
+    private readonly AlarmEvaluatorService _evaluator;
+    private readonly ILogger<AlarmEvaluatorBootstrap> _logger;
+
+    public AlarmEvaluatorBootstrap(
+        AlarmEvaluatorService evaluator,
+        ILogger<AlarmEvaluatorBootstrap> logger)
+    {
+        _evaluator = evaluator;
+        _logger = logger;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await _evaluator.ReloadRulesAsync(stoppingToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Alarm kuralları açılışta yüklenemedi.");
+        }
+    }
+}

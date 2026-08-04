@@ -88,6 +88,78 @@ public sealed class SqliteMigrator
 
         CREATE INDEX IF NOT EXISTS IX_AlarmInstances_State_Severity
             ON AlarmInstances (State, Severity);
+
+        -- ================= SCADA / HMI =================
+
+        -- Kaydedilmiş süreç ekranları ve yönetici panoları.
+        CREATE TABLE IF NOT EXISTS scada_layouts (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            type TEXT NOT NULL DEFAULT 'scada_process',
+            is_default INTEGER NOT NULL DEFAULT 0,
+            layout_json TEXT NOT NULL DEFAULT '[]',
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS IX_scada_layouts_type
+            ON scada_layouts (type, is_default);
+
+        -- SCADA alarm kuralları (HighHigh / High / Low / LowLow / DigitalMatch).
+        CREATE TABLE IF NOT EXISTS alarm_rules (
+            id TEXT PRIMARY KEY,
+            tag_id TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            severity TEXT NOT NULL DEFAULT 'Warning',
+            alarm_type TEXT NOT NULL DEFAULT 'High',
+            threshold_value REAL NOT NULL DEFAULT 0,
+            deadband REAL NOT NULL DEFAULT 0,
+            is_enabled INTEGER NOT NULL DEFAULT 1,
+            notify_email INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS IX_alarm_rules_tag
+            ON alarm_rules (tag_id, is_enabled);
+
+        -- Tetiklenmiş alarm olayları ve onay yaşam döngüsü.
+        CREATE TABLE IF NOT EXISTS alarm_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            rule_id TEXT NOT NULL,
+            tag_id TEXT NOT NULL,
+            rule_name TEXT NOT NULL DEFAULT '',
+            severity TEXT NOT NULL DEFAULT 'Warning',
+            alarm_type TEXT NOT NULL DEFAULT 'High',
+            state TEXT NOT NULL DEFAULT 'ActiveUnack',
+            value_at_trigger REAL NOT NULL DEFAULT 0,
+            threshold_value REAL NOT NULL DEFAULT 0,
+            triggered_at TEXT NOT NULL,
+            cleared_at TEXT NULL,
+            acknowledged_at TEXT NULL,
+            acknowledged_by TEXT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS IX_alarm_events_state
+            ON alarm_events (state, triggered_at DESC);
+
+        CREATE INDEX IF NOT EXISTS IX_alarm_events_rule
+            ON alarm_events (rule_id, state);
+
+        -- SMTP ayarları (tek satır: id = 1).
+        CREATE TABLE IF NOT EXISTS smtp_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            host TEXT NOT NULL DEFAULT '',
+            port INTEGER NOT NULL DEFAULT 587,
+            use_ssl INTEGER NOT NULL DEFAULT 1,
+            username TEXT NOT NULL DEFAULT '',
+            password_encrypted TEXT NOT NULL DEFAULT '',
+            from_email TEXT NOT NULL DEFAULT '',
+            from_name TEXT NOT NULL DEFAULT 'EdgeGateway',
+            recipients TEXT NOT NULL DEFAULT '',
+            enabled INTEGER NOT NULL DEFAULT 0
+        );
+
+        INSERT OR IGNORE INTO smtp_settings (id) VALUES (1);
         """;
 
 

@@ -1,0 +1,435 @@
+using System.Globalization;
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Api;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+namespace EdgeGateway.Host.Scada;
+
+/// <summary>
+/// SCADA/HMI REST uç noktaları: ekran düzenleri, alarm kuralları ve olayları,
+/// SMTP yapılandırması ve altörneklenmiş geçmiş trend sorguları.
+/// </summary>
+public static class ScadaEndpoints
+{
+    public static void MapScadaApi(this WebApplication app)
+    {
+        // ------------------------------------------------------- Düzenler
+        var layouts = app.MapGroup("/api/layouts");
+        layouts.MapGet("/", GetLayouts);
+        layouts.MapGet("/default/{type}", GetDefaultLayout);
+        layouts.MapGet("/{id}", GetLayout);
+        layouts.MapPost("/", SaveLayout);
+        layouts.MapPut("/{id}", SaveLayoutById);
+        layouts.MapPost("/{id}/default", SetDefaultLayout);
+        layouts.MapDelete("/{id}", DeleteLayout);
+
+        // ------------------------------------------- SCADA alarm kuralları
+        var rules = app.MapGroup("/api/alarm-rules");
+        rules.MapGet("/", GetAlarmRules);
+        rules.MapGet("/{id}", GetAlarmRule);
+        rules.MapPost("/", SaveAlarmRule);
+        rules.MapPut("/{id}", SaveAlarmRuleById);
+        rules.MapDelete("/{id}", DeleteAlarmRule);
+
+        // ------------------------------------------- SCADA alarm olayları
+        var events = app.MapGroup("/api/alarm-events");
+        events.MapGet("/active", GetActiveAlarmEvents);
+        events.MapGet("/history", GetAlarmEventHistory);
+        events.MapGet("/summary", GetAlarmEventSummary);
+        events.MapPost("/{id:long}/ack", AcknowledgeAlarmEvent);
+        events.MapPost("/ack-all", AcknowledgeAllAlarmEvents);
+
+        // ------------------------------------------------------------ SMTP
+        var smtp = app.MapGroup("/api/smtp");
+        smtp.MapGet("/", GetSmtpSettings);
+        smtp.MapPut("/", SaveSmtpSettings);
+        smtp.MapPost("/test", TestSmtp);
+
+        // --------------------------------------------------------- Geçmiş
+        app.MapGet("/api/history/trend", GetTrend);
+    }
+
+    // ============================================================ Düzenler
+
+    private static async Task<IResult> GetLayouts(
+        IScadaLayoutRepository repo, string? type, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(type) && !LayoutTypes.IsValid(type))
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = $"Geçersiz type '{type}'. Beklenen: scada_process | executive_dashboard."
+            });
+        }
+
+        return Results.Ok(await repo.GetAllAsync(type, ct));
+    }
+
+    private static async Task<IResult> GetDefaultLayout(
+        IScadaLayoutRepository repo, string type, CancellationToken ct)
+    {
+        if (!LayoutTypes.IsValid(type))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = $"Geçersiz type '{type}'." });
+        }
+
+        var layout = await repo.GetDefaultAsync(type, ct);
+        return layout is null ? Results.NoContent() : Results.Ok(layout);
+    }
+
+    private static async Task<IResult> GetLayout(
+        IScadaLayoutRepository repo, string id, CancellationToken ct)
+    {
+        var layout = await repo.GetByIdAsync(id, ct);
+        return layout is null ? Results.NotFound() : Results.Ok(layout);
+    }
+
+    private static async Task<IResult> SaveLayout(
+        IScadaLayoutRepository repo, ScadaLayout layout, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(layout.Name))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "Ekran adı zorunludur." });
+        }
+
+        if (!LayoutTypes.IsValid(layout.Type))
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = $"Geçersiz type '{layout.Type}'. Beklenen: scada_process | executive_dashboard."
+            });
+        }
+
+        if (string.IsNullOrWhiteSpace(layout.LayoutJson))
+        {
+            layout.LayoutJson = "[]";
+        }
+
+        return Results.Ok(await repo.SaveAsync(layout, ct));
+    }
+
+    private static Task<IResult> SaveLayoutById(
+        IScadaLayoutRepository repo, string id, ScadaLayout layout, CancellationToken ct)
+    {
+        layout.Id = id;
+        return SaveLayout(repo, layout, ct);
+    }
+
+    private static async Task<IResult> SetDefaultLayout(
+        IScadaLayoutRepository repo, string id, CancellationToken ct)
+    {
+        return await repo.SetDefaultAsync(id, ct) ? Results.Ok() : Results.NotFound();
+    }
+
+    private static async Task<IResult> DeleteLayout(
+        IScadaLayoutRepository repo, string id, CancellationToken ct)
+    {
+        return await repo.DeleteAsync(id, ct) ? Results.NoContent() : Results.NotFound();
+    }
+
+    // ===================================================== Alarm kuralları
+
+    private static async Task<IResult> GetAlarmRules(IScadaAlarmRepository repo, CancellationToken ct)
+        => Results.Ok(await repo.GetRulesAsync(ct));
+
+    private static async Task<IResult> GetAlarmRule(
+        IScadaAlarmRepository repo, string id, CancellationToken ct)
+    {
+        var rule = await repo.GetRuleByIdAsync(id, ct);
+        return rule is null ? Results.NotFound() : Results.Ok(rule);
+    }
+
+    private static async Task<IResult> SaveAlarmRule(
+        IScadaAlarmRepository repo,
+        AlarmEvaluatorService evaluator,
+        ScadaAlarmRule rule,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(rule.TagId))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "TagId zorunludur." });
+        }
+
+        if (!AlarmSeverities.IsValid(rule.Severity))
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = $"Geçersiz severity '{rule.Severity}'. Beklenen: Info | Warning | Critical."
+            });
+        }
+
+        if (!AlarmTypes.IsValid(rule.AlarmType))
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = $"Geçersiz alarmType '{rule.AlarmType}'. " +
+                        "Beklenen: HighHigh | High | Low | LowLow | DigitalMatch."
+            });
+        }
+
+        if (rule.Deadband < 0)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "Deadband negatif olamaz." });
+        }
+
+        var saved = await repo.SaveRuleAsync(rule, ct);
+
+        // Değerlendirici önbelleğini tazele — kural anında etkili olsun.
+        await evaluator.ReloadRulesAsync(ct);
+
+        return Results.Ok(saved);
+    }
+
+    private static Task<IResult> SaveAlarmRuleById(
+        IScadaAlarmRepository repo,
+        AlarmEvaluatorService evaluator,
+        string id,
+        ScadaAlarmRule rule,
+        CancellationToken ct)
+    {
+        rule.Id = id;
+        return SaveAlarmRule(repo, evaluator, rule, ct);
+    }
+
+    private static async Task<IResult> DeleteAlarmRule(
+        IScadaAlarmRepository repo,
+        AlarmEvaluatorService evaluator,
+        string id,
+        CancellationToken ct)
+    {
+        var deleted = await repo.DeleteRuleAsync(id, ct);
+        if (deleted)
+        {
+            await evaluator.ReloadRulesAsync(ct);
+        }
+        return deleted ? Results.NoContent() : Results.NotFound();
+    }
+
+    // ====================================================== Alarm olayları
+
+    private static async Task<IResult> GetActiveAlarmEvents(IScadaAlarmRepository repo, CancellationToken ct)
+        => Results.Ok(await repo.GetActiveEventsAsync(ct));
+
+    private static async Task<IResult> GetAlarmEventHistory(
+        IScadaAlarmRepository repo, int? limit, CancellationToken ct)
+        => Results.Ok(await repo.GetEventHistoryAsync(limit ?? 200, ct));
+
+    private static async Task<IResult> GetAlarmEventSummary(IScadaAlarmRepository repo, CancellationToken ct)
+        => Results.Ok(await repo.GetSummaryAsync(ct));
+
+    private static async Task<IResult> AcknowledgeAlarmEvent(
+        IScadaAlarmRepository repo,
+        AlarmEvaluatorService evaluator,
+        long id,
+        AckRequest? request,
+        CancellationToken ct)
+    {
+        var evt = await repo.AcknowledgeAsync(id, request?.AcknowledgedBy, ct);
+        if (evt is null)
+        {
+            return Results.NotFound();
+        }
+
+        // Onay durumunu tüm operatör istasyonlarına anında yansıt.
+        await evaluator.BroadcastAsync(evt, ct);
+        return Results.Ok(evt);
+    }
+
+    private static async Task<IResult> AcknowledgeAllAlarmEvents(
+        IScadaAlarmRepository repo,
+        AlarmEvaluatorService evaluator,
+        AckRequest? request,
+        CancellationToken ct)
+    {
+        var count = await repo.AcknowledgeAllAsync(request?.AcknowledgedBy, ct);
+
+        foreach (var evt in await repo.GetActiveEventsAsync(ct))
+        {
+            await evaluator.BroadcastAsync(evt, ct);
+        }
+
+        return Results.Ok(new AckAllResponse { Acknowledged = count });
+    }
+
+    // ================================================================ SMTP
+
+    private static async Task<IResult> GetSmtpSettings(ISmtpSettingsRepository repo, CancellationToken ct)
+    {
+        var settings = await repo.GetAsync(ct);
+
+        // Parola ASLA istemciye dönmez; yalnızca ayarlanmış olup olmadığı bildirilir.
+        return Results.Ok(new SmtpSettingsDto
+        {
+            Host = settings.Host,
+            Port = settings.Port,
+            UseSsl = settings.UseSsl,
+            Username = settings.Username,
+            FromEmail = settings.FromEmail,
+            FromName = settings.FromName,
+            Recipients = settings.Recipients,
+            Enabled = settings.Enabled,
+            HasPassword = !string.IsNullOrEmpty(settings.PasswordEncrypted),
+        });
+    }
+
+    private static async Task<IResult> SaveSmtpSettings(
+        ISmtpSettingsRepository repo, SmtpSettingsDto dto, CancellationToken ct)
+    {
+        if (dto.Port is < 1 or > 65535)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "Port 1-65535 aralığında olmalıdır." });
+        }
+
+        var settings = new SmtpSettings
+        {
+            Host = dto.Host.Trim(),
+            Port = dto.Port,
+            UseSsl = dto.UseSsl,
+            Username = dto.Username.Trim(),
+            FromEmail = dto.FromEmail.Trim(),
+            FromName = dto.FromName.Trim(),
+            Recipients = dto.Recipients.Trim(),
+            Enabled = dto.Enabled,
+        };
+
+        // Password boş gelirse mevcut şifreli parola korunur.
+        var saved = await repo.SaveAsync(settings, dto.Password, ct);
+
+        return Results.Ok(new SmtpSettingsDto
+        {
+            Host = saved.Host,
+            Port = saved.Port,
+            UseSsl = saved.UseSsl,
+            Username = saved.Username,
+            FromEmail = saved.FromEmail,
+            FromName = saved.FromName,
+            Recipients = saved.Recipients,
+            Enabled = saved.Enabled,
+            HasPassword = !string.IsNullOrEmpty(saved.PasswordEncrypted),
+        });
+    }
+
+    private static async Task<IResult> TestSmtp(
+        SmtpNotificationService notifier, SmtpSettingsDto? dto, CancellationToken ct)
+    {
+        // Gövde gönderilirse kaydetmeden o ayarlarla dene.
+        SmtpSettings? overrideSettings = null;
+        if (dto is not null && !string.IsNullOrWhiteSpace(dto.Host))
+        {
+            overrideSettings = new SmtpSettings
+            {
+                Host = dto.Host.Trim(),
+                Port = dto.Port,
+                UseSsl = dto.UseSsl,
+                Username = dto.Username.Trim(),
+                FromEmail = dto.FromEmail.Trim(),
+                FromName = dto.FromName.Trim(),
+                Recipients = dto.Recipients.Trim(),
+                Enabled = true,
+            };
+        }
+
+        var result = await notifier.SendTestEmailAsync(overrideSettings, dto?.Password);
+        return Results.Ok(result);
+    }
+
+    // ============================================================= Geçmiş
+
+    /// <summary>
+    /// GET /api/history/trend?tagIds=a,b&amp;from=…&amp;to=…&amp;maxPoints=1000
+    /// Zaman aralığı verilmezse son 1 saat kullanılır.
+    /// </summary>
+    private static async Task<IResult> GetTrend(
+        HistoryQueryService history,
+        string? tagIds,
+        string? from,
+        string? to,
+        int? maxPoints,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(tagIds))
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = "tagIds zorunludur (virgülle ayrılmış etiket listesi)."
+            });
+        }
+
+        var toTime = ParseTime(to) ?? DateTimeOffset.UtcNow;
+        var fromTime = ParseTime(from) ?? toTime.AddHours(-1);
+
+        if (fromTime >= toTime)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "'from', 'to' değerinden küçük olmalıdır." });
+        }
+
+        var ids = tagIds
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .Take(20) // Tek grafikte makul üst sınır
+            .ToList();
+
+        var response = new TrendResponse
+        {
+            From = fromTime,
+            To = toTime,
+            MaxPoints = Math.Clamp(maxPoints ?? 1000, 10, 5000),
+        };
+
+        foreach (var id in ids)
+        {
+            response.Series.Add(await history.GetTrendAsync(id, fromTime, toTime, response.MaxPoints, ct));
+        }
+
+        return Results.Ok(response);
+    }
+
+    private static DateTimeOffset? ParseTime(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+
+        return DateTimeOffset.TryParse(
+            value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : null;
+    }
+}
+
+// ------------------------------------------------------------------- DTO'lar
+
+/// <summary>Alarm onaylama isteği.</summary>
+public sealed class AckRequest
+{
+    public string? AcknowledgedBy { get; set; }
+}
+
+/// <summary>Toplu onaylama yanıtı.</summary>
+public sealed class AckAllResponse
+{
+    public int Acknowledged { get; set; }
+}
+
+/// <summary>
+/// SMTP ayarlarının kablo formatı. <see cref="Password"/> yalnızca
+/// istemciden sunucuya gider; yanıtlarda daima null'dır.
+/// </summary>
+public sealed class SmtpSettingsDto
+{
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; } = 587;
+    public bool UseSsl { get; set; } = true;
+    public string Username { get; set; } = string.Empty;
+
+    /// <summary>Yalnızca yazma. Boş bırakılırsa kayıtlı parola korunur.</summary>
+    public string? Password { get; set; }
+
+    public string FromEmail { get; set; } = string.Empty;
+    public string FromName { get; set; } = "EdgeGateway";
+    public string Recipients { get; set; } = string.Empty;
+    public bool Enabled { get; set; }
+
+    /// <summary>Kayıtlı bir parola var mı? (Parolanın kendisi dönmez.)</summary>
+    public bool HasPassword { get; set; }
+}
