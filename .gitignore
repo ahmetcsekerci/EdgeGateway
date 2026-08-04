@@ -42,3 +42,5 @@ cloudflared/credentials.json
 /src/EdgeGateway.Infrastructure.Retention/obj
 /src/EdgeGateway.Host/obj
 /src/EdgeGateway.Core/obj
+/src/EdgeGateway.Infrastructure.Retention/obj
+/src/EdgeGateway.Infrastructure.Sqlite/obj
