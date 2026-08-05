@@ -366,6 +366,28 @@ try
         return new MqttTestAdapter(config, logger);
     });
 
+    // --- Sparkplug B adaptörü (Eclipse Tahu uyumlu, varsayılan kapalı) ---
+    builder.Services.AddSingleton<IProtocolAdapter>(sp =>
+    {
+        var logger = sp.GetRequiredService<ILogger<SparkplugBAdapter>>();
+        var config = new AdapterConfiguration
+        {
+            InstanceName = AdapterTypeKey.Instances.SparkplugB,
+            AdapterType = "SparkplugB",
+            AutoStart = false,
+            Parameters = new JsonObject
+            {
+                ["BrokerHost"] = "localhost",
+                ["BrokerPort"] = 1883,
+                ["GroupId"] = "EdgeGateway",
+                ["EdgeNodeId"] = "gateway-01",
+                ["KeepAliveSeconds"] = 30,
+                ["PublishIntervalMs"] = 1000
+            }
+        };
+        return new SparkplugBAdapter(config, logger);
+    });
+
     // Adaptörleri kayıt defterine ekler, etiketleri dağıtır ve başlatır.
     builder.Services.AddHostedService<AdapterHostedService>();
 
