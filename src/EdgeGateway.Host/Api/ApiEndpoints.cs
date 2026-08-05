@@ -719,7 +719,6 @@ public static class ApiEndpoints
             return Results.BadRequest(new ErrorResponse { Error = "Username and password are required." });
         }
 
-        // Boş dizge (tanımsız ortam değişkeni) null değildir — '??' onu yakalamaz.
         static string Or(string? value, string fallback)
             => string.IsNullOrWhiteSpace(value) ? fallback : value;
 
@@ -728,25 +727,70 @@ public static class ApiEndpoints
         var issuer = Or(jwtSection["Issuer"], "EdgeGateway");
         var audience = Or(jwtSection["Audience"], "EdgeGatewayApi");
 
-        // Kimlik bilgileri: yapılandırmadan gelir, yoksa geliştirme varsayılanı.
-        var validUsername = Or(jwtSection["Username"], "admin");
-        var validPassword = Or(jwtSection["Password"], "edgegateway");
+        // --- RBAC: Multi-user lookup from Auth:Users config section ---
+        // Falls back to legacy Jwt:Username / Jwt:Password if Auth:Users is not configured.
+        string? authenticatedRole = null;
+        string? authenticatedDisplayName = null;
 
-        if (!string.Equals(request.Username, validUsername, StringComparison.Ordinal) ||
-            !string.Equals(request.Password, validPassword, StringComparison.Ordinal))
+        var authSection = configuration.GetSection("Auth:Users");
+        var userList = authSection.GetChildren();
+        var userListHasEntries = false;
+
+        foreach (var userEntry in userList)
+        {
+            userListHasEntries = true;
+            var cfgUser = userEntry["Username"];
+            var cfgPass = userEntry["Password"];
+
+            if (string.Equals(request.Username, cfgUser, StringComparison.Ordinal) &&
+                string.Equals(request.Password, cfgPass, StringComparison.Ordinal))
+            {
+                authenticatedRole = Or(userEntry["Role"], "viewer");
+                authenticatedDisplayName = userEntry["DisplayName"];
+                break;
+            }
+        }
+
+        // Legacy single-user fallback
+        if (!userListHasEntries)
+        {
+            var legacyUser = Or(jwtSection["Username"], "admin");
+            var legacyPass = Or(jwtSection["Password"], "edgegateway");
+
+            if (string.Equals(request.Username, legacyUser, StringComparison.Ordinal) &&
+                string.Equals(request.Password, legacyPass, StringComparison.Ordinal))
+            {
+                authenticatedRole = "admin";
+                authenticatedDisplayName = "Administrator";
+            }
+        }
+
+        if (authenticatedRole is null)
         {
             return Results.Unauthorized();
         }
 
+        // Validate that the role is a known RBAC role
+        if (!RbacRoles.All.Contains(authenticatedRole))
+        {
+            authenticatedRole = RbacRoles.Viewer;
+        }
+
+        // --- Build JWT with the user's actual role ---
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
         var signingCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
-        var claims = new Claim[]
+        var claims = new List<Claim>
         {
             new Claim(JwtRegisteredClaimNames.Sub, request.Username),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
-            new Claim("role", "admin")
+            new Claim("role", authenticatedRole)
         };
+
+        if (!string.IsNullOrWhiteSpace(authenticatedDisplayName))
+        {
+            claims.Add(new Claim("display_name", authenticatedDisplayName));
+        }
 
         var tokenDescriptor = new SecurityTokenDescriptor
         {
@@ -765,7 +809,9 @@ public static class ApiEndpoints
         {
             Token = tokenString,
             ExpiresAt = DateTime.UtcNow.AddHours(8),
-            TokenType = "Bearer"
+            TokenType = "Bearer",
+            Role = authenticatedRole,
+            DisplayName = authenticatedDisplayName
         });
     }
 
@@ -925,6 +971,8 @@ public sealed class LoginResponse
     public string Token { get; set; } = string.Empty;
     public DateTime ExpiresAt { get; set; }
     public string TokenType { get; set; } = "Bearer";
+    public string? Role { get; set; }
+    public string? DisplayName { get; set; }
 }
 
 /// <summary>Sağlık / hazırlık probu yanıtı.</summary>

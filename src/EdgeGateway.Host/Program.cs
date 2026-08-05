@@ -117,6 +117,9 @@ try
 
     builder.Services.AddAuthorization();
 
+    // --- RBAC: Role-based authorization policies (admin | supervisor | operator | viewer) ---
+    builder.Services.AddRbacAuthorization();
+
     // --- CORS: Geliştirme sırasında React dev server için; üretimde güvenlik duvarı/ZTNA yönetir ---
     builder.Services.AddCors(options =>
     {
@@ -270,6 +273,12 @@ try
 
     builder.Services.AddHttpClient<DeepSeekClient>();
     builder.Services.AddSingleton<AiLayoutGeneratorService>();
+
+    // --- Phase 5: Gelişmiş AI servisleri ---
+    builder.Services.AddSingleton<AiAnomalyDetector>();
+    builder.Services.AddSingleton<AiNaturalLanguageQueryService>();
+    builder.Services.AddSingleton<AiAlarmRationalizationService>();
+    builder.Services.AddHostedService<AiAnomalyBootstrap>();
 
     // --- KPI / Executive Dashboard motorları ---
     builder.Services.AddSingleton<IOeeEngine, OeeEngine>();

@@ -5,7 +5,10 @@
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import AlarmBanner from "@/components/AlarmBanner";
-import { useTelemetryBridge, useTelemetryConnected } from "@/telemetry/useTelemetry";
+import {
+  useTelemetryBridge,
+  useTelemetryConnected,
+} from "@/telemetry/useTelemetry";
 import {
   Gauge,
   Tags,
@@ -23,6 +26,7 @@ import {
   WifiOff,
   Loader2,
   Radio,
+  Brain,
 } from "lucide-react";
 
 const navigation = [
@@ -35,6 +39,7 @@ const navigation = [
   { to: "/app/dashboard/designer", label: "Exec Design", icon: LayoutTemplate },
   { to: "/app/dashboard/runtime", label: "Exec Runtime", icon: Presentation },
   { to: "/app/alarms", label: "Alarms", icon: Bell },
+  { to: "/app/ai", label: "AI Ops", icon: Brain },
   { to: "/app/settings", label: "Settings", icon: Settings },
 ];
 

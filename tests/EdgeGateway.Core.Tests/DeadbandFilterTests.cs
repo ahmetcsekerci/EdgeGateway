@@ -1,5 +1,6 @@
 using EdgeGateway.Core.Filters;
 using EdgeGateway.Core.Models;
+using Xunit;
 
 namespace EdgeGateway.Core.Tests;
 
@@ -14,8 +15,9 @@ public sealed class DeadbandFilterTests
     {
         var filter = new DeadbandFilter(0.5);
         var current = new TagValue("tag1", DateTimeOffset.UtcNow, 100.0);
+        TagValue? previous = null;
 
-        var result = filter.ShouldProcess(in current, in null);
+        var result = filter.ShouldProcess(in current, in previous);
 
         Assert.True(result);
     }
@@ -26,8 +28,9 @@ public sealed class DeadbandFilterTests
         var filter = new DeadbandFilter(0.5);
         var previous = new TagValue("tag1", DateTimeOffset.UtcNow.AddSeconds(-1), 100.0);
         var current = new TagValue("tag1", DateTimeOffset.UtcNow, 100.3);
+        TagValue? prev = previous;
 
-        var result = filter.ShouldProcess(in current, in previous);
+        var result = filter.ShouldProcess(in current, in prev);
 
         Assert.False(result);
     }
@@ -38,8 +41,9 @@ public sealed class DeadbandFilterTests
         var filter = new DeadbandFilter(0.5);
         var previous = new TagValue("tag1", DateTimeOffset.UtcNow.AddSeconds(-1), 100.0);
         var current = new TagValue("tag1", DateTimeOffset.UtcNow, 100.6);
+        TagValue? prev = previous;
 
-        var result = filter.ShouldProcess(in current, in previous);
+        var result = filter.ShouldProcess(in current, in prev);
 
         Assert.True(result);
     }
@@ -50,8 +54,9 @@ public sealed class DeadbandFilterTests
         var filter = new DeadbandFilter(0.5);
         var previous = new TagValue("tag1", DateTimeOffset.UtcNow.AddSeconds(-1), 100.0);
         var current = new TagValue("tag1", DateTimeOffset.UtcNow, 100.5);
+        TagValue? prev = previous;
 
-        var result = filter.ShouldProcess(in current, in previous);
+        var result = filter.ShouldProcess(in current, in prev);
 
         Assert.False(result);
     }
@@ -62,8 +67,9 @@ public sealed class DeadbandFilterTests
         var filter = new DeadbandFilter(0.0);
         var previous = new TagValue("tag1", DateTimeOffset.UtcNow.AddSeconds(-1), 100.0);
         var current = new TagValue("tag1", DateTimeOffset.UtcNow, 100.000001);
+        TagValue? prev = previous;
 
-        var result = filter.ShouldProcess(in current, in previous);
+        var result = filter.ShouldProcess(in current, in prev);
 
         Assert.True(result);
     }
@@ -74,8 +80,9 @@ public sealed class DeadbandFilterTests
         var filter = new DeadbandFilter(10.0);
         var previous = new TagValue("tag1", DateTimeOffset.UtcNow.AddSeconds(-1), 100.0);
         var current = new TagValue("tag1", DateTimeOffset.UtcNow, 109.9);
+        TagValue? prev = previous;
 
-        var result = filter.ShouldProcess(in current, in previous);
+        var result = filter.ShouldProcess(in current, in prev);
 
         Assert.False(result);
     }
@@ -86,8 +93,9 @@ public sealed class DeadbandFilterTests
         var filter = new DeadbandFilter(10.0);
         var previous = new TagValue("tag1", DateTimeOffset.UtcNow.AddSeconds(-1), 100.0);
         var current = new TagValue("tag1", DateTimeOffset.UtcNow, 110.1);
+        TagValue? prev = previous;
 
-        var result = filter.ShouldProcess(in current, in previous);
+        var result = filter.ShouldProcess(in current, in prev);
 
         Assert.True(result);
     }
@@ -107,8 +115,9 @@ public sealed class DeadbandFilterTests
 
         var previous = new TagValue("tag1", DateTimeOffset.UtcNow.AddSeconds(-1), 100.0);
         var current = new TagValue("tag1", DateTimeOffset.UtcNow, 101.9);
+        TagValue? prev = previous;
 
-        var result = filter.ShouldProcess(in current, in previous);
+        var result = filter.ShouldProcess(in current, in prev);
 
         Assert.False(result);
     }
@@ -117,10 +126,10 @@ public sealed class DeadbandFilterTests
     public void ShouldProcess_ZeroValueChangeWithZeroPrevious_ReturnsTrue()
     {
         var filter = new DeadbandFilter(0.5);
+        var current = new TagValue("tag1", DateTimeOffset.UtcNow, 0.0);
+        TagValue? previous = null;
 
-        var result = filter.ShouldProcess(
-            in new TagValue("tag1", DateTimeOffset.UtcNow, 0.0),
-            in null);
+        var result = filter.ShouldProcess(in current, in previous);
 
         Assert.True(result);
     }
@@ -131,8 +140,9 @@ public sealed class DeadbandFilterTests
         var filter = new DeadbandFilter(0.5);
         var previous = new TagValue("tag1", DateTimeOffset.UtcNow.AddSeconds(-1), 100.0);
         var current = new TagValue("tag1", DateTimeOffset.UtcNow, 99.4);
+        TagValue? prev = previous;
 
-        var result = filter.ShouldProcess(in current, in previous);
+        var result = filter.ShouldProcess(in current, in prev);
 
         Assert.True(result);
     }
