@@ -119,6 +119,16 @@ public sealed class ScadaAlarmRule
     /// <summary>Tetiklendiğinde e-posta gönderilsin mi?</summary>
     public bool NotifyEmail { get; set; }
 
+    /// <summary>
+    /// Bastırma (suppression) bitiş zamanı. null ise bastırma yok.
+    /// Bastırma aktifken bu kurala ait alarm olayı tetiklenmez.
+    /// Bakım çalışmaları sırasında yanlış alarm yağmurunu önler.
+    /// </summary>
+    public DateTimeOffset? SuppressUntil { get; set; }
+
+    /// <summary>Bastırma sebebi (denetim izi için).</summary>
+    public string? SuppressReason { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
@@ -160,6 +170,18 @@ public sealed class ScadaAlarmEvent
 
     /// <summary>Kaç kez eskalasyon tetiklendi (Critical alarm tekrar bildirim).</summary>
     public int EscalationCount { get; set; }
+
+    /// <summary>
+    /// Alarm rafa kaldırılmışsa biteceği UTC zaman (null = rafa kaldırılmamış).
+    /// Raf süresince yeni alarm tetiklenmez ve mevcut alarm banner'da gösterilmez.
+    /// </summary>
+    public DateTimeOffset? ShelvedUntil { get; set; }
+
+    /// <summary>Rafa kaldıran kullanıcı / operatör kimliği.</summary>
+    public string? ShelvedBy { get; set; }
+
+    /// <summary>Rafa kaldırma sebebi (denetim için).</summary>
+    public string? ShelvedReason { get; set; }
 }
 
 /// <summary>

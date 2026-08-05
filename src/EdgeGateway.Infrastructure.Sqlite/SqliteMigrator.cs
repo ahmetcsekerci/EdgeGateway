@@ -224,6 +224,13 @@ public sealed class SqliteMigrator
         ("Tags", "Expression", "TEXT NOT NULL DEFAULT ''"),
         // AccessLevel: 0 = salt okunur, 1 = okuma/yazma. Yalnızca 1 yazma kabul eder.
         ("Tags", "Writable", "INTEGER NOT NULL DEFAULT 0"),
+
+        // --- Phase 2.5: Alarm Shelving & Suppression ---
+        ("alarm_events", "shelved_until", "TEXT NULL"),
+        ("alarm_events", "shelved_by", "TEXT NULL"),
+        ("alarm_events", "shelved_reason", "TEXT NULL"),
+        ("alarm_rules", "suppress_until", "TEXT NULL"),
+        ("alarm_rules", "suppress_reason", "TEXT NULL"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>

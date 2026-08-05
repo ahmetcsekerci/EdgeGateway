@@ -67,6 +67,36 @@ public interface IScadaAlarmRepository
     Task<int> AcknowledgeAllAsync(string? acknowledgedBy, CancellationToken ct = default);
 
     Task<AlarmSummary> GetSummaryAsync(CancellationToken ct = default);
+
+    // --- Shelving (Rafa Kaldırma) ---
+
+    /// <summary>
+    /// Aktif alarmı belirtilen süreyle rafa kaldırır.
+    /// Raf süresince alarm banner'da gösterilmez ve yeni tetikleme yapılmaz.
+    /// Süre dolduğunda alarm tekrar görünür hale gelir.
+    /// </summary>
+    Task<bool> ShelveAsync(long eventId, DateTimeOffset until, string? shelvedBy, string? reason, CancellationToken ct = default);
+
+    /// <summary>Rafa kaldırmayı manuel olarak kaldırır.</summary>
+    Task<bool> UnshelveAsync(long eventId, CancellationToken ct = default);
+
+    /// <summary>Süresi dolmuş rafa kaldırmaları temizler, etkilenen olayları döndürür.</summary>
+    Task<List<ScadaAlarmEvent>> ClearExpiredShelvesAsync(CancellationToken ct = default);
+
+    // --- Suppression (Bastırma) ---
+
+    /// <summary>
+    /// Bir alarm kuralını belirtilen süreyle bastırır.
+    /// Bastırma süresince kurala ait yeni olay tetiklenmez.
+    /// Bakım çalışmaları sırasında yanlış alarm yağmurunu önler.
+    /// </summary>
+    Task<bool> SuppressRuleAsync(string ruleId, DateTimeOffset until, string? reason, CancellationToken ct = default);
+
+    /// <summary>Kural bastırmasını manuel olarak kaldırır.</summary>
+    Task<bool> UnsuppressRuleAsync(string ruleId, CancellationToken ct = default);
+
+    /// <summary>Süresi dolmuş bastırmaları temizler, etkilenen kural ID'lerini döndürür.</summary>
+    Task<List<string>> ClearExpiredSuppressionsAsync(CancellationToken ct = default);
 }
 
 /// <summary>SMTP ayarlarının kalıcılığı.</summary>
