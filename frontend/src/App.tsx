@@ -1,9 +1,20 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import AppLayout from "./layouts/AppLayout";
 import ExecutiveLayout from "./layouts/ExecutiveLayout";
 import PageFallback from "./components/PageFallback";
+import LoginPage from "./pages/LoginPage";
+import { useAuth } from "./auth/AuthContext";
 import { LAYOUT_TYPES } from "./api/scada";
+
+/** Kimlik doğrulaması yoksa /login'e yönlendiren rota koruması. */
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, ready } = useAuth();
+  const location = useLocation();
+  if (!ready) return null; // ilk token çözümü bitene kadar bekle
+  if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
+  return <>{children}</>;
+}
 
 // --- Kod bölme (code splitting) -------------------------------------------
 // Sayfa bileşenleri React.lazy ile ayrı parçalara (chunk) bölünür; ana paket
@@ -36,8 +47,18 @@ function view(element: ReactNode): ReactNode {
 export default function App() {
   return (
     <Routes>
-      {/* Technical User — Gateway Setup & Operations */}
-      <Route path="/app" element={<AppLayout />}>
+      {/* Public authentication route */}
+      <Route path="/login" element={<LoginPage />} />
+
+      {/* Technical User — Gateway Setup & Operations (auth required) */}
+      <Route
+        path="/app"
+        element={
+          <RequireAuth>
+            <AppLayout />
+          </RequireAuth>
+        }
+      >
         <Route index element={view(<Dashboard />)} />
         <Route path="tags" element={view(<TagsPage />)} />
         {/* Tekil etiket detay görünümü: canlı+geçmiş trend, ayarlar, bağlı alarmlar */}
@@ -74,8 +95,15 @@ export default function App() {
         <Route path="settings" element={view(<SettingsPage />)} />
       </Route>
 
-      {/* Executive / CEO — High-Level KPIs & Alarms */}
-      <Route path="/dashboard" element={<ExecutiveLayout />}>
+      {/* Executive / CEO — High-Level KPIs & Alarms (auth required) */}
+      <Route
+        path="/dashboard"
+        element={
+          <RequireAuth>
+            <ExecutiveLayout />
+          </RequireAuth>
+        }
+      >
         <Route index element={view(<ExecutiveDashboard />)} />
         <Route path="alarms" element={view(<AlarmCenter />)} />
       </Route>

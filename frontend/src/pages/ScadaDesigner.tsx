@@ -18,6 +18,7 @@ import {
 } from "@/api/scada";
 import { getTags } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
+import { useAuth } from "@/auth/AuthContext";
 import DesignerCanvas from "@/components/designer/Canvas";
 import { ControlProvider } from "@/components/scada-widgets/ControlWidgets";
 import Palette from "@/components/designer/Palette";
@@ -34,6 +35,11 @@ interface DesignerProps {
 }
 
 export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
+  // Düzen düzenleme yalnızca Admin'e açıktır (backend de /api/layouts'u Admin ile
+  // kısıtlar). Yetkisiz roller yalnızca görüntüler; kaydetme/oluşturma gizlenir.
+  const { hasRole } = useAuth();
+  const canEditLayouts = hasRole("admin");
+
   const [layoutType, setLayoutType] = useState<LayoutType>(
     fixedType ?? LAYOUT_TYPES.ScadaProcess,
   );
@@ -316,10 +322,14 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
           ))}
         </select>
 
-        <ToolBtn onClick={handleNew} title="Yeni ekran"><Plus size={13} /></ToolBtn>
-        <ToolBtn onClick={handleDuplicateLayout} title="Ekranı çoğalt" disabled={!activeLayout}><Copy size={13} /></ToolBtn>
-        <ToolBtn onClick={handleSetDefault} title="Varsayılan yap" disabled={!activeLayout || activeLayout.isDefault}><Star size={13} /></ToolBtn>
-        <ToolBtn onClick={handleDeleteLayout} title="Ekranı sil" disabled={!activeLayout} danger><Trash2 size={13} /></ToolBtn>
+        {canEditLayouts && (
+          <>
+            <ToolBtn onClick={handleNew} title="Yeni ekran"><Plus size={13} /></ToolBtn>
+            <ToolBtn onClick={handleDuplicateLayout} title="Ekranı çoğalt" disabled={!activeLayout}><Copy size={13} /></ToolBtn>
+            <ToolBtn onClick={handleSetDefault} title="Varsayılan yap" disabled={!activeLayout || activeLayout.isDefault}><Star size={13} /></ToolBtn>
+            <ToolBtn onClick={handleDeleteLayout} title="Ekranı sil" disabled={!activeLayout} danger><Trash2 size={13} /></ToolBtn>
+          </>
+        )}
 
         <div className="flex-1" />
 
@@ -330,17 +340,19 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
           </span>
         )}
 
-        {/* AI üretimi — birincil eylem */}
-        <button
-          onClick={() => setAiOpen(true)}
-          title="Etiket topolojisinden otomatik ekran üret"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-gradient-to-r from-cyan-600 to-violet-600 text-white hover:from-cyan-500 hover:to-violet-500 shadow"
-        >
-          <Sparkles size={13} />
-          {layoutType === LAYOUT_TYPES.ScadaProcess
-            ? "Create SCADA with AI"
-            : "Create Dashboard with AI"}
-        </button>
+        {/* AI üretimi — birincil eylem (yalnızca düzen düzenleyebilenler) */}
+        {canEditLayouts && (
+          <button
+            onClick={() => setAiOpen(true)}
+            title="Etiket topolojisinden otomatik ekran üret"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-gradient-to-r from-cyan-600 to-violet-600 text-white hover:from-cyan-500 hover:to-violet-500 shadow"
+          >
+            <Sparkles size={13} />
+            {layoutType === LAYOUT_TYPES.ScadaProcess
+              ? "Create SCADA with AI"
+              : "Create Dashboard with AI"}
+          </button>
+        )}
 
         {/* mod anahtarı */}
         <div className="flex rounded-md overflow-hidden border border-slate-700">
@@ -362,14 +374,18 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
           </button>
         </div>
 
-        <button
-          onClick={handleSave}
-          disabled={!activeLayout || saving || !dirty}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-cyan-600 text-white hover:bg-cyan-500 disabled:opacity-40"
-        >
-          {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-          Save
-        </button>
+        {canEditLayouts ? (
+          <button
+            onClick={handleSave}
+            disabled={!activeLayout || saving || !dirty}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-cyan-600 text-white hover:bg-cyan-500 disabled:opacity-40"
+          >
+            {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+            Save
+          </button>
+        ) : (
+          <span className="text-[10px] text-gray-500 px-2">Read-only (Admin required to edit)</span>
+        )}
       </div>
 
       {error && (

@@ -53,6 +53,7 @@ import {
 } from "@/components/scada-widgets/ControlWidgets";
 import { useTelemetryConnected } from "@/telemetry/useTelemetry";
 import { telemetryStore } from "@/telemetry/TelemetryStore";
+import { useAuth } from "@/auth/AuthContext";
 
 // ── Kiosk Health Monitor ──────────────────────────────────────────────────
 /** Tag'lerden gelen son güncellemenin üzerinden STALE_DURATION_THRESHOLD_MS geçmişse "stale" sayılır. */
@@ -104,6 +105,11 @@ interface Props {
 }
 
 export default function KioskRuntime({ layoutType }: Props) {
+  // Etiket yazma (kontrol) yalnızca Operator+ için etkindir. Viewer rolünde
+  // kontrol widget'ları salt-okuma olur (yazma penceresi açılmaz).
+  const { hasRole } = useAuth();
+  const canWrite = hasRole("operator");
+
   const [layouts, setLayouts] = useState<ScadaLayout[]>([]);
   const [configs, setConfigs] = useState<KioskConfig[]>([]);
   const [tags, setTags] = useState<TagDefinition[]>([]);
@@ -481,7 +487,7 @@ export default function KioskRuntime({ layoutType }: Props) {
         </Centered>
       ) : (
         <ControlProvider
-          value={{ tags, interactive: true, onRequestWrite: setPending }}
+          value={{ tags, interactive: canWrite, onRequestWrite: setPending }}
         >
           {/*
             TÜM ekranlar DOM'da kalır; yalnızca opacity değişir.

@@ -109,6 +109,15 @@ public sealed class JwtAuthMiddleware
             return RbacRoleLevel.Supervisor;
         }
 
+        // --- Kullanıcı yönetimi: /api/admin/users ---
+        // Listeleme (GET) → Supervisor+; oluştur/güncelle/sil → yalnızca Admin.
+        if (segments.Length >= 3
+            && resource.Equals("admin", StringComparison.OrdinalIgnoreCase)
+            && segments[2].Equals("users", StringComparison.OrdinalIgnoreCase))
+        {
+            return isMutation ? RbacRoleLevel.Admin : RbacRoleLevel.Supervisor;
+        }
+
         return null;
     }
 

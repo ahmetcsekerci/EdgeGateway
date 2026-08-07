@@ -22,6 +22,8 @@ import {
   Database,
 } from "lucide-react";
 import SmtpSettingsCard from "@/components/SmtpSettingsCard";
+import UserManagement from "./UserManagement";
+import { useAuth } from "@/auth/AuthContext";
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B";
@@ -37,6 +39,8 @@ function formatDate(iso: string): string {
 }
 
 export default function SettingsPage() {
+  const { hasRole } = useAuth();
+  const [tab, setTab] = useState<"general" | "users">("general");
   // Backup state
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [loadingBackups, setLoadingBackups] = useState(false);
@@ -145,7 +149,23 @@ export default function SettingsPage() {
         </p>
       </div>
 
-      {/* Action feedback toast */}
+      {/* Tabs — Users tab is Supervisor/Admin only */}
+      <div className="flex gap-1 border-b border-gray-800">
+        <TabBtn active={tab === "general"} onClick={() => setTab("general")}>
+          General
+        </TabBtn>
+        {hasRole("supervisor") && (
+          <TabBtn active={tab === "users"} onClick={() => setTab("users")}>
+            Users
+          </TabBtn>
+        )}
+      </div>
+
+      {tab === "users" && hasRole("supervisor") && <UserManagement />}
+
+      {tab === "general" && (
+        <>
+          {/* Action feedback toast */}
       {actionFeedback && (
         <div className="flex items-center gap-2 px-4 py-2 rounded-md bg-industrial-500/10 border border-industrial-500/20 text-sm text-industrial-400">
           <CheckCircle2 size={16} />
@@ -365,8 +385,33 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* SMTP bildirim yapılandırması (SCADA alarm e-postaları). */}
-      <SmtpSettingsCard />
+          {/* SMTP bildirim yapılandırması (SCADA alarm e-postaları). */}
+          <SmtpSettingsCard />
+        </>
+      )}
     </div>
+  );
+}
+
+function TabBtn({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+        active
+          ? "border-industrial-500 text-white"
+          : "border-transparent text-gray-500 hover:text-gray-300"
+      }`}
+    >
+      {children}
+    </button>
   );
 }

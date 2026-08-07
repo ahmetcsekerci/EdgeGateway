@@ -4,8 +4,10 @@
 
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import AlarmBanner from "@/components/AlarmBanner";
 import ThemeToggle from "@/components/ThemeToggle";
+import { useAuth, roleBadge } from "@/auth/AuthContext";
 import {
   useTelemetryBridge,
   useTelemetryConnected,
@@ -28,6 +30,8 @@ import {
   Loader2,
   Radio,
   Brain,
+  LogOut,
+  UserCircle,
 } from "lucide-react";
 
 const navigation = [
@@ -46,10 +50,17 @@ const navigation = [
 
 export default function AppLayout() {
   const [collapsed, setCollapsed] = useState(false);
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   // Uygulama genelinde TEK SignalR bağlantısı: telemetri + alarm olayları.
   useTelemetryBridge();
   const connected = useTelemetryConnected();
   const reconnecting = false;
+
+  const handleLogout = () => {
+    logout();
+    navigate("/login", { replace: true });
+  };
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
@@ -132,6 +143,35 @@ export default function AppLayout() {
               Technical Panel
             </span>
           </div>
+
+          {/* User badge + role + logout */}
+          {user && (
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
+                <UserCircle size={20} className="text-gray-400" />
+                <div className="leading-tight text-right">
+                  <div className="text-xs font-medium text-gray-200">
+                    {user.fullName}
+                  </div>
+                  <div className="text-[10px] text-gray-500 font-mono">
+                    @{user.username}
+                  </div>
+                </div>
+                <span
+                  className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-medium border ${roleBadge(user.role).className}`}
+                >
+                  {roleBadge(user.role).label}
+                </span>
+              </div>
+              <button
+                onClick={handleLogout}
+                title="Logout"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs text-gray-400 hover:text-white hover:bg-gray-800 border border-gray-700"
+              >
+                <LogOut size={14} /> Logout
+              </button>
+            </div>
+          )}
         </header>
 
         {/* Page content */}

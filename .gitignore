@@ -44,6 +44,11 @@ frontend/dist/
 *.db-shm
 *.sqlite
 *.sqlite3
+# NOT: macOS büyük/küçük harf duyarsız dosya sisteminde '*.sqlite' deseni
+# 'src/EdgeGateway.Infrastructure.Sqlite' KAYNAK dizinini de eşleştirir ('.Sqlite'
+# ile biter) ve içindeki yeni kaynak dosyaları sessizce yok sayar. Kaynak dizinini
+# açıkça geri dahil et (yalnızca gerçek .sqlite VERİTABANI dosyaları yok sayılsın).
+!src/EdgeGateway.Infrastructure.Sqlite/
 data/
 **/data/
 **/logs/
