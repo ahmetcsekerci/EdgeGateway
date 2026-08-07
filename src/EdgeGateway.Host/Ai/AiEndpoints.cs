@@ -13,6 +13,12 @@ public static class AiEndpoints
         ai.MapGet("/status", GetStatus);
         ai.MapPost("/generate-scada", GenerateScada);
         ai.MapPost("/generate-dashboard", GenerateDashboard);
+
+        // Phase 5 — AI Operations
+        ai.MapPost("/anomaly/score", ScoreAnomaly);
+        ai.MapGet("/anomaly/stats/{tagId}", GetAnomalyStats);
+        ai.MapPost("/query", NaturalLanguageQuery);
+        ai.MapPost("/alarm-rationalization", AlarmRationalization);
     }
 
     /// <summary>
@@ -69,6 +75,77 @@ public static class AiEndpoints
         var result = await service.GenerateAsync(layoutType, req, ct);
         return Results.Ok(result);
     }
+
+    // ──────────────────────────────────────────
+    // Phase 5.1 — Anomaly Detection
+    // ──────────────────────────────────────────
+
+    /// <summary>
+    /// Score a tag value for anomaly using Modified Z-Score.
+    /// POST /api/ai/anomaly/score
+    /// </summary>
+    private static IResult ScoreAnomaly(
+        AiAnomalyDetector detector,
+        AnomalyScoreRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.TagId))
+            return Results.BadRequest(new ErrorResponse { Error = "TagId is required." });
+
+        var result = detector.Score(request.TagId, request.Value, request.Timestamp ?? DateTimeOffset.UtcNow);
+        return Results.Ok(result);
+    }
+
+    /// <summary>
+    /// Get rolling-window statistics for a tag.
+    /// GET /api/ai/anomaly/stats/{tagId}
+    /// </summary>
+    private static IResult GetAnomalyStats(
+        AiAnomalyDetector detector,
+        string tagId)
+    {
+        var stats = detector.GetStats(tagId);
+        if (stats is null)
+            return Results.NotFound(new ErrorResponse { Error = $"No statistics available for tag '{tagId}'." });
+
+        return Results.Ok(stats);
+    }
+
+    // ──────────────────────────────────────────
+    // Phase 5.2 — Natural Language Tag Query
+    // ──────────────────────────────────────────
+
+    /// <summary>
+    /// Translate a natural-language question into a tag query result.
+    /// POST /api/ai/query
+    /// </summary>
+    private static async Task<IResult> NaturalLanguageQuery(
+        AiNaturalLanguageQueryService queryService,
+        NaturalLanguageQueryRequest request,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Question))
+            return Results.BadRequest(new ErrorResponse { Error = "Question is required." });
+
+        var result = await queryService.ExecuteAsync(request.Question, ct);
+        return Results.Ok(result);
+    }
+
+    // ──────────────────────────────────────────
+    // Phase 5.3 — AI Alarm Rationalization
+    // ──────────────────────────────────────────
+
+    /// <summary>
+    /// Analyze a batch of active alarms and return AI-powered rationalization.
+    /// POST /api/ai/alarm-rationalization
+    /// </summary>
+    private static async Task<IResult> AlarmRationalization(
+        AiAlarmRationalizationService rationalizationService,
+        AlarmRationalizationRequest request,
+        CancellationToken ct)
+    {
+        var result = await rationalizationService.AnalyzeRecentAsync(request.WindowMinutes, ct);
+        return Results.Ok(result);
+    }
 }
 
 /// <summary>AI motor durumu yanıtı.</summary>
@@ -81,4 +158,24 @@ public sealed class AiStatusResponse
 
     public string Engine { get; set; } = "heuristic";
     public string? Notice { get; set; }
+}
+
+/// <summary>Request for anomaly scoring of a tag value.</summary>
+public sealed class AnomalyScoreRequest
+{
+    public string TagId { get; set; } = string.Empty;
+    public double Value { get; set; }
+    public DateTimeOffset? Timestamp { get; set; }
+}
+
+/// <summary>Request for natural language tag query.</summary>
+public sealed class NaturalLanguageQueryRequest
+{
+    public string Question { get; set; } = string.Empty;
+}
+
+/// <summary>Request for AI alarm rationalization.</summary>
+public sealed class AlarmRationalizationRequest
+{
+    public int WindowMinutes { get; set; } = 15;
 }

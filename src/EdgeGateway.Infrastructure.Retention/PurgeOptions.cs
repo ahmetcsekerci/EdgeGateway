@@ -16,4 +16,11 @@ public sealed class PurgeOptions
 
     /// <summary>Normal koşullarda (düşük disk basıncı) korunacak maksimum veri yaşı (gün). Varsayılan: 30.</summary>
     public int MaxAgeDays { get; set; } = 30;
+
+    /// <summary>
+    /// Denetim/olay tablolarında (<c>tag_write_logs</c>, <c>alarm_events</c>)
+    /// korunacak maksimum yaş (gün). Disk basıncından bağımsız, yaş temelli
+    /// uygulanır. Aktif alarmlar yaşına bakılmaksızın korunur. Varsayılan: 90.
+    /// </summary>
+    public int AuditMaxAgeDays { get; set; } = 90;
 }

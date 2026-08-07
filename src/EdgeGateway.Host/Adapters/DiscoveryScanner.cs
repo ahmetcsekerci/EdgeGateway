@@ -148,7 +148,10 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
         try
         {
             client = new ModbusTcpClient { ConnectTimeout = 5000, ReadTimeout = 5000 };
-            await Task.Run(() => client.Connect($"{host}:{port}"), ct).ConfigureAwait(false);
+            // Konteyner/DNS adlarını (örn. "modbus-sim") IPEndPoint'e çöz — string
+            // aşırı yüklemesi yalnızca sayısal IP kabul eder.
+            var endpoint = ModbusEndpoint.Resolve(host, port);
+            await Task.Run(() => client.Connect(endpoint), ct).ConfigureAwait(false);
 
             const byte unitIdentifier = 1;
 

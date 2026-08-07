@@ -13,11 +13,12 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
 {
     private const string RuleColumns =
         "id, tag_id, name, severity, alarm_type, threshold_value, deadband, " +
-        "is_enabled, notify_email, created_at, updated_at";
+        "is_enabled, notify_email, suppress_until, suppress_reason, created_at, updated_at";
 
     private const string EventColumns =
         "id, rule_id, tag_id, rule_name, severity, alarm_type, state, " +
-        "value_at_trigger, threshold_value, triggered_at, cleared_at, acknowledged_at, acknowledged_by";
+        "value_at_trigger, threshold_value, triggered_at, cleared_at, " +
+        "acknowledged_at, acknowledged_by, shelved_until, shelved_by, shelved_reason";
 
     private readonly ISqliteConnectionFactory _db;
 
@@ -83,10 +84,12 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.CommandText = """
             INSERT INTO alarm_rules
                 (id, tag_id, name, severity, alarm_type, threshold_value, deadband,
-                 is_enabled, notify_email, created_at, updated_at)
+                 is_enabled, notify_email, suppress_until, suppress_reason,
+                 created_at, updated_at)
             VALUES
                 (@Id, @TagId, @Name, @Severity, @AlarmType, @Threshold, @Deadband,
-                 @IsEnabled, @NotifyEmail, @CreatedAt, @UpdatedAt)
+                 @IsEnabled, @NotifyEmail, @SuppressUntil, @SuppressReason,
+                 @CreatedAt, @UpdatedAt)
             ON CONFLICT(id) DO UPDATE SET
                 tag_id = excluded.tag_id,
                 name = excluded.name,
@@ -96,6 +99,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 deadband = excluded.deadband,
                 is_enabled = excluded.is_enabled,
                 notify_email = excluded.notify_email,
+                suppress_until = excluded.suppress_until,
+                suppress_reason = excluded.suppress_reason,
                 updated_at = excluded.updated_at
             """;
         cmd.Parameters.AddWithValue("@Id", rule.Id);
@@ -107,6 +112,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.Parameters.AddWithValue("@Deadband", rule.Deadband);
         cmd.Parameters.AddWithValue("@IsEnabled", rule.IsEnabled ? 1 : 0);
         cmd.Parameters.AddWithValue("@NotifyEmail", rule.NotifyEmail ? 1 : 0);
+        cmd.Parameters.AddWithValue("@SuppressUntil", (object?)IsoOrNull(rule.SuppressUntil) ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@SuppressReason", (object?)rule.SuppressReason ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@CreatedAt", Iso(rule.CreatedAt));
         cmd.Parameters.AddWithValue("@UpdatedAt", Iso(rule.UpdatedAt));
 
@@ -465,8 +472,10 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         Deadband = r.GetDouble(6),
         IsEnabled = r.GetInt32(7) != 0,
         NotifyEmail = r.GetInt32(8) != 0,
-        CreatedAt = ParseTs(r.GetString(9)),
-        UpdatedAt = ParseTs(r.GetString(10)),
+        SuppressUntil = ParseTsOrNull(r, 9),
+        SuppressReason = r.IsDBNull(10) ? null : r.GetString(10),
+        CreatedAt = ParseTs(r.GetString(11)),
+        UpdatedAt = ParseTs(r.GetString(12)),
     };
 
     private static ScadaAlarmEvent MapEvent(SqliteDataReader r) => new()
@@ -484,5 +493,185 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         ClearedAt = ParseTsOrNull(r, 10),
         AcknowledgedAt = ParseTsOrNull(r, 11),
         AcknowledgedBy = r.IsDBNull(12) ? null : r.GetString(12),
+        ShelvedUntil = ParseTsOrNull(r, 13),
+        ShelvedBy = r.IsDBNull(14) ? null : r.GetString(14),
+        ShelvedReason = r.IsDBNull(15) ? null : r.GetString(15),
     };
+
+    // ==================== Shelving / Suppression ====================
+
+    /// <inheritdoc />
+    public async Task<bool> ShelveAsync(long eventId, DateTimeOffset until, string? shelvedBy, string? reason, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE alarm_events SET
+                shelved_until = @Until,
+                shelved_by = @By,
+                shelved_reason = @Reason
+            WHERE id = @Id
+            """;
+        cmd.Parameters.AddWithValue("@Id", eventId);
+        cmd.Parameters.AddWithValue("@Until", Iso(until));
+        cmd.Parameters.AddWithValue("@By", (object?)shelvedBy ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Reason", (object?)reason ?? DBNull.Value);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> UnshelveAsync(long eventId, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE alarm_events SET
+                shelved_until = NULL,
+                shelved_by = NULL,
+                shelved_reason = NULL
+            WHERE id = @Id
+            """;
+        cmd.Parameters.AddWithValue("@Id", eventId);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    /// <inheritdoc />
+    public async Task<List<ScadaAlarmEvent>> ClearExpiredShelvesAsync(CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        try
+        {
+            // Etkilenen olayları önce oku.
+            using var selCmd = conn.CreateCommand();
+            selCmd.CommandText = $"""
+                SELECT {EventColumns} FROM alarm_events
+                WHERE shelved_until IS NOT NULL AND shelved_until <= @Now
+                   AND state IN ('ActiveUnack', 'ActiveAck', 'ClearedUnack', 'ClearedAck')
+                """;
+            selCmd.Parameters.AddWithValue("@Now", Iso(now));
+
+            var expired = new List<ScadaAlarmEvent>();
+            using (var reader = await selCmd.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    expired.Add(MapEvent(reader));
+                }
+            }
+
+            // Raf kaldırma bayrağını temizle.
+            using var updCmd = conn.CreateCommand();
+            updCmd.CommandText = """
+                UPDATE alarm_events SET
+                    shelved_until = NULL,
+                    shelved_by = NULL,
+                    shelved_reason = NULL
+                WHERE shelved_until IS NOT NULL AND shelved_until <= @Now
+                """;
+            updCmd.Parameters.AddWithValue("@Now", Iso(now));
+            await updCmd.ExecuteNonQueryAsync(ct);
+
+            tx.Commit();
+            return expired;
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> SuppressRuleAsync(string ruleId, DateTimeOffset until, string? reason, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE alarm_rules SET
+                suppress_until = @Until,
+                suppress_reason = @Reason,
+                updated_at = @UpdatedAt
+            WHERE id = @Id
+            """;
+        cmd.Parameters.AddWithValue("@Id", ruleId);
+        cmd.Parameters.AddWithValue("@Until", Iso(until));
+        cmd.Parameters.AddWithValue("@Reason", (object?)reason ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@UpdatedAt", Iso(DateTimeOffset.UtcNow));
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> UnsuppressRuleAsync(string ruleId, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE alarm_rules SET
+                suppress_until = NULL,
+                suppress_reason = NULL,
+                updated_at = @UpdatedAt
+            WHERE id = @Id
+            """;
+        cmd.Parameters.AddWithValue("@Id", ruleId);
+        cmd.Parameters.AddWithValue("@UpdatedAt", Iso(DateTimeOffset.UtcNow));
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    /// <inheritdoc />
+    public async Task<List<string>> ClearExpiredSuppressionsAsync(CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        try
+        {
+            // Etkilenen kural ID'lerini oku.
+            using var selCmd = conn.CreateCommand();
+            selCmd.CommandText = """
+                SELECT id FROM alarm_rules
+                WHERE suppress_until IS NOT NULL AND suppress_until <= @Now
+                """;
+            selCmd.Parameters.AddWithValue("@Now", Iso(now));
+
+            var expired = new List<string>();
+            using (var reader = await selCmd.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    expired.Add(reader.GetString(0));
+                }
+            }
+
+            // Bastırma bayrağını temizle.
+            using var updCmd = conn.CreateCommand();
+            updCmd.CommandText = """
+                UPDATE alarm_rules SET
+                    suppress_until = NULL,
+                    suppress_reason = NULL,
+                    updated_at = @Now2
+                WHERE suppress_until IS NOT NULL AND suppress_until <= @Now
+                """;
+            updCmd.Parameters.AddWithValue("@Now", Iso(now));
+            updCmd.Parameters.AddWithValue("@Now2", Iso(now));
+            await updCmd.ExecuteNonQueryAsync(ct);
+
+            tx.Commit();
+            return expired;
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+    }
 }

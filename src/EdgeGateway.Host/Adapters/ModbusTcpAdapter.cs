@@ -169,7 +169,10 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             WriteTimeout = _timeoutMs,
         };
 
-        await Task.Run(() => _client.Connect($"{_host}:{_port}"), ct);
+        // Konteyner/DNS adlarını çöz (FluentModbus string aşırı yüklemesi yalnızca
+        // sayısal IP kabul eder — "modbus-sim" gibi adlar için IPEndPoint gerekir).
+        var endpoint = ModbusEndpoint.Resolve(_host, _port);
+        await Task.Run(() => _client.Connect(endpoint), ct);
     }
 
     private void StartPolling()
@@ -334,14 +337,31 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
 
     private static int ParseAddress(string address)
     {
-        // Format: HR40001 → register 0 (zero-based)
-        var span = address.AsSpan();
-        var numericPart = span.Length > 2 ? span[2..] : span;
-        if (int.TryParse(numericPart, out var raw))
+        // Hem "HR40001" (harf önekli) hem de discovery/DB'nin ürettiği "40001"
+        // (öneksiz) biçimini destekler. ÖNCEKI sürüm sabit 2 karakter atıyordu;
+        // bu, öneksiz "40001" için yanlış register (offset 1) okumasına yol açıyordu.
+        var trimmed = address.Trim();
+
+        // Baştaki harf önekini (HR/IR/CO/DI) atla, sayısal kısmı al.
+        var start = 0;
+        while (start < trimmed.Length && !char.IsDigit(trimmed[start]))
         {
-            return raw >= 40001 ? raw - 40001 : raw;
+            start++;
         }
-        return 0;
+
+        if (!int.TryParse(trimmed.AsSpan(start), out var raw))
+        {
+            return 0;
+        }
+
+        // Modbus 4xxxx/3xxxx/1xxxx/0xxxx gösterimi → blok içi 0-tabanlı ofset.
+        return raw switch
+        {
+            >= 40001 => raw - 40001,  // holding registers
+            >= 30001 => raw - 30001,  // input registers
+            >= 10001 => raw - 10001,  // discrete inputs
+            _ => raw                  // coils / zaten 0-tabanlı
+        };
     }
 
     private static double ConvertRaw(byte[] data, string? dataType)

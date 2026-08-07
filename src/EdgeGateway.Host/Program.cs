@@ -117,6 +117,9 @@ try
 
     builder.Services.AddAuthorization();
 
+    // --- RBAC: Role-based authorization policies (admin | supervisor | operator | viewer) ---
+    builder.Services.AddRbacAuthorization();
+
     // --- CORS: Geliştirme sırasında React dev server için; üretimde güvenlik duvarı/ZTNA yönetir ---
     builder.Services.AddCors(options =>
     {
@@ -162,6 +165,30 @@ try
         runtimeConfig.MqttTopic = mqttTopic;
     }
 
+    // Modbus ortam değişkeni geçersiz kılmaları (docker-compose: Modbus__Host/Port).
+    var modbusHost = builder.Configuration["Modbus:Host"];
+    if (!string.IsNullOrWhiteSpace(modbusHost))
+    {
+        runtimeConfig.ModbusHost = modbusHost;
+    }
+
+    if (int.TryParse(builder.Configuration["Modbus:Port"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var modbusPort)
+        && modbusPort is > 0 and <= 65535)
+    {
+        runtimeConfig.ModbusPort = modbusPort;
+    }
+
+    if (int.TryParse(builder.Configuration["Modbus:UnitId"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var modbusUnit)
+        && modbusUnit is >= 0 and <= 255)
+    {
+        runtimeConfig.ModbusUnitId = modbusUnit;
+    }
+
+    if (bool.TryParse(builder.Configuration["Modbus:Enabled"], out var modbusEnabled))
+    {
+        runtimeConfig.ModbusEnabled = modbusEnabled;
+    }
+
     builder.Services.AddSingleton(runtimeConfig);
 
     // --- Yapılandırma bölümlerini seçeneklere bağla (AOT-güvenli: dinamik bağlayıcı yok) ---
@@ -177,6 +204,7 @@ try
     var purgeCheckInterval = builder.Configuration[$"{PurgeOptions.SectionName}:CheckInterval"];
     var purgeDiskPath = builder.Configuration[$"{PurgeOptions.SectionName}:DiskPath"];
     var purgeMaxAgeDays = builder.Configuration[$"{PurgeOptions.SectionName}:MaxAgeDays"];
+    var purgeAuditMaxAgeDays = builder.Configuration[$"{PurgeOptions.SectionName}:AuditMaxAgeDays"];
     builder.Services.Configure<PurgeOptions>(options =>
     {
         if (TimeSpan.TryParse(purgeCheckInterval, CultureInfo.InvariantCulture, out var interval))
@@ -192,6 +220,12 @@ try
         if (int.TryParse(purgeMaxAgeDays, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxAge))
         {
             options.MaxAgeDays = maxAge;
+        }
+
+        if (int.TryParse(purgeAuditMaxAgeDays, NumberStyles.Integer, CultureInfo.InvariantCulture, out var auditMaxAge)
+            && auditMaxAge > 0)
+        {
+            options.AuditMaxAgeDays = auditMaxAge;
         }
     });
 
@@ -271,6 +305,12 @@ try
     builder.Services.AddHttpClient<DeepSeekClient>();
     builder.Services.AddSingleton<AiLayoutGeneratorService>();
 
+    // --- Phase 5: Gelişmiş AI servisleri ---
+    builder.Services.AddSingleton<AiAnomalyDetector>();
+    builder.Services.AddSingleton<AiNaturalLanguageQueryService>();
+    builder.Services.AddSingleton<AiAlarmRationalizationService>();
+    builder.Services.AddHostedService<AiAnomalyBootstrap>();
+
     // --- KPI / Executive Dashboard motorları ---
     builder.Services.AddSingleton<IOeeEngine, OeeEngine>();
     builder.Services.AddSingleton<IEnergyEngine, EnergyEngine>();
@@ -310,11 +350,28 @@ try
     var opcUaUseSecurity = bool.TryParse(builder.Configuration["OpcUa:UseSecurity"], out var opcSec) && opcSec;
 
     // Üretimde OPC UA sunucu sertifikasını doğrula (MITM koruması).
-    // Simülatör/geliştirme ortamında kendinden imzalı sertifikalar kabul edilir.
+    // Yapılandırma ANAHTARI TANIMSIZSA: Production'da varsayılan false (güvenli),
+    // Development/simülatörde true (kendinden imzalı sertifikalarla çalışma kolaylığı).
     var opcUaAcceptUntrusted =
         !bool.TryParse(builder.Configuration["OpcUa:AcceptUntrustedCertificates"], out var opcAccept)
             ? !builder.Environment.IsProduction()
             : opcAccept;
+
+    // Üretimde güvenilmeyen sertifikaların açıkça açılması ciddi bir MITM riskidir;
+    // gizli kalmasın diye kritik seviyede uyarı bas.
+    if (opcUaAcceptUntrusted && builder.Environment.IsProduction())
+    {
+        Log.Warning(
+            "GÜVENLİK: OpcUa:AcceptUntrustedCertificates=true Production ortamında açık — " +
+            "güvenilmeyen (kendinden imzalı) OPC UA sunucu sertifikaları kabul edilecek (MITM riski). " +
+            "Sunucu sertifikasını /data/certificates/opcua/trusted altına ekleyip bu değeri false yapın.");
+    }
+    else if (!opcUaAcceptUntrusted)
+    {
+        Log.Information(
+            "OpcUa sertifika doğrulaması ETKİN — güvenilmeyen sunucu sertifikaları reddedilecek " +
+            "(/data/certificates/opcua/rejected altına yazılır).");
+    }
 
     builder.Services.AddSingleton<IProtocolAdapter>(sp =>
     {
@@ -355,6 +412,51 @@ try
             }
         };
         return new MqttTestAdapter(config, logger);
+    });
+
+    // --- Modbus TCP adaptörü (canlı yayın: modbus-sim'den holding register okur) ---
+    // İçe aktarılan Modbus etiketleri (Protocol=modbus, AdapterInstance=modbus-primary)
+    // AdapterTagSynchronizer tarafından bu örneğe atanır ve periyodik olarak
+    // yoklanır → DeadbandFilter → SignalR → SensorData.
+    builder.Services.AddSingleton<IProtocolAdapter>(sp =>
+    {
+        var logger = sp.GetRequiredService<ILogger<ModbusTcpAdapter>>();
+        var config = new AdapterConfiguration
+        {
+            InstanceName = AdapterTypeKey.Instances.Modbus,
+            AdapterType = "ModbusTcp",
+            AutoStart = runtimeConfig.ModbusEnabled,
+            Parameters = new JsonObject
+            {
+                ["Host"] = runtimeConfig.ModbusHost,
+                ["Port"] = runtimeConfig.ModbusPort,
+                ["UnitIdentifier"] = runtimeConfig.ModbusUnitId,
+                ["PollIntervalMs"] = runtimeConfig.ModbusPollIntervalMs
+            }
+        };
+        return new ModbusTcpAdapter(config, logger);
+    });
+
+    // --- Sparkplug B adaptörü (Eclipse Tahu uyumlu, varsayılan kapalı) ---
+    builder.Services.AddSingleton<IProtocolAdapter>(sp =>
+    {
+        var logger = sp.GetRequiredService<ILogger<SparkplugBAdapter>>();
+        var config = new AdapterConfiguration
+        {
+            InstanceName = AdapterTypeKey.Instances.SparkplugB,
+            AdapterType = "SparkplugB",
+            AutoStart = false,
+            Parameters = new JsonObject
+            {
+                ["BrokerHost"] = "localhost",
+                ["BrokerPort"] = 1883,
+                ["GroupId"] = "EdgeGateway",
+                ["EdgeNodeId"] = "gateway-01",
+                ["KeepAliveSeconds"] = 30,
+                ["PublishIntervalMs"] = 1000
+            }
+        };
+        return new SparkplugBAdapter(config, logger);
     });
 
     // Adaptörleri kayıt defterine ekler, etiketleri dağıtır ve başlatır.

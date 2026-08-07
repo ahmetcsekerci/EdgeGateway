@@ -31,6 +31,9 @@ public static class AdapterTypeKey
 
         /// <summary>Varsayılan MQTT adaptör örneği.</summary>
         public const string Mqtt = "mqtt-primary";
+
+        /// <summary>Varsayılan Sparkplug B adaptör örneği.</summary>
+        public const string SparkplugB = "sparkplugb-primary";
     }
 
     /// <summary>

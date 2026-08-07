@@ -40,6 +40,12 @@ public static class ScadaEndpoints
         events.MapGet("/summary", GetAlarmEventSummary);
         events.MapPost("/{id:long}/ack", AcknowledgeAlarmEvent);
         events.MapPost("/ack-all", AcknowledgeAllAlarmEvents);
+        events.MapPost("/{id:long}/shelve", ShelveEvent);
+        events.MapPost("/{id:long}/unshelve", UnshelveEvent);
+
+        // Alarm kuralı bastırma
+        rules.MapPost("/{id}/suppress", SuppressRule);
+        rules.MapPost("/{id}/unsuppress", UnsuppressRule);
 
         // ------------------------------------------------------------ SMTP
         var smtp = app.MapGroup("/api/smtp");
@@ -69,11 +75,16 @@ public static class ScadaEndpoints
     // ======================================================= Kontrol (yazma)
 
     /// <summary>
-    /// POST /api/tags/{id}/write  —  { "value": 123.45, "userId": "operator" }
-    /// Select-Before-Operate onayı istemcide alınır; sunucu erişim denetimi yapar
-    /// ve her denemeyi denetim iznine kaydeder.
+    /// POST /api/tags/{id}/write  —  { "value": 123.45 }
+    ///
+    /// GÜVENLİK: JwtAuthMiddleware tarafından korunur (geçersiz/eksik token → 401,
+    /// Operator altı rol → 403). Denetim kaydına yazılan kullanıcı kimliği gövdeden
+    /// DEĞİL doğrulanmış JWT'den (<see cref="HttpContext.User"/>) alınır.
+    /// Select-Before-Operate onayı istemcide alınır; sunucu ayrıca erişim (writable)
+    /// denetimi yapar ve her denemeyi kaydeder.
     /// </summary>
     private static async Task<IResult> WriteTag(
+        HttpContext httpContext,
         TagWriteService writer,
         long id,
         TagWriteRequest request,
@@ -84,9 +95,12 @@ public static class ScadaEndpoints
             return Results.BadRequest(new ErrorResponse { Error = "Değer sonlu bir sayı olmalıdır." });
         }
 
-        var result = await writer.WriteAsync(id, request.Value, request.UserId, ct);
+        // Kimlik yalnızca doğrulanmış token'dan alınır — gövdedeki userId yok sayılır.
+        var user = JwtIdentity.ResolveUser(httpContext.User);
 
-        // Reddedilen yazma 403 döner — istemci bunu hata olarak göstermelidir.
+        var result = await writer.WriteAsync(id, request.Value, user, ct);
+
+        // Erişim reddi (salt-okunur / hesaplanan etiket) 403 döner.
         return result.Success ? Results.Ok(result) : Results.Json(result, statusCode: 403);
     }
 
@@ -376,6 +390,112 @@ public static class ScadaEndpoints
         return Results.Ok(new AckAllResponse { Acknowledged = count });
     }
 
+    // =========================================== Rafa Kaldırma & Bastırma
+
+    /// <summary>
+    /// POST /api/alarm-events/{id}/shelve
+    /// Alarmı belirtilen süreyle rafa kaldırır.
+    /// Gövde: { "durationMinutes": 60, "reason": "Bakım çalışması" }
+    /// </summary>
+    private static async Task<IResult> ShelveEvent(
+        IScadaAlarmRepository repo,
+        AlarmEvaluatorService evaluator,
+        long id,
+        ShelveRequest request,
+        CancellationToken ct)
+    {
+        var duration = Math.Clamp(request.DurationMinutes, 1, 1440); // 1dk - 24sa
+        var until = DateTimeOffset.UtcNow.AddMinutes(duration);
+
+        var ok = await repo.ShelveAsync(id, until, request.UserId, request.Reason, ct);
+        if (!ok)
+        {
+            return Results.NotFound(new ErrorResponse { Error = "Alarm olayı bulunamadı." });
+        }
+
+        // Güncel olayı yayınla (raf durumunu istemcilere bildir).
+        var evt = await repo.GetEventByIdAsync(id, ct);
+        if (evt is not null)
+        {
+            await evaluator.BroadcastAsync(evt, ct);
+        }
+
+        return Results.Ok(new { id, shelvedUntil = until });
+    }
+
+    /// <summary>
+    /// POST /api/alarm-events/{id}/unshelve
+    /// Raf kaldırmayı manuel olarak iptal eder.
+    /// </summary>
+    private static async Task<IResult> UnshelveEvent(
+        IScadaAlarmRepository repo,
+        AlarmEvaluatorService evaluator,
+        long id,
+        CancellationToken ct)
+    {
+        var ok = await repo.UnshelveAsync(id, ct);
+        if (!ok)
+        {
+            return Results.NotFound(new ErrorResponse { Error = "Alarm olayı bulunamadı." });
+        }
+
+        var evt = await repo.GetEventByIdAsync(id, ct);
+        if (evt is not null)
+        {
+            await evaluator.BroadcastAsync(evt, ct);
+        }
+
+        return Results.Ok(new { id, unshelved = true });
+    }
+
+    /// <summary>
+    /// POST /api/alarm-rules/{id}/suppress
+    /// Alarm kuralını belirtilen süreyle bastırır.
+    /// Gövde: { "durationMinutes": 120, "reason": "Planlı bakım" }
+    /// </summary>
+    private static async Task<IResult> SuppressRule(
+        IScadaAlarmRepository repo,
+        AlarmEvaluatorService evaluator,
+        string id,
+        SuppressRequest request,
+        CancellationToken ct)
+    {
+        var duration = Math.Clamp(request.DurationMinutes, 1, 10080); // 1dk - 7 gün
+        var until = DateTimeOffset.UtcNow.AddMinutes(duration);
+
+        var ok = await repo.SuppressRuleAsync(id, until, request.Reason, ct);
+        if (!ok)
+        {
+            return Results.NotFound(new ErrorResponse { Error = "Alarm kuralı bulunamadı." });
+        }
+
+        // Değerlendirici önbelleğini tazele — bastırma anında etkili olsun.
+        await evaluator.ReloadRulesAsync(ct);
+
+        return Results.Ok(new { ruleId = id, suppressUntil = until });
+    }
+
+    /// <summary>
+    /// POST /api/alarm-rules/{id}/unsuppress
+    /// Kural bastırmasını manuel olarak kaldırır.
+    /// </summary>
+    private static async Task<IResult> UnsuppressRule(
+        IScadaAlarmRepository repo,
+        AlarmEvaluatorService evaluator,
+        string id,
+        CancellationToken ct)
+    {
+        var ok = await repo.UnsuppressRuleAsync(id, ct);
+        if (!ok)
+        {
+            return Results.NotFound(new ErrorResponse { Error = "Alarm kuralı bulunamadı." });
+        }
+
+        await evaluator.ReloadRulesAsync(ct);
+
+        return Results.Ok(new { ruleId = id, unsuppressed = true });
+    }
+
     // ================================================================ SMTP
 
     private static async Task<IResult> GetSmtpSettings(ISmtpSettingsRepository repo, CancellationToken ct)
@@ -547,6 +667,29 @@ public sealed class AckRequest
 public sealed class AckAllResponse
 {
     public int Acknowledged { get; set; }
+}
+
+/// <summary>Alarm rafa kaldırma (shelve) isteği.</summary>
+public sealed class ShelveRequest
+{
+    /// <summary>Raf süresi (dakika). 1-1440 arası (1dk - 24sa).</summary>
+    public int DurationMinutes { get; set; } = 60;
+
+    /// <summary>Raf kaldıran kullanıcı (denetim izi için).</summary>
+    public string? UserId { get; set; }
+
+    /// <summary>Raf kaldırma nedeni (opsiyonel).</summary>
+    public string? Reason { get; set; }
+}
+
+/// <summary>Alarm kuralı bastırma (suppress) isteği.</summary>
+public sealed class SuppressRequest
+{
+    /// <summary>Bastırma süresi (dakika). 1-10080 arası (1dk - 7 gün).</summary>
+    public int DurationMinutes { get; set; } = 120;
+
+    /// <summary>Bastırma nedeni (örn. "Planlı bakım").</summary>
+    public string? Reason { get; set; }
 }
 
 /// <summary>

@@ -134,11 +134,24 @@ public sealed class AlarmEvaluatorService
 
     private async Task EvaluateRuleAsync(ScadaAlarmRule rule, TagValue value, CancellationToken ct)
     {
+        // Bastırma (suppression) kontrolü: kural bastırılmışsa yeni olay tetiklenmez.
+        // Bakım çalışmalarında yanlış alarm yağmurunu engeller.
+        if (rule.SuppressUntil.HasValue && rule.SuppressUntil.Value > DateTimeOffset.UtcNow)
+        {
+            return;
+        }
+
         var inAlarm = IsInAlarm(rule, value.Value);
         var hasOpen = _openEvents.TryGetValue(rule.Id, out var openId);
 
         if (inAlarm && !hasOpen)
         {
+            // Raf kontrolü: mevcut olay rafa kaldırılmışsa yeni tetikleme yapılmaz.
+            if (await IsShelvedAsync(rule.Id, ct))
+            {
+                return;
+            }
+
             // Titreşim önleme: alarm koşulu art arda DebounceThreshold kez
             // sağlanmadan tetikleme yapılmaz (sahte sinyal sıçramalarını filtreler).
             var count = _triggerDebounce.AddOrUpdate(rule.Id, 1, (_, prev) => prev + 1);
@@ -271,6 +284,23 @@ public sealed class AlarmEvaluatorService
             evt.RuleName, evt.TagId, evt.State);
 
         await BroadcastAsync(evt, ct);
+    }
+
+    /// <summary>
+    /// Kural ID'sine ait açık olayın rafa kaldırılıp kaldırılmadığını kontrol eder.
+    /// Raf süresi dolmuşsa kendiliğinden temizlenmiş olabilir.
+    /// </summary>
+    private async Task<bool> IsShelvedAsync(string ruleId, CancellationToken ct)
+    {
+        if (_openEvents.TryGetValue(ruleId, out var openId))
+        {
+            var existing = await _repository.GetEventByIdAsync(openId, ct);
+            if (existing is { ShelvedUntil: not null } && existing.ShelvedUntil.Value > DateTimeOffset.UtcNow)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>Alarm olayını tüm SignalR istemcilerine yayınlar.</summary>

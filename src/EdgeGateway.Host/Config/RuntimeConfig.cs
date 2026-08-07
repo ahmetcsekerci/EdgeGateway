@@ -16,5 +16,21 @@ public sealed class RuntimeConfig
     public string PurgeCheckInterval { get; set; } = "00:10:00";
     public string PurgeDiskPath { get; set; } = "/data";
     public int PurgeMaxAgeDays { get; set; } = 30;
+
+    // --- Modbus TCP canlı yayın adaptörü ---
+    /// <summary>Modbus TCP slave ana makinesi (simülatör: modbus-sim).</summary>
+    public string ModbusHost { get; set; } = "modbus-sim";
+
+    /// <summary>Modbus TCP portu (simülatör: 5020).</summary>
+    public int ModbusPort { get; set; } = 5020;
+
+    /// <summary>Modbus TCP birim (slave) kimliği.</summary>
+    public int ModbusUnitId { get; set; } = 1;
+
+    /// <summary>Modbus yoklama aralığı (ms).</summary>
+    public int ModbusPollIntervalMs { get; set; } = 1000;
+
+    /// <summary>Modbus adaptörü açılışta başlatılsın mı?</summary>
+    public bool ModbusEnabled { get; set; } = true;
 }
 

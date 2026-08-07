@@ -58,6 +58,36 @@ public sealed class OpcUaAdapter : IProtocolAdapter
         ParseParameters(configuration.Parameters);
     }
 
+    /// <summary>
+    /// OPC UA PKI (Public Key Infrastructure) kök dizini ve alt depoları.
+    /// Örnek adından bağımsız, sabit <c>/data/certificates/opcua</c> altında:
+    ///   own      — ağ geçidinin kendi istemci sertifikası (otomatik üretilir)
+    ///   trusted  — güvenilen sunucu (eş) sertifikaları
+    ///   rejected — reddedilen sunucu sertifikaları (denetim/inceleme için)
+    /// </summary>
+    private static class OpcUaPki
+    {
+        public static string Root => Path.Combine(GatewayPaths.CertificatesDirectory, "opcua");
+        public static readonly string[] Stores = { "own", "trusted", "rejected" };
+    }
+
+    /// <summary>PKI alt dizinlerini önceden oluşturur (SDK deposu açılışta patlamasın).</summary>
+    private void EnsurePkiDirectories()
+    {
+        foreach (var store in OpcUaPki.Stores)
+        {
+            var dir = Path.Combine(OpcUaPki.Root, store);
+            try
+            {
+                Directory.CreateDirectory(dir);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "OpcUa '{Name}': PKI dizini oluşturulamadı: {Dir}", InstanceName, dir);
+            }
+        }
+    }
+
     // -------- IProtocolAdapter --------
 
     public string InstanceName => Configuration.InstanceName;
@@ -229,6 +259,11 @@ public sealed class OpcUaAdapter : IProtocolAdapter
         await _sessionLock.WaitAsync(ct);
         try
         {
+            // OPC UA PKI kökü — tüm örnekler için sabit /data/certificates/opcua
+            // altında toplanır (own / trusted / rejected). Dizinler önceden
+            // oluşturulur; SDK deposu açılışta eksik dizinde patlamasın.
+            EnsurePkiDirectories();
+
             var appConfig = new ApplicationConfiguration
             {
                 ApplicationName = $"EdgeGateway-OpcUa-{InstanceName}",
@@ -239,13 +274,22 @@ public sealed class OpcUaAdapter : IProtocolAdapter
                     ApplicationCertificate = new CertificateIdentifier
                     {
                         StoreType = CertificateStoreType.Directory,
-                        StorePath = Path.Combine(GatewayPaths.CertificatesDirectory, InstanceName, "own"),
+                        StorePath = Path.Combine(OpcUaPki.Root, "own"),
                         SubjectName = $"CN=EdgeGateway-{InstanceName},O=EdgeGateway,C=DE"
                     },
+                    // Güvenilir eş (sunucu) sertifikaları — /data/certificates/opcua/trusted
                     TrustedPeerCertificates = new CertificateTrustList
                     {
                         StoreType = CertificateStoreType.Directory,
-                        StorePath = Path.Combine(GatewayPaths.CertificatesDirectory, InstanceName, "trusted")
+                        StorePath = Path.Combine(OpcUaPki.Root, "trusted")
+                    },
+                    // Reddedilen sunucu sertifikaları denetim için saklanır —
+                    // /data/certificates/opcua/rejected. Operatör bir sertifikayı
+                    // buradan güvenilir depoya taşıyarak MITM koruması altında onaylar.
+                    RejectedCertificateStore = new CertificateStoreIdentifier
+                    {
+                        StoreType = CertificateStoreType.Directory,
+                        StorePath = Path.Combine(OpcUaPki.Root, "rejected")
                     },
                     AutoAcceptUntrustedCertificates = _acceptUntrustedCertificates,
                     RejectSHA1SignedCertificates = false,
@@ -266,19 +310,31 @@ public sealed class OpcUaAdapter : IProtocolAdapter
 
             appConfig.CertificateValidator.CertificateValidation += (validator, e) =>
             {
+                // Yalnızca güven hatalarını otomatik-kabul kapsamında değerlendir.
+                var subject = e.Certificate?.Subject ?? "(bilinmiyor)";
+                var thumbprint = e.Certificate?.Thumbprint ?? "(bilinmiyor)";
+
                 if (_acceptUntrustedCertificates)
                 {
-                    _logger.LogDebug(
-                        "OpcUa '{Name}': Güvenilmeyen sunucu sertifikası kabul edildi — {Endpoint}, subject: {Subject}",
-                        InstanceName, _endpointUrl, e.Certificate?.Subject ?? "(bilinmiyor)");
+                    // GÜVENLİK UYARISI: Güvenilmeyen sertifika otomatik kabul ediliyor.
+                    // Bu, sahte bir OPC UA sunucusunun (MITM) kabul edilmesine izin verir.
+                    // Üretimde AcceptUntrustedCertificates=false yapın ve sunucu
+                    // sertifikasını /data/certificates/opcua/trusted altına ekleyin.
+                    _logger.LogWarning(
+                        "OpcUa '{Name}': GÜVENİLMEYEN sunucu sertifikası OTOMATİK KABUL edildi " +
+                        "(MITM riski) — {Endpoint} | subject: {Subject} | thumbprint: {Thumbprint} | hata: {Error}",
+                        InstanceName, _endpointUrl, subject, thumbprint, e.Error?.StatusCode);
                     e.Accept = true;
                     return;
                 }
 
+                // Reddedilen sertifika denetim için 'rejected' deposuna SDK tarafından
+                // yazılır; operatör inceleyip güvenilir depoya taşıyarak onaylayabilir.
                 _logger.LogError(
-                    "OpcUa '{Name}': Sunucu sertifikası REDDEDİLDİ ({Error}) — {Subject}. " +
-                    "Sertifikayı güvenilir depoya ekleyin veya AcceptUntrustedCertificates=true yapın.",
-                    InstanceName, e.Error?.StatusCode, e.Certificate?.Subject ?? "(bilinmiyor)");
+                    "OpcUa '{Name}': Sunucu sertifikası REDDEDİLDİ ({Error}) — subject: {Subject} | " +
+                    "thumbprint: {Thumbprint}. Denetim için /data/certificates/opcua/rejected altına yazıldı. " +
+                    "Güvenmek için sertifikayı /data/certificates/opcua/trusted altına taşıyın.",
+                    InstanceName, e.Error?.StatusCode, subject, thumbprint);
                 e.Accept = false;
             };
 

@@ -13,7 +13,8 @@ import {
   Loader2,
   X,
 } from "lucide-react";
-import * as XLSX from "xlsx";
+// NOT: 'xlsx' (~900 KB) yalnızca içe/dışa aktarım anında dinamik olarak
+// yüklenir (await import) — ana paket boyutundan çıkarılır (code splitting).
 import DiscoveryModal from "@/components/DiscoveryModal";
 import CalculatedTagModal from "@/components/CalculatedTagModal";
 import { Calculator } from "lucide-react";
@@ -202,6 +203,7 @@ export default function TagsPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      const XLSX = await import("xlsx");
       const wb = await file.arrayBuffer();
       const workbook = XLSX.read(wb, { type: "array" });
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
@@ -262,7 +264,8 @@ export default function TagsPage() {
   };
 
   // --------- Excel Export ---------
-  const handleExport = () => {
+  const handleExport = async () => {
+    const XLSX = await import("xlsx");
     const data = filtered.map((t) => ({
       tagId: t.tagId,
       name: t.name,
@@ -283,7 +286,8 @@ export default function TagsPage() {
     XLSX.writeFile(wb, "edgegateway_tags.xlsx");
   };
 
-  const downloadTemplate = () => {
+  const downloadTemplate = async () => {
+    const XLSX = await import("xlsx");
     const ws = XLSX.utils.aoa_to_sheet([TEMPLATE_HEADERS]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Template");

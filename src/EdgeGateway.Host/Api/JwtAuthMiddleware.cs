@@ -7,9 +7,18 @@ namespace EdgeGateway.Host.Api;
 
 /// <summary>
 /// JWT (HS256) Doğrulama Middleware'i.
-/// /api/private/* rotalarını ve /metrics endpoint'ini korur.
-/// Token, Authorization: Bearer <token> başlığından alınır.
-/// Yapılandırma appsettings.json > "Jwt" bölümünden okunur.
+/// /api/private/*, /api/admin/*, /metrics rotalarını (geçerli token) ve granüler
+/// RBAC gerektiren yazma/yapılandırma uç noktalarını korur. Token,
+/// Authorization: Bearer &lt;token&gt; başlığından alınır.
+///
+/// GÜVENLİK — rol tabanlı yazma koruması (bkz. <see cref="RequiredRoleFor"/>):
+///   • POST /api/tags/{id}/write   → en az Operator
+///   • /api/layouts değiştirme     → en az Admin (SCADA düzen düzenleme)
+///   • /api/config değiştirme      → en az Supervisor (sistem yapılandırması)
+/// Eksik/geçersiz token → 401; yetersiz rol → 403. Salt-okuma (GET) istekleri
+/// kısıtlanmaz; Viewer rolü ve anonim kiosk görüntüleme çalışmaya devam eder.
+/// Etiket yazma kimliği gövdeden DEĞİL doğrulanmış JWT'den alınır — böylece
+/// denetim izi (tag_write_logs) kurcalamaya kapalı olur.
 /// </summary>
 public sealed class JwtAuthMiddleware
 {
@@ -46,10 +55,70 @@ public sealed class JwtAuthMiddleware
         ];
     }
 
+    /// <summary>
+    /// Belirli bir RBAC rol seviyesi gerektiren uç noktayı (yöntem + yol kalıbı)
+    /// belirler. Prefix eşleşmesiyle çözülemeyen granüler kurallar burada tanımlanır:
+    ///
+    ///   POST   /api/tags/{id}/write        → en az Operator (denetimli kontrol yazma)
+    ///   POST   /api/layouts                → en az Admin    (SCADA düzen düzenleme)
+    ///   PUT    /api/layouts/{id}           → en az Admin
+    ///   POST   /api/layouts/{id}/default   → en az Admin
+    ///   DELETE /api/layouts/{id}           → en az Admin
+    ///   PUT|POST|DELETE /api/config[...]   → en az Supervisor (sistem yapılandırması)
+    ///
+    /// GET istekleri (düzen/kiosk görüntüleme) kısıtlanmaz — Viewer rolü ve anonim
+    /// kiosk görüntüleme çalışmaya devam eder.
+    /// </summary>
+    private static RbacRoleLevel? RequiredRoleFor(HttpContext context)
+    {
+        var method = context.Request.Method;
+        var segments = context.Request.Path.Value?
+            .Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+        if (segments is not { Length: >= 2 }
+            || !segments[0].Equals("api", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var resource = segments[1];
+        var isMutation = HttpMethods.IsPost(method)
+            || HttpMethods.IsPut(method)
+            || HttpMethods.IsDelete(method)
+            || HttpMethods.IsPatch(method);
+
+        // --- Kontrol yazma: POST /api/tags/{id:long}/write → Operator ---
+        if (HttpMethods.IsPost(method)
+            && segments.Length == 4
+            && resource.Equals("tags", StringComparison.OrdinalIgnoreCase)
+            && segments[3].Equals("write", StringComparison.OrdinalIgnoreCase)
+            && long.TryParse(segments[2], out _))
+        {
+            return RbacRoleLevel.Operator;
+        }
+
+        // --- SCADA düzen düzenleme: /api/layouts değiştiren tüm yöntemler → Admin ---
+        if (isMutation && resource.Equals("layouts", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Admin;
+        }
+
+        // --- Sistem yapılandırması: /api/config değiştiren tüm yöntemler → Supervisor ---
+        if (isMutation && resource.Equals("config", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Supervisor;
+        }
+
+        return null;
+    }
+
     public async Task InvokeAsync(HttpContext context)
     {
         var path = context.Request.Path;
-        var requiresAuth = _protectedPaths.Any(p => path.StartsWithSegments(p));
+
+        // Rol gerektiren uç nokta mı? (örn. etiket yazma → Operator)
+        var requiredRole = RequiredRoleFor(context);
+        var requiresAuth = requiredRole is not null || _protectedPaths.Any(p => path.StartsWithSegments(p));
 
         if (!requiresAuth)
         {
@@ -71,6 +140,10 @@ public sealed class JwtAuthMiddleware
         try
         {
             var tokenHandler = new JwtSecurityTokenHandler();
+            // Claim adlarını KORU: "sub"/"role" varsayılan haritalamayla
+            // uzun URI'lere dönüştürülmesin — RBAC ve kimlik çıkarımı ham
+            // claim adlarına dayanır.
+            tokenHandler.InboundClaimTypeMap.Clear();
             var key = Encoding.UTF8.GetBytes(_secret);
 
             var principal = tokenHandler.ValidateToken(token, new TokenValidationParameters
@@ -86,8 +159,26 @@ public sealed class JwtAuthMiddleware
             }, out _);
 
             context.User = principal;
+
+            // --- RBAC rol denetimi ---
+            if (requiredRole is { } minLevel)
+            {
+                var userLevel = RbacRoles.ToLevel(principal.FindFirstValue("role"));
+                if (userLevel < minLevel)
+                {
+                    _logger.LogWarning(
+                        "RBAC reddi: {User} rolü ({Role}) '{Method} {Path}' için yetersiz (gerekli: {Required}).",
+                        JwtIdentity.ResolveUser(principal), userLevel, context.Request.Method, path, minLevel);
+                    context.Response.StatusCode = 403;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync(
+                        $"{{\"error\":\"Forbidden: bu işlem için yetersiz rol ({minLevel} gerekli).\"}}");
+                    return;
+                }
+            }
+
             _logger.LogDebug("JWT doğrulama başarılı. Path: {Path}, User: {User}",
-                path, principal.Identity?.Name ?? "anonymous");
+                path, JwtIdentity.ResolveUser(principal));
         }
         catch (SecurityTokenExpiredException)
         {
@@ -106,6 +197,38 @@ public sealed class JwtAuthMiddleware
 
         await _next(context);
     }
+}
+
+/// <summary>
+/// Doğrulanmış bir <see cref="ClaimsPrincipal"/>'dan denetim izinde kullanılacak
+/// kullanıcı kimliğini çıkarır. Gövdeden gelen bir değere ASLA güvenilmez.
+/// Öncelik: sub → display_name → name → NameIdentifier → Identity.Name.
+/// </summary>
+public static class JwtIdentity
+{
+    public static string ResolveUser(ClaimsPrincipal? principal)
+    {
+        if (principal is null)
+        {
+            return "unknown";
+        }
+
+        var candidates = new[]
+        {
+            principal.FindFirstValue("sub"),
+            principal.FindFirstValue("display_name"),
+            principal.FindFirstValue("name"),
+            principal.FindFirstValue(ClaimTypes.NameIdentifier),
+            principal.FindFirstValue(ClaimTypes.Name),
+            principal.Identity?.Name,
+        };
+
+        return Array.Find(candidates, c => !string.IsNullOrWhiteSpace(c)) ?? "unknown";
+    }
+
+    /// <summary>Doğrulanmış principal'ın RBAC rol adı (yoksa "viewer").</summary>
+    public static string ResolveRole(ClaimsPrincipal? principal) =>
+        principal?.FindFirstValue("role") ?? RbacRoles.Viewer;
 }
 
 /// <summary>
