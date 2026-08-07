@@ -58,7 +58,8 @@ export function ControlConfirmModal({
     setBusy(true);
     setError(null);
     try {
-      const result = await writeTag(command.tagRowId, command.newValue, "operator");
+      // Kullanıcı kimliği sunucuda JWT'den alınır (istemci userId göndermez).
+      const result = await writeTag(command.tagRowId, command.newValue);
       onConfirmed({
         success: true,
         message: `${command.tagId} = ${result.newValue} yazıldı (önceki ${result.oldValue ?? "—"}).`,

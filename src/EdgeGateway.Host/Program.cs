@@ -165,6 +165,30 @@ try
         runtimeConfig.MqttTopic = mqttTopic;
     }
 
+    // Modbus ortam değişkeni geçersiz kılmaları (docker-compose: Modbus__Host/Port).
+    var modbusHost = builder.Configuration["Modbus:Host"];
+    if (!string.IsNullOrWhiteSpace(modbusHost))
+    {
+        runtimeConfig.ModbusHost = modbusHost;
+    }
+
+    if (int.TryParse(builder.Configuration["Modbus:Port"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var modbusPort)
+        && modbusPort is > 0 and <= 65535)
+    {
+        runtimeConfig.ModbusPort = modbusPort;
+    }
+
+    if (int.TryParse(builder.Configuration["Modbus:UnitId"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var modbusUnit)
+        && modbusUnit is >= 0 and <= 255)
+    {
+        runtimeConfig.ModbusUnitId = modbusUnit;
+    }
+
+    if (bool.TryParse(builder.Configuration["Modbus:Enabled"], out var modbusEnabled))
+    {
+        runtimeConfig.ModbusEnabled = modbusEnabled;
+    }
+
     builder.Services.AddSingleton(runtimeConfig);
 
     // --- Yapılandırma bölümlerini seçeneklere bağla (AOT-güvenli: dinamik bağlayıcı yok) ---
@@ -180,6 +204,7 @@ try
     var purgeCheckInterval = builder.Configuration[$"{PurgeOptions.SectionName}:CheckInterval"];
     var purgeDiskPath = builder.Configuration[$"{PurgeOptions.SectionName}:DiskPath"];
     var purgeMaxAgeDays = builder.Configuration[$"{PurgeOptions.SectionName}:MaxAgeDays"];
+    var purgeAuditMaxAgeDays = builder.Configuration[$"{PurgeOptions.SectionName}:AuditMaxAgeDays"];
     builder.Services.Configure<PurgeOptions>(options =>
     {
         if (TimeSpan.TryParse(purgeCheckInterval, CultureInfo.InvariantCulture, out var interval))
@@ -195,6 +220,12 @@ try
         if (int.TryParse(purgeMaxAgeDays, NumberStyles.Integer, CultureInfo.InvariantCulture, out var maxAge))
         {
             options.MaxAgeDays = maxAge;
+        }
+
+        if (int.TryParse(purgeAuditMaxAgeDays, NumberStyles.Integer, CultureInfo.InvariantCulture, out var auditMaxAge)
+            && auditMaxAge > 0)
+        {
+            options.AuditMaxAgeDays = auditMaxAge;
         }
     });
 
@@ -364,6 +395,29 @@ try
             }
         };
         return new MqttTestAdapter(config, logger);
+    });
+
+    // --- Modbus TCP adaptörü (canlı yayın: modbus-sim'den holding register okur) ---
+    // İçe aktarılan Modbus etiketleri (Protocol=modbus, AdapterInstance=modbus-primary)
+    // AdapterTagSynchronizer tarafından bu örneğe atanır ve periyodik olarak
+    // yoklanır → DeadbandFilter → SignalR → SensorData.
+    builder.Services.AddSingleton<IProtocolAdapter>(sp =>
+    {
+        var logger = sp.GetRequiredService<ILogger<ModbusTcpAdapter>>();
+        var config = new AdapterConfiguration
+        {
+            InstanceName = AdapterTypeKey.Instances.Modbus,
+            AdapterType = "ModbusTcp",
+            AutoStart = runtimeConfig.ModbusEnabled,
+            Parameters = new JsonObject
+            {
+                ["Host"] = runtimeConfig.ModbusHost,
+                ["Port"] = runtimeConfig.ModbusPort,
+                ["UnitIdentifier"] = runtimeConfig.ModbusUnitId,
+                ["PollIntervalMs"] = runtimeConfig.ModbusPollIntervalMs
+            }
+        };
+        return new ModbusTcpAdapter(config, logger);
     });
 
     // --- Sparkplug B adaptörü (Eclipse Tahu uyumlu, varsayılan kapalı) ---

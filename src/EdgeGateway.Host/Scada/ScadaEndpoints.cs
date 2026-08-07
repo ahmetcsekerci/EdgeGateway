@@ -75,11 +75,16 @@ public static class ScadaEndpoints
     // ======================================================= Kontrol (yazma)
 
     /// <summary>
-    /// POST /api/tags/{id}/write  —  { "value": 123.45, "userId": "operator" }
-    /// Select-Before-Operate onayı istemcide alınır; sunucu erişim denetimi yapar
-    /// ve her denemeyi denetim iznine kaydeder.
+    /// POST /api/tags/{id}/write  —  { "value": 123.45 }
+    ///
+    /// GÜVENLİK: JwtAuthMiddleware tarafından korunur (geçersiz/eksik token → 401,
+    /// Operator altı rol → 403). Denetim kaydına yazılan kullanıcı kimliği gövdeden
+    /// DEĞİL doğrulanmış JWT'den (<see cref="HttpContext.User"/>) alınır.
+    /// Select-Before-Operate onayı istemcide alınır; sunucu ayrıca erişim (writable)
+    /// denetimi yapar ve her denemeyi kaydeder.
     /// </summary>
     private static async Task<IResult> WriteTag(
+        HttpContext httpContext,
         TagWriteService writer,
         long id,
         TagWriteRequest request,
@@ -90,9 +95,12 @@ public static class ScadaEndpoints
             return Results.BadRequest(new ErrorResponse { Error = "Değer sonlu bir sayı olmalıdır." });
         }
 
-        var result = await writer.WriteAsync(id, request.Value, request.UserId, ct);
+        // Kimlik yalnızca doğrulanmış token'dan alınır — gövdedeki userId yok sayılır.
+        var user = JwtIdentity.ResolveUser(httpContext.User);
 
-        // Reddedilen yazma 403 döner — istemci bunu hata olarak göstermelidir.
+        var result = await writer.WriteAsync(id, request.Value, user, ct);
+
+        // Erişim reddi (salt-okunur / hesaplanan etiket) 403 döner.
         return result.Success ? Results.Ok(result) : Results.Json(result, statusCode: 403);
     }
 

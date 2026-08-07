@@ -110,9 +110,16 @@ services:
       - Purge__DiskPath=/data
       - Purge__CheckInterval=00:10:00
       - Purge__MaxAgeDays=30
+      # Denetim/alarm log saklama (gün) — tag_write_logs + alarm_events
+      - Purge__AuditMaxAgeDays=90
       - MQTT__Host=mosquitto
       - MQTT__Port=1883
       - MQTT__Topic=sensors/#
+      # Modbus TCP canlı yayın adaptörü → modbus-sim
+      - Modbus__Host=modbus-sim
+      - Modbus__Port=5020
+      - Modbus__UnitId=1
+      - Modbus__Enabled=true
       - OpcUa__DefaultEndpoint=opc.tcp://opc-plc:50000
       - OpcUa__PublishingIntervalMs=500
       # Simülatör kendinden imzalı sertifika kullanır. ÜRETİMDE: sunucu

@@ -283,19 +283,30 @@ export interface TagWriteLog {
 export async function writeTag(
   tagRowId: number,
   value: number,
-  userId = "operator",
 ): Promise<TagWriteResult> {
+  // GÜVENLİK: yazma uç noktası artık kimlik doğrulaması gerektirir. Kullanıcı
+  // kimliği sunucuda JWT'den alınır; gövdede userId GÖNDERİLMEZ. Oturum yoksa
+  // sunucu 401 döner ve UI operatörü giriş yapmaya yönlendirmelidir.
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+
   const res = await fetch(`/api/tags/${tagRowId}/write`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ value, userId }),
+    headers,
+    body: JSON.stringify({ value }),
   });
 
   const text = await res.text();
   const payload = text ? (JSON.parse(text) as TagWriteResult) : null;
 
   if (!res.ok) {
-    const message = payload?.error ?? `Yazma reddedildi (HTTP ${res.status})`;
+    const message =
+      res.status === 401
+        ? "Oturum gerekli: yazma komutu için giriş yapın."
+        : res.status === 403 && !payload?.error
+          ? "Yetkisiz: bu komut için Operator rolü gerekli."
+          : payload?.error ?? `Yazma reddedildi (HTTP ${res.status})`;
     console.error("Tag write refused:", message);
     throw new Error(message);
   }

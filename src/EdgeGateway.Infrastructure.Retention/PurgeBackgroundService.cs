@@ -108,13 +108,62 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
             deleted = await PurgeOldestTwentyPercentAsync(cancellationToken);
         }
 
+        // Denetim/olay tabloları yaş temelli temizlenir (disk basıncından bağımsız).
+        var auditDeleted = await PurgeAuditAndAlarmLogsAsync(cancellationToken);
+
         LastRunAt = DateTimeOffset.UtcNow;
-        LastDeletedRows = deleted;
+        LastDeletedRows = deleted + auditDeleted;
         LastRule = rule;
 
         _logger.LogInformation(
-            "Purge tamamlandı. Disk doluluk: %{Usage} | Kural: {Rule} | Silinen satır: {Deleted}",
-            usage, rule, deleted);
+            "Purge tamamlandı. Disk doluluk: %{Usage} | Kural: {Rule} | Silinen satır: {Deleted} (denetim/alarm: {Audit})",
+            usage, rule, deleted + auditDeleted, auditDeleted);
+    }
+
+    /// <summary>
+    /// <c>tag_write_logs</c> ve <c>alarm_events</c> tablolarından
+    /// <see cref="PurgeOptions.AuditMaxAgeDays"/> günden eski kayıtları siler.
+    /// Denetim izinin sınırsız büyümesini engeller. AKTİF alarmlar (ActiveUnack/
+    /// ActiveAck) yaşına bakılmaksızın korunur. Tablo yoksa sessizce atlanır.
+    /// </summary>
+    private async Task<long> PurgeAuditAndAlarmLogsAsync(CancellationToken cancellationToken)
+    {
+        var days = _options.AuditMaxAgeDays > 0 ? _options.AuditMaxAgeDays : 90;
+        var cutoff = DateTimeOffset.UtcNow.AddDays(-days).ToString("O");
+
+        long total = 0;
+
+        using var connection = _connectionFactory.CreateConnection();
+
+        try
+        {
+            // Yazma denetim izi — kesin yaş temelli.
+            total += await connection.ExecuteAsync(
+                "DELETE FROM tag_write_logs WHERE timestamp < @Cutoff;",
+                new { Cutoff = cutoff });
+
+            // Alarm olayları — yalnızca temizlenmiş (aktif olmayan) olaylar silinir.
+            total += await connection.ExecuteAsync(
+                """
+                DELETE FROM alarm_events
+                WHERE triggered_at < @Cutoff
+                  AND state NOT IN ('ActiveUnack', 'ActiveAck');
+                """,
+                new { Cutoff = cutoff });
+
+            if (total > 0)
+            {
+                _logger.LogInformation(
+                    "Denetim/alarm saklama: {Days} günden eski {Count} kayıt silindi.", days, total);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Tablolar henüz oluşmamış olabilir (ilk açılış) — purge'ü bozmasın.
+            _logger.LogWarning(ex, "Denetim/alarm log temizliği atlandı (tablo yok veya hata).");
+        }
+
+        return total;
     }
 
     /// <summary>
