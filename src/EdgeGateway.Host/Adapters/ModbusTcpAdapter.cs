@@ -169,7 +169,10 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
             WriteTimeout = _timeoutMs,
         };
 
-        await Task.Run(() => _client.Connect($"{_host}:{_port}"), ct);
+        // Konteyner/DNS adlarını çöz (FluentModbus string aşırı yüklemesi yalnızca
+        // sayısal IP kabul eder — "modbus-sim" gibi adlar için IPEndPoint gerekir).
+        var endpoint = ModbusEndpoint.Resolve(_host, _port);
+        await Task.Run(() => _client.Connect(endpoint), ct);
     }
 
     private void StartPolling()

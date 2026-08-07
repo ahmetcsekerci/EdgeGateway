@@ -26,6 +26,47 @@ services:
     # NOT: opc-plc imajı slim .NET runtime kullanır; curl/nc gibi araçlar yoktur.
     # edge-gateway service_started ile başlar ve kendi içinde retry yapar.
 
+  # ---------- Modbus TCP Slave Simulator ----------
+  # Bağımlılıksız (pymodbus YOK) stdlib-tabanlı Modbus TCP slave.
+  # python:3.12-alpine imajını olduğu gibi kullanır; imaj derlemesi gerekmez.
+  # Holding register 40001+ endüstriyel kazan dairesi süreç değerleri sunar.
+  # Discovery için: modal'a "modbus-sim:5020" yazın.
+  modbus-sim:
+    image: python:3.12-alpine
+    container_name: modbus-sim
+    restart: unless-stopped
+    command: ["python", "/sim/modbus_server.py"]
+    environment:
+      - MODBUS_PORT=5020
+      - MODBUS_UNIT_ID=1
+    ports:
+      - "5020:5020"
+    volumes:
+      - ./simulator/modbus_server.py:/sim/modbus_server.py:ro
+    networks:
+      - edge-net
+
+  # ---------- MQTT Telemetri Yayıncısı ----------
+  # eclipse-mosquitto imajının mosquitto_pub aracını kullanır (ek imaj yok).
+  # sensors/#, edge/telemetry/*, spBv1.0/* konularına periyodik telemetri basar.
+  # Discovery için: modal'a "mosquitto:1883" yazın (varsayılan filtre '#').
+  mqtt-sim:
+    image: eclipse-mosquitto:2
+    container_name: mqtt-sim
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_started
+    entrypoint: ["/bin/sh", "/sim/mqtt_publisher.sh"]
+    environment:
+      - MQTT_BROKER=mosquitto
+      - MQTT_PORT=1883
+      - PUBLISH_INTERVAL=2
+    volumes:
+      - ./simulator/mqtt_publisher.sh:/sim/mqtt_publisher.sh:ro
+    networks:
+      - edge-net
+
   # ---------- IIoT Edge Gateway ----------
   edge-gateway:
     build:
@@ -46,6 +87,10 @@ services:
       opc-plc:
         condition: service_started
       mosquitto:
+        condition: service_started
+      modbus-sim:
+        condition: service_started
+      mqtt-sim:
         condition: service_started
     # Kalıcı veri (SQLite veritabanı ve yapılandırma) birimi.
     user: "root"
