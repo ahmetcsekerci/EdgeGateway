@@ -169,6 +169,16 @@ export async function deleteTag(id: number): Promise<void> {
   });
 }
 
+/** Birden fazla etiketi tek istekte siler (POST /api/tags/bulk-delete). */
+export async function bulkDeleteTags(
+  ids: number[],
+): Promise<{ deleted: number; requested: number }> {
+  return request<{ deleted: number; requested: number }>("/tags/bulk-delete", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+}
+
 // =====================================================
 // Configuration
 // =====================================================

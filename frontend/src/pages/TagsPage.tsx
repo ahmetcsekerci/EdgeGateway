@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getTags, createTag, updateTag, deleteTag } from "@/api/client";
+import { useNavigate } from "react-router-dom";
+import {
+  getTags,
+  createTag,
+  updateTag,
+  deleteTag,
+  bulkDeleteTags,
+} from "@/api/client";
 import type { TagDefinition } from "@/api/types";
 import {
   Plus,
   Search,
   Trash2,
   Edit,
+  Eye,
   Upload,
   Download,
   ChevronLeft,
@@ -73,6 +81,7 @@ const TEMPLATE_HEADERS = [
 
 // --------- Component ---------
 export default function TagsPage() {
+  const navigate = useNavigate();
   const [tags, setTags] = useState<TagDefinition[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +92,12 @@ export default function TagsPage() {
   >("all");
   const [page, setPage] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // Toplu seçim (satır id'lerine göre) + toplu silme onayı.
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const headerCbRef = useRef<HTMLInputElement>(null);
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -147,6 +162,43 @@ export default function TagsPage() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
+  // --------- bulk selection ---------
+  const pageIds = useMemo(
+    () =>
+      paged
+        .map((t) => t.id)
+        .filter((id): id is number => id != null),
+    [paged],
+  );
+  const allPageSelected =
+    pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  const somePageSelected = pageIds.some((id) => selected.has(id));
+
+  // Native checkbox "indeterminate" yalnızca imperatif olarak ayarlanır.
+  useEffect(() => {
+    if (headerCbRef.current) {
+      headerCbRef.current.indeterminate = somePageSelected && !allPageSelected;
+    }
+  }, [somePageSelected, allPageSelected]);
+
+  const clearSelection = () => setSelected(new Set());
+
+  const toggleSelect = (id: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const toggleSelectAllOnPage = () =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) pageIds.forEach((id) => next.delete(id));
+      else pageIds.forEach((id) => next.add(id));
+      return next;
+    });
+
   // --------- CRUD ---------
   const openCreate = () => {
     setEditingTag({ ...emptyTag });
@@ -195,6 +247,23 @@ export default function TagsPage() {
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Delete failed");
+    }
+  };
+
+  const confirmBulkDelete = async () => {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setBulkDeleting(true);
+    setError(null);
+    try {
+      await bulkDeleteTags(ids);
+      setBulkDeleteOpen(false);
+      clearSelection();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Bulk delete failed");
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -365,7 +434,7 @@ export default function TagsPage() {
         ] as const).map(([key, label]) => (
           <button
             key={key}
-            onClick={() => { setTab(key); setPage(0); }}
+            onClick={() => { setTab(key); setPage(0); clearSelection(); }}
             className={`px-4 py-2 text-xs font-medium border-b-2 -mb-px transition-colors ${
               tab === key
                 ? "border-industrial-500 text-white"
@@ -437,6 +506,16 @@ export default function TagsPage() {
             <table className="w-full text-sm">
               <thead className="bg-gray-950 text-gray-400 text-left">
                 <tr>
+                  <th className="px-3 py-2 font-medium w-8">
+                    <input
+                      ref={headerCbRef}
+                      type="checkbox"
+                      checked={allPageSelected}
+                      onChange={toggleSelectAllOnPage}
+                      title="Select all on this page"
+                      className="rounded bg-gray-800 border-gray-600 cursor-pointer"
+                    />
+                  </th>
                   <th className="px-4 py-2 font-medium w-10">#</th>
                   <th className="px-4 py-2 font-medium">Tag ID</th>
                   <th className="px-4 py-2 font-medium">Name</th>
@@ -451,12 +530,29 @@ export default function TagsPage() {
                   <th className="px-4 py-2 font-medium">Type</th>
                   <th className="px-4 py-2 font-medium">Write</th>
                   <th className="px-4 py-2 font-medium">Status</th>
-                  <th className="px-4 py-2 font-medium w-20">Actions</th>
+                  <th className="px-4 py-2 font-medium w-24">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800">
                 {paged.map((t, i) => (
-                  <tr key={t.tagId} className="hover:bg-gray-800/40">
+                  <tr
+                    key={t.tagId}
+                    className={
+                      t.id != null && selected.has(t.id)
+                        ? "bg-industrial-600/10 hover:bg-industrial-600/20"
+                        : "hover:bg-gray-800/40"
+                    }
+                  >
+                    <td className="px-3 py-2">
+                      {t.id != null && (
+                        <input
+                          type="checkbox"
+                          checked={selected.has(t.id)}
+                          onChange={() => toggleSelect(t.id as number)}
+                          className="rounded bg-gray-800 border-gray-600 cursor-pointer"
+                        />
+                      )}
+                    </td>
                     <td className="px-4 py-2 text-gray-600">
                       {page * PAGE_SIZE + i + 1}
                     </td>
@@ -506,6 +602,16 @@ export default function TagsPage() {
                     </td>
                     <td className="px-4 py-2">
                       <div className="flex gap-1">
+                        <button
+                          onClick={() =>
+                            t.id != null && navigate(`/app/tags/${t.id}`)
+                          }
+                          disabled={t.id == null}
+                          className="p-1 rounded hover:bg-gray-700 text-gray-400 hover:text-industrial-300 disabled:opacity-30"
+                          title="Inspect / Details"
+                        >
+                          <Eye size={14} />
+                        </button>
                         <button
                           onClick={() =>
                             t.isCalculated
@@ -724,6 +830,60 @@ export default function TagsPage() {
                 onClick={confirmDelete}
                 className="px-4 py-1.5 rounded text-xs bg-red-700 text-white hover:bg-red-600"
               >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ----------- Floating Bulk Toolbar ----------- */}
+      {selected.size > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 rounded-lg bg-gray-900 border border-gray-700 shadow-2xl">
+          <span className="text-sm text-gray-200">
+            {selected.size} tag{selected.size !== 1 ? "s" : ""} selected
+          </span>
+          <button
+            onClick={clearSelection}
+            className="px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700"
+          >
+            Clear
+          </button>
+          <button
+            onClick={() => setBulkDeleteOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-red-700 text-white hover:bg-red-600"
+          >
+            <Trash2 size={14} /> Delete Selected ({selected.size})
+          </button>
+        </div>
+      )}
+
+      {/* ----------- Bulk Delete Confirmation ----------- */}
+      {bulkDeleteOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-sm mx-4 p-6 text-center">
+            <Trash2 size={32} className="mx-auto text-red-400 mb-3" />
+            <p className="text-gray-200 text-sm mb-1">
+              Delete {selected.size} selected tag
+              {selected.size !== 1 ? "s" : ""}?
+            </p>
+            <p className="text-gray-500 text-xs mb-4">
+              This action cannot be undone.
+            </p>
+            <div className="flex justify-center gap-3">
+              <button
+                onClick={() => setBulkDeleteOpen(false)}
+                disabled={bulkDeleting}
+                className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmBulkDelete}
+                disabled={bulkDeleting}
+                className="px-4 py-1.5 rounded text-xs bg-red-700 text-white hover:bg-red-600 disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {bulkDeleting && <Loader2 size={12} className="animate-spin" />}
                 Delete
               </button>
             </div>

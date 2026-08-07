@@ -21,6 +21,8 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(List<TagDefinition>))]
 [JsonSerializable(typeof(ImportTagsRequest))]
 [JsonSerializable(typeof(ImportResultResponse))]
+[JsonSerializable(typeof(BulkDeleteTagsRequest))]
+[JsonSerializable(typeof(BulkDeleteResponse))]
 
 // --- Keşif ---
 [JsonSerializable(typeof(DiscoveryRequest))]

@@ -14,6 +14,7 @@ import { LAYOUT_TYPES } from "./api/scada";
 //   • ExecutiveDashboard / AlarmCenter → yönetici KPI grafikleri
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const TagsPage = lazy(() => import("./pages/TagsPage"));
+const TagDetailPage = lazy(() => import("./pages/TagDetailPage"));
 const AdaptersPage = lazy(() => import("./pages/AdaptersPage"));
 const LivePage = lazy(() => import("./pages/LivePage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
@@ -39,6 +40,8 @@ export default function App() {
       <Route path="/app" element={<AppLayout />}>
         <Route index element={view(<Dashboard />)} />
         <Route path="tags" element={view(<TagsPage />)} />
+        {/* Tekil etiket detay görünümü: canlı+geçmiş trend, ayarlar, bağlı alarmlar */}
+        <Route path="tags/:id" element={view(<TagDetailPage />)} />
         <Route path="adapters" element={view(<AdaptersPage />)} />
         <Route path="live" element={view(<LivePage />)} />
         {/* Tasarımcı ve çalışma zamanı TAMAMEN ayrı rotalar. */}

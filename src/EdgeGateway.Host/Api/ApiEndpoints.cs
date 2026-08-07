@@ -35,6 +35,7 @@ public static class ApiEndpoints
         tags.MapPost("/", AddTag);
         tags.MapPut("/{id:long}", UpdateTag);
         tags.MapDelete("/{id:long}", DeleteTag);
+        tags.MapPost("/bulk-delete", BulkDeleteTags);
         tags.MapPost("/import", ImportTags);
         tags.MapGet("/export/excel", ExportTagsToExcel);
         tags.MapGet("/template/excel", GetExcelTemplate);
@@ -197,6 +198,39 @@ public static class ApiEndpoints
         await calculated.ReloadAsync(ct);
         await synchronizer.SynchronizeAsync(ct);
         return Results.NoContent();
+    }
+
+    /// <summary>
+    /// POST /api/tags/bulk-delete — { "ids": [1, 2, 3] }
+    /// Birden fazla etiketi tek istekte siler. Hesaplanan etiket önbelleği ve
+    /// adaptör eşlemeleri, tüm silmeler bittikten SONRA yalnızca bir kez tazelenir.
+    /// </summary>
+    private static async Task<IResult> BulkDeleteTags(
+        ITagRepository repo,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        AdapterTagSynchronizer synchronizer,
+        BulkDeleteTagsRequest request,
+        CancellationToken ct)
+    {
+        if (request.Ids is null || request.Ids.Count == 0)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "En az bir etiket kimliği gönderilmelidir." });
+        }
+
+        var deleted = 0;
+        foreach (var id in request.Ids.Distinct())
+        {
+            if (await repo.DeleteAsync(id, ct))
+            {
+                deleted++;
+            }
+        }
+
+        // Toplu silme sonrası önbellek/eşlemeleri tek seferde tazele.
+        await calculated.ReloadAsync(ct);
+        await synchronizer.SynchronizeAsync(ct);
+
+        return Results.Ok(new BulkDeleteResponse { Deleted = deleted, Requested = request.Ids.Count });
     }
 
     private static async Task<IResult> ImportTags(ITagRepository repo, ImportTagsRequest request, CancellationToken ct)
@@ -900,6 +934,22 @@ public sealed class ExcelImportResponse
 public sealed class ImportTagsRequest
 {
     public List<TagDefinition> Tags { get; set; } = new();
+}
+
+/// <summary>Toplu etiket silme isteği — silinecek veritabanı satır kimlikleri.</summary>
+public sealed class BulkDeleteTagsRequest
+{
+    public List<long> Ids { get; set; } = new();
+}
+
+/// <summary>Toplu silme sonucu.</summary>
+public sealed class BulkDeleteResponse
+{
+    /// <summary>Gerçekten silinen satır sayısı.</summary>
+    public int Deleted { get; set; }
+
+    /// <summary>İstemcinin silinmesini istediği toplam kimlik sayısı.</summary>
+    public int Requested { get; set; }
 }
 
 public sealed class AcknowledgeRequest

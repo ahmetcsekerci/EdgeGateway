@@ -55,6 +55,7 @@ public static class ScadaEndpoints
 
         // --------------------------------------------------------- Geçmiş
         app.MapGet("/api/history/trend", GetTrend);
+        app.MapGet("/api/history", GetTagHistory);
 
         // ------------------------------------------------ Kontrol (yazma)
         app.MapPost("/api/tags/{id:long}/write", WriteTag);
@@ -627,6 +628,39 @@ public static class ScadaEndpoints
         }
 
         return Results.Ok(response);
+    }
+
+    /// <summary>
+    /// GET /api/history?tagId=…&amp;from=…&amp;to=…&amp;maxPoints=1000
+    /// Tek bir etiketin altörneklenmiş geçmiş serisini döndürür (Tag Detay görünümü).
+    /// Zaman aralığı verilmezse son 1 saat kullanılır. Yanıt <see cref="TrendSeries"/>:
+    /// { tagId, rawCount, min, max, avg, last, points[] }.
+    /// </summary>
+    private static async Task<IResult> GetTagHistory(
+        HistoryQueryService history,
+        string? tagId,
+        string? from,
+        string? to,
+        int? maxPoints,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(tagId))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "tagId zorunludur." });
+        }
+
+        var toTime = ParseTime(to) ?? DateTimeOffset.UtcNow;
+        var fromTime = ParseTime(from) ?? toTime.AddHours(-1);
+
+        if (fromTime >= toTime)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "'from', 'to' değerinden küçük olmalıdır." });
+        }
+
+        var series = await history.GetTrendAsync(
+            tagId, fromTime, toTime, Math.Clamp(maxPoints ?? 1000, 10, 5000), ct);
+
+        return Results.Ok(series);
     }
 
     private static DateTimeOffset? ParseTime(string? value)
