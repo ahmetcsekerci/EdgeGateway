@@ -9,14 +9,16 @@
 // =====================================================
 
 import { useMemo, useState } from "react";
-import { Trash2, Copy, ArrowUp, ArrowDown, Plus, X } from "lucide-react";
+import { Trash2, Copy, ArrowUp, ArrowDown, Plus, X, Image } from "lucide-react";
 import type { TagDefinition } from "@/api/types";
 import type {
+  CanvasSettings,
   ColorThreshold,
   StateMapping,
   WidgetBinding,
   WidgetModel,
 } from "../scada-widgets/types";
+import { DEFAULT_CANVAS } from "../scada-widgets/types";
 import { getWidgetDefinition } from "../scada-widgets/registry";
 import { useTagValue } from "@/telemetry/useTelemetry";
 
@@ -27,6 +29,9 @@ interface Props {
   onDelete: () => void;
   onDuplicate: () => void;
   onLayer: (direction: "front" | "back") => void;
+  /** Tuval (arka plan) ayarları — hiçbir widget seçili değilken düzenlenir. */
+  canvas?: CanvasSettings;
+  onCanvasChange?: (canvas: CanvasSettings) => void;
 }
 
 export default function Inspector({
@@ -36,14 +41,15 @@ export default function Inspector({
   onDelete,
   onDuplicate,
   onLayer,
+  canvas,
+  onCanvasChange,
 }: Props) {
   if (!widget) {
     return (
-      <div className="w-72 shrink-0 border-l border-slate-800 bg-slate-950/60 p-4">
-        <p className="text-xs text-slate-500 text-center mt-8">
-          Özelliklerini düzenlemek için tuvalden bir bileşen seçin.
-        </p>
-      </div>
+      <CanvasSettingsPanel
+        canvas={{ ...DEFAULT_CANVAS, ...(canvas ?? {}) }}
+        onChange={(next) => onCanvasChange?.(next)}
+      />
     );
   }
 
@@ -380,6 +386,135 @@ function ThresholdEditor({
       >
         <Plus size={11} /> Eşik ekle
       </button>
+    </div>
+  );
+}
+
+// ── Tuval (arka plan) ayar paneli ─────────────────────────────────────────
+
+/** Hazır arka plan temaları. */
+const CANVAS_PRESETS: {
+  id: string;
+  label: string;
+  background: string;
+  showGrid: boolean;
+}[] = [
+  { id: "industrial-dark", label: "Industrial Dark", background: "#0f172a", showGrid: false },
+  { id: "control-room-light", label: "Control Room Light", background: "#f8fafc", showGrid: false },
+  { id: "grid-engineering", label: "Grid Engineering", background: "#1e293b", showGrid: true },
+];
+
+const GRID_IMG =
+  "linear-gradient(to right, rgba(148,163,184,.35) 1px, transparent 1px)," +
+  "linear-gradient(to bottom, rgba(148,163,184,.35) 1px, transparent 1px)";
+
+/** <input type="color"> yalnızca #rrggbb kabul eder; değilse güvenli varsayılan. */
+const toHexInput = (c: string | undefined) =>
+  c && /^#[0-9a-fA-F]{6}$/.test(c) ? c : "#0f172a";
+
+/**
+ * Hiçbir widget seçili değilken gösterilir. Tuval arka planını hazır temalar,
+ * özel renk seçici ve ızgara ayarlarıyla düzenler. Değişiklikler layout_json'a
+ * yazılır → Kiosk çalışma zamanında birebir aynı arka plan render edilir.
+ */
+function CanvasSettingsPanel({
+  canvas,
+  onChange,
+}: {
+  canvas: CanvasSettings;
+  onChange: (canvas: CanvasSettings) => void;
+}) {
+  const bg = canvas.background ?? DEFAULT_CANVAS.background;
+  const patch = (p: Partial<CanvasSettings>) => onChange({ ...canvas, ...p });
+  const activePreset = CANVAS_PRESETS.find(
+    (p) =>
+      p.background.toLowerCase() === (bg ?? "").toLowerCase() &&
+      !!p.showGrid === !!canvas.showGrid,
+  );
+
+  return (
+    <div className="w-72 shrink-0 border-l border-slate-800 bg-slate-950/60 overflow-y-auto">
+      <div className="px-3 py-2.5 border-b border-slate-800 sticky top-0 bg-slate-950/95 backdrop-blur z-10">
+        <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+          <Image size={13} /> Canvas Settings
+        </div>
+        <div className="text-[10px] text-slate-500 mt-0.5">
+          Bileşen seçili değil — tuval arka planı
+        </div>
+      </div>
+
+      <Section title="Arka plan teması">
+        <div className="grid grid-cols-1 gap-1.5">
+          {CANVAS_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => patch({ background: p.background, showGrid: p.showGrid })}
+              className={`flex items-center gap-2 px-2 py-1.5 rounded border text-left text-[11px] transition-colors ${
+                activePreset?.id === p.id
+                  ? "border-cyan-500 bg-cyan-950/30 text-cyan-100"
+                  : "border-slate-800 hover:border-slate-600 text-slate-300"
+              }`}
+            >
+              <span
+                className="w-6 h-6 rounded border border-slate-700 shrink-0"
+                style={{
+                  background: p.background,
+                  backgroundImage: p.showGrid ? GRID_IMG : undefined,
+                  backgroundSize: "6px 6px",
+                }}
+              />
+              <span className="flex-1">{p.label}</span>
+              <span className="font-mono text-[9px] text-slate-500">
+                {p.background}
+              </span>
+            </button>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Özel renk">
+        <Field label="Arka plan rengi (hex / RGB)">
+          <div className="flex items-center gap-2">
+            <input
+              type="color"
+              value={toHexInput(bg)}
+              onChange={(e) => patch({ background: e.target.value })}
+              title="Renk seçici"
+              className="w-9 h-8 rounded bg-slate-900 border border-slate-700 shrink-0 cursor-pointer p-0"
+            />
+            <input
+              className={`${inputCls} font-mono`}
+              value={bg ?? ""}
+              onChange={(e) => patch({ background: e.target.value })}
+              placeholder="#0f172a"
+            />
+          </div>
+        </Field>
+      </Section>
+
+      <Section title="Izgara">
+        <label className="flex items-center gap-2 text-[11px] text-slate-300">
+          <input
+            type="checkbox"
+            checked={!!canvas.showGrid}
+            onChange={(e) => patch({ showGrid: e.target.checked })}
+            className="rounded bg-slate-800 border-slate-600 accent-cyan-500"
+          />
+          Izgara çizgilerini göster (tasarım + çalışma zamanı)
+        </label>
+        <Field label="Izgara boyutu (px)">
+          <input
+            type="number"
+            min={2}
+            max={100}
+            value={canvas.gridSize ?? DEFAULT_CANVAS.gridSize}
+            onChange={(e) =>
+              patch({ gridSize: Math.max(2, Number(e.target.value) || 10) })
+            }
+            className={inputCls}
+          />
+        </Field>
+      </Section>
     </div>
   );
 }

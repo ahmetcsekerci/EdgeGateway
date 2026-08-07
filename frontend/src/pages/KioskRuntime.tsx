@@ -558,6 +558,19 @@ function ScreenLayer({
       }}
       aria-hidden={!visible}
     >
+      {/* Izgara arka plan (Grid Engineering teması) — tasarımcıdaki
+          görünümle birebir eşleşir. */}
+      {canvas.showGrid && (
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, rgba(148,163,184,.14) 1px, transparent 1px)," +
+              "linear-gradient(to bottom, rgba(148,163,184,.14) 1px, transparent 1px)",
+            backgroundSize: `${canvas.gridSize ?? 10}px ${canvas.gridSize ?? 10}px`,
+          }}
+        />
+      )}
       {[...doc.widgets]
         .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
         .map((w) => {

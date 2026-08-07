@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import AlarmBanner from "@/components/AlarmBanner";
+import ThemeToggle from "@/components/ThemeToggle";
 import {
   useTelemetryBridge,
   useTelemetryConnected,
@@ -95,25 +96,28 @@ export default function AppLayout() {
           ))}
         </nav>
 
-        {/* Connection status */}
-        <div className="px-3 py-3 border-t border-gray-800 text-xs text-gray-500">
-          <div className="flex items-center gap-2">
-            {connected ? (
-              <Wifi size={14} className="text-industrial-500" />
-            ) : reconnecting ? (
-              <Loader2 size={14} className="animate-spin text-yellow-400" />
-            ) : (
-              <WifiOff size={14} className="text-red-400" />
-            )}
-            {!collapsed && (
-              <span>
-                {connected
-                  ? "Live Connected"
-                  : reconnecting
-                    ? "Reconnecting..."
-                    : "Disconnected"}
-              </span>
-            )}
+        {/* Footer: theme toggle + connection status */}
+        <div className="px-2 py-2 border-t border-gray-800 space-y-1">
+          <ThemeToggle collapsed={collapsed} />
+          <div className="px-1 pt-1 text-xs text-gray-500">
+            <div className="flex items-center gap-2">
+              {connected ? (
+                <Wifi size={14} className="text-industrial-500" />
+              ) : reconnecting ? (
+                <Loader2 size={14} className="animate-spin text-yellow-400" />
+              ) : (
+                <WifiOff size={14} className="text-red-400" />
+              )}
+              {!collapsed && (
+                <span>
+                  {connected
+                    ? "Live Connected"
+                    : reconnecting
+                      ? "Reconnecting..."
+                      : "Disconnected"}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </aside>

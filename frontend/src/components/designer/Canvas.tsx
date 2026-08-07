@@ -277,15 +277,16 @@ export default function DesignerCanvas({
   }, [designMode, selectedId, widgets, onChange, settings.gridSize]);
 
   // ── Grid style ─────────────────────────
-  const gridStyle =
-    settings.showGrid && designMode
-      ? {
-          backgroundImage:
-            "linear-gradient(to right, rgba(148,163,184,.10) 1px, transparent 1px)," +
-            "linear-gradient(to bottom, rgba(148,163,184,.10) 1px, transparent 1px)",
-          backgroundSize: `${settings.gridSize}px ${settings.gridSize}px`,
-        }
-      : {};
+  // showGrid arka plan stilinin bir parçasıdır (Grid Engineering teması):
+  // hem tasarımda hem çalışma zamanı önizlemesinde görünür.
+  const gridStyle = settings.showGrid
+    ? {
+        backgroundImage:
+          "linear-gradient(to right, rgba(148,163,184,.14) 1px, transparent 1px)," +
+          "linear-gradient(to bottom, rgba(148,163,184,.14) 1px, transparent 1px)",
+        backgroundSize: `${settings.gridSize}px ${settings.gridSize}px`,
+      }
+    : {};
 
   // ── Render ─────────────────────────────
   return (

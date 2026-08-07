@@ -12,6 +12,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useEdgeSignalR } from "@/hooks/useEdgeSignalR";
+import ThemeToggle from "@/components/ThemeToggle";
 
 const navItems = [
   { to: "/dashboard", label: "Overview", icon: LayoutDashboard, end: true },
@@ -66,8 +67,9 @@ export default function ExecutiveLayout() {
             </nav>
           </div>
 
-          {/* Right side: connection status */}
-          <div className="flex items-center gap-4">
+          {/* Right side: theme toggle + connection status */}
+          <div className="flex items-center gap-3">
+            <ThemeToggle compact />
             <div className="flex items-center gap-2 rounded-full bg-slate-800/60 px-3 py-1.5 text-xs">
               {connected ? (
                 <>

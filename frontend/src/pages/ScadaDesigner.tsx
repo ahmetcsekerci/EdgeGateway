@@ -436,6 +436,8 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
             onDelete={deleteSelected}
             onDuplicate={duplicateSelected}
             onLayer={layerSelected}
+            canvas={canvas}
+            onCanvasChange={setCanvas}
           />
         )}
       </div>
