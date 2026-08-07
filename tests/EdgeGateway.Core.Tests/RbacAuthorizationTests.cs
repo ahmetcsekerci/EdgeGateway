@@ -1,0 +1,202 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using EdgeGateway.Host.Api;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.IdentityModel.Tokens;
+using Xunit;
+
+namespace EdgeGateway.Core.Tests;
+
+/// <summary>
+/// <see cref="JwtAuthMiddleware"/> için RBAC uygulama testleri. Middleware'i
+/// gerçek bir <see cref="DefaultHttpContext"/> üzerinde çalıştırarak yetki
+/// kararlarını doğrular:
+///   • Eksik token          → 401 (sonraki middleware ÇAĞRILMAZ)
+///   • Yetersiz rol          → 403 (sonraki middleware ÇAĞRILMAZ)
+///   • Yeterli rol           → geçiş (sonraki middleware çağrılır)
+///   • Korunmayan GET isteği → geçiş (Viewer/anonim görüntüleme)
+///
+/// Kapsanan granüler kurallar:
+///   POST /api/tags/{id}/write   → Operator
+///   POST /api/layouts           → Admin
+///   PUT  /api/config/deadband   → Supervisor
+/// </summary>
+public sealed class RbacAuthorizationTests
+{
+    private const string Secret = "unit-test-secret-key-that-is-long-enough-1234567890";
+    private const string Issuer = "EdgeGateway";
+    private const string Audience = "EdgeGatewayApi";
+
+    // ---- yardımcılar ----------------------------------------------------
+
+    /// <summary>Verilen rol/kimlikle geçerli (imzalı, süresi dolmamış) bir JWT üretir.</summary>
+    private static string MintToken(string role, string sub = "tester", DateTime? expires = null)
+    {
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Secret));
+        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+        var token = new JwtSecurityToken(
+            issuer: Issuer,
+            audience: Audience,
+            claims: new[] { new Claim("sub", sub), new Claim("role", role) },
+            notBefore: DateTime.UtcNow.AddMinutes(-1),
+            expires: expires ?? DateTime.UtcNow.AddHours(1),
+            signingCredentials: creds);
+
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    /// <summary>Middleware'i tek bir istek üzerinde çalıştırır ve sonucu döner.</summary>
+    private static async Task<(int Status, bool NextCalled)> RunAsync(
+        string method, string path, string? role)
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Secret"] = Secret,
+                ["Jwt:Issuer"] = Issuer,
+                ["Jwt:Audience"] = Audience,
+            })
+            .Build();
+
+        var nextCalled = false;
+        RequestDelegate next = ctx =>
+        {
+            nextCalled = true;
+            ctx.Response.StatusCode = 200;
+            return Task.CompletedTask;
+        };
+
+        var middleware = new JwtAuthMiddleware(next, config, NullLogger<JwtAuthMiddleware>.Instance);
+
+        var context = new DefaultHttpContext();
+        context.Request.Method = method;
+        context.Request.Path = path;
+        context.Response.Body = new MemoryStream();
+        if (role is not null)
+        {
+            context.Request.Headers.Authorization = $"Bearer {MintToken(role)}";
+        }
+
+        await middleware.InvokeAsync(context);
+        return (context.Response.StatusCode, nextCalled);
+    }
+
+    // ---- Kontrol yazma: Operator gerekli --------------------------------
+
+    [Fact]
+    public async Task TagWrite_MissingToken_Returns401_AndBlocks()
+    {
+        var (status, nextCalled) = await RunAsync("POST", "/api/tags/5/write", role: null);
+
+        Assert.Equal(401, status);
+        Assert.False(nextCalled, "İşleyici yetkisiz istekte çağrılmamalı.");
+    }
+
+    [Fact]
+    public async Task TagWrite_ViewerRole_Returns403_AndBlocks()
+    {
+        var (status, nextCalled) = await RunAsync("POST", "/api/tags/5/write", RbacRoles.Viewer);
+
+        Assert.Equal(403, status);
+        Assert.False(nextCalled, "Viewer, kontrol yazma işlemine geçememeli.");
+    }
+
+    [Fact]
+    public async Task TagWrite_OperatorRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync("POST", "/api/tags/5/write", RbacRoles.Operator);
+
+        Assert.Equal(200, status);
+        Assert.True(nextCalled, "Operator, kontrol yazma işlemine geçebilmeli.");
+    }
+
+    [Fact]
+    public async Task TagWrite_AdminRole_PassesThrough()
+    {
+        var (_, nextCalled) = await RunAsync("POST", "/api/tags/5/write", RbacRoles.Admin);
+        Assert.True(nextCalled, "Admin (üst rol), kontrol yazma işlemine geçebilmeli.");
+    }
+
+    // ---- SCADA düzen düzenleme: Admin gerekli ---------------------------
+
+    [Fact]
+    public async Task LayoutSave_SupervisorRole_Returns403()
+    {
+        var (status, nextCalled) = await RunAsync("POST", "/api/layouts", RbacRoles.Supervisor);
+
+        Assert.Equal(403, status);
+        Assert.False(nextCalled, "Supervisor bile düzen düzenleme için yetersiz (Admin gerekli).");
+    }
+
+    [Fact]
+    public async Task LayoutSave_AdminRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync("POST", "/api/layouts", RbacRoles.Admin);
+
+        Assert.Equal(200, status);
+        Assert.True(nextCalled, "Admin, düzen düzenleyebilmeli.");
+    }
+
+    [Fact]
+    public async Task LayoutDelete_ViewerRole_Returns403()
+    {
+        var (status, _) = await RunAsync("DELETE", "/api/layouts/abc-123", RbacRoles.Viewer);
+        Assert.Equal(403, status);
+    }
+
+    // ---- Sistem yapılandırması: Supervisor gerekli ----------------------
+
+    [Fact]
+    public async Task ConfigUpdate_OperatorRole_Returns403()
+    {
+        var (status, nextCalled) = await RunAsync("PUT", "/api/config/deadband", RbacRoles.Operator);
+
+        Assert.Equal(403, status);
+        Assert.False(nextCalled, "Operator, sistem yapılandırmasını değiştirememeli.");
+    }
+
+    [Fact]
+    public async Task ConfigUpdate_SupervisorRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync("PUT", "/api/config/deadband", RbacRoles.Supervisor);
+
+        Assert.Equal(200, status);
+        Assert.True(nextCalled, "Supervisor, yapılandırmayı değiştirebilmeli.");
+    }
+
+    // ---- Salt-okuma (GET) kısıtlanmaz -----------------------------------
+
+    [Fact]
+    public async Task GetLayouts_NoToken_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync("GET", "/api/layouts", role: null);
+
+        Assert.Equal(200, status);
+        Assert.True(nextCalled, "Düzen görüntüleme (GET) anonim/Viewer için açık kalmalı.");
+    }
+
+    [Fact]
+    public async Task GetConfig_NoToken_PassesThrough()
+    {
+        var (_, nextCalled) = await RunAsync("GET", "/api/config", role: null);
+        Assert.True(nextCalled, "Yapılandırma OKUMA (GET) korunmaz.");
+    }
+
+    // ---- Rol seviyesi eşlemesi ------------------------------------------
+
+    [Theory]
+    [InlineData("admin", RbacRoleLevel.Admin)]
+    [InlineData("supervisor", RbacRoleLevel.Supervisor)]
+    [InlineData("operator", RbacRoleLevel.Operator)]
+    [InlineData("viewer", RbacRoleLevel.Viewer)]
+    [InlineData("ADMIN", RbacRoleLevel.Admin)]     // büyük/küçük harf duyarsız
+    [InlineData("unknown-role", RbacRoleLevel.Viewer)] // bilinmeyen → en düşük
+    [InlineData(null, RbacRoleLevel.Viewer)]
+    public void ToLevel_MapsRoleToExpectedLevel(string? role, RbacRoleLevel expected)
+    {
+        Assert.Equal(expected, RbacRoles.ToLevel(role));
+    }
+}

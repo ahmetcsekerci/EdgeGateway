@@ -7,13 +7,17 @@ namespace EdgeGateway.Host.Api;
 
 /// <summary>
 /// JWT (HS256) Doğrulama Middleware'i.
-/// /api/private/*, /api/admin/*, /metrics rotalarını ve denetim gerektiren
-/// supervisory-control uç noktalarını (etiket yazma) korur.
-/// Token, Authorization: Bearer &lt;token&gt; başlığından alınır.
+/// /api/private/*, /api/admin/*, /metrics rotalarını (geçerli token) ve granüler
+/// RBAC gerektiren yazma/yapılandırma uç noktalarını korur. Token,
+/// Authorization: Bearer &lt;token&gt; başlığından alınır.
 ///
-/// GÜVENLİK: Etiket yazma uç noktası (POST /api/tags/{id}/write) hem geçerli
-/// bir token (aksi halde 401) hem de en az Operator RBAC rolü (aksi halde 403)
-/// gerektirir. Kimlik, gövdeden DEĞİL doğrulanmış JWT'den alınır — böylece
+/// GÜVENLİK — rol tabanlı yazma koruması (bkz. <see cref="RequiredRoleFor"/>):
+///   • POST /api/tags/{id}/write   → en az Operator
+///   • /api/layouts değiştirme     → en az Admin (SCADA düzen düzenleme)
+///   • /api/config değiştirme      → en az Supervisor (sistem yapılandırması)
+/// Eksik/geçersiz token → 401; yetersiz rol → 403. Salt-okuma (GET) istekleri
+/// kısıtlanmaz; Viewer rolü ve anonim kiosk görüntüleme çalışmaya devam eder.
+/// Etiket yazma kimliği gövdeden DEĞİL doğrulanmış JWT'den alınır — böylece
 /// denetim izi (tag_write_logs) kurcalamaya kapalı olur.
 /// </summary>
 public sealed class JwtAuthMiddleware
@@ -52,28 +56,57 @@ public sealed class JwtAuthMiddleware
     }
 
     /// <summary>
-    /// Belirli bir RBAC rol seviyesi gerektiren uç noktayı belirler.
-    /// Yalnızca prefix eşleşmesiyle çözülemeyen (yöntem + kalıp) durumlar için.
-    /// Şu an: POST /api/tags/{id}/write → en az Operator.
+    /// Belirli bir RBAC rol seviyesi gerektiren uç noktayı (yöntem + yol kalıbı)
+    /// belirler. Prefix eşleşmesiyle çözülemeyen granüler kurallar burada tanımlanır:
+    ///
+    ///   POST   /api/tags/{id}/write        → en az Operator (denetimli kontrol yazma)
+    ///   POST   /api/layouts                → en az Admin    (SCADA düzen düzenleme)
+    ///   PUT    /api/layouts/{id}           → en az Admin
+    ///   POST   /api/layouts/{id}/default   → en az Admin
+    ///   DELETE /api/layouts/{id}           → en az Admin
+    ///   PUT|POST|DELETE /api/config[...]   → en az Supervisor (sistem yapılandırması)
+    ///
+    /// GET istekleri (düzen/kiosk görüntüleme) kısıtlanmaz — Viewer rolü ve anonim
+    /// kiosk görüntüleme çalışmaya devam eder.
     /// </summary>
     private static RbacRoleLevel? RequiredRoleFor(HttpContext context)
     {
-        if (!HttpMethods.IsPost(context.Request.Method))
+        var method = context.Request.Method;
+        var segments = context.Request.Path.Value?
+            .Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+        if (segments is not { Length: >= 2 }
+            || !segments[0].Equals("api", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        // Beklenen: /api/tags/<uzun sayı>/write
-        var segments = context.Request.Path.Value?
-            .Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var resource = segments[1];
+        var isMutation = HttpMethods.IsPost(method)
+            || HttpMethods.IsPut(method)
+            || HttpMethods.IsDelete(method)
+            || HttpMethods.IsPatch(method);
 
-        if (segments is { Length: 4 }
-            && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase)
-            && segments[1].Equals("tags", StringComparison.OrdinalIgnoreCase)
+        // --- Kontrol yazma: POST /api/tags/{id:long}/write → Operator ---
+        if (HttpMethods.IsPost(method)
+            && segments.Length == 4
+            && resource.Equals("tags", StringComparison.OrdinalIgnoreCase)
             && segments[3].Equals("write", StringComparison.OrdinalIgnoreCase)
             && long.TryParse(segments[2], out _))
         {
             return RbacRoleLevel.Operator;
+        }
+
+        // --- SCADA düzen düzenleme: /api/layouts değiştiren tüm yöntemler → Admin ---
+        if (isMutation && resource.Equals("layouts", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Admin;
+        }
+
+        // --- Sistem yapılandırması: /api/config değiştiren tüm yöntemler → Supervisor ---
+        if (isMutation && resource.Equals("config", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Supervisor;
         }
 
         return null;
@@ -134,12 +167,12 @@ public sealed class JwtAuthMiddleware
                 if (userLevel < minLevel)
                 {
                     _logger.LogWarning(
-                        "RBAC reddi: {User} rolü ({Role}) '{Path}' için yetersiz (gerekli: {Required}).",
-                        JwtIdentity.ResolveUser(principal), userLevel, path, minLevel);
+                        "RBAC reddi: {User} rolü ({Role}) '{Method} {Path}' için yetersiz (gerekli: {Required}).",
+                        JwtIdentity.ResolveUser(principal), userLevel, context.Request.Method, path, minLevel);
                     context.Response.StatusCode = 403;
                     context.Response.ContentType = "application/json";
                     await context.Response.WriteAsync(
-                        "{\"error\":\"Forbidden: bu işlem için yetersiz rol (Operator gerekli).\"}");
+                        $"{{\"error\":\"Forbidden: bu işlem için yetersiz rol ({minLevel} gerekli).\"}}");
                     return;
                 }
             }

@@ -1,28 +1,46 @@
+import { lazy, Suspense, type ReactNode } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import AppLayout from "./layouts/AppLayout";
-import Dashboard from "./pages/Dashboard";
-import TagsPage from "./pages/TagsPage";
-import AdaptersPage from "./pages/AdaptersPage";
-import LivePage from "./pages/LivePage";
-import SettingsPage from "./pages/SettingsPage";
 import ExecutiveLayout from "./layouts/ExecutiveLayout";
-import ExecutiveDashboard from "./pages/ExecutiveDashboard";
-import AlarmCenter from "./pages/AlarmCenter";
-import ScadaDesigner from "./pages/ScadaDesigner";
-import ScadaAlarmConsole from "./pages/ScadaAlarmConsole";
-import KioskRuntime from "./pages/KioskRuntime";
-import AiOperations from "./pages/AiOperations";
+import PageFallback from "./components/PageFallback";
 import { LAYOUT_TYPES } from "./api/scada";
+
+// --- Kod bölme (code splitting) -------------------------------------------
+// Sayfa bileşenleri React.lazy ile ayrı parçalara (chunk) bölünür; ana paket
+// (index) yalnızca uygulama kabuğunu + yönlendiriciyi içerir. Ağır bağımlılıklar
+// yalnızca ilgili rota ziyaret edildiğinde indirilir:
+//   • ScadaDesigner / KioskRuntime → tasarımcı tuvali + SCADA widget'ları (recharts)
+//   • TagsPage                     → içe/dışa aktarım modalı (xlsx dinamik yüklenir)
+//   • ExecutiveDashboard / AlarmCenter → yönetici KPI grafikleri
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const TagsPage = lazy(() => import("./pages/TagsPage"));
+const AdaptersPage = lazy(() => import("./pages/AdaptersPage"));
+const LivePage = lazy(() => import("./pages/LivePage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const ExecutiveDashboard = lazy(() => import("./pages/ExecutiveDashboard"));
+const AlarmCenter = lazy(() => import("./pages/AlarmCenter"));
+const ScadaDesigner = lazy(() => import("./pages/ScadaDesigner"));
+const ScadaAlarmConsole = lazy(() => import("./pages/ScadaAlarmConsole"));
+const KioskRuntime = lazy(() => import("./pages/KioskRuntime"));
+const AiOperations = lazy(() => import("./pages/AiOperations"));
+
+/**
+ * Lazy bir sayfa bileşenini Suspense sınırına sarar. Kabuk (kenar çubuğu)
+ * görünür kalırken yalnızca içerik alanı yükleme iskeletiyle değişir.
+ */
+function view(element: ReactNode): ReactNode {
+  return <Suspense fallback={<PageFallback />}>{element}</Suspense>;
+}
 
 export default function App() {
   return (
     <Routes>
       {/* Technical User — Gateway Setup & Operations */}
       <Route path="/app" element={<AppLayout />}>
-        <Route index element={<Dashboard />} />
-        <Route path="tags" element={<TagsPage />} />
-        <Route path="adapters" element={<AdaptersPage />} />
-        <Route path="live" element={<LivePage />} />
+        <Route index element={view(<Dashboard />)} />
+        <Route path="tags" element={view(<TagsPage />)} />
+        <Route path="adapters" element={view(<AdaptersPage />)} />
+        <Route path="live" element={view(<LivePage />)} />
         {/* Tasarımcı ve çalışma zamanı TAMAMEN ayrı rotalar. */}
         <Route
           path="scada"
@@ -30,33 +48,33 @@ export default function App() {
         />
         <Route
           path="scada/designer"
-          element={<ScadaDesigner fixedType={LAYOUT_TYPES.ScadaProcess} />}
+          element={view(<ScadaDesigner fixedType={LAYOUT_TYPES.ScadaProcess} />)}
         />
         <Route
           path="scada/runtime"
-          element={<KioskRuntime layoutType={LAYOUT_TYPES.ScadaProcess} />}
+          element={view(<KioskRuntime layoutType={LAYOUT_TYPES.ScadaProcess} />)}
         />
         <Route
           path="dashboard/designer"
-          element={
-            <ScadaDesigner fixedType={LAYOUT_TYPES.ExecutiveDashboard} />
-          }
+          element={view(
+            <ScadaDesigner fixedType={LAYOUT_TYPES.ExecutiveDashboard} />,
+          )}
         />
         <Route
           path="dashboard/runtime"
-          element={
-            <KioskRuntime layoutType={LAYOUT_TYPES.ExecutiveDashboard} />
-          }
+          element={view(
+            <KioskRuntime layoutType={LAYOUT_TYPES.ExecutiveDashboard} />,
+          )}
         />
-        <Route path="alarms" element={<ScadaAlarmConsole />} />
-        <Route path="ai" element={<AiOperations />} />
-        <Route path="settings" element={<SettingsPage />} />
+        <Route path="alarms" element={view(<ScadaAlarmConsole />)} />
+        <Route path="ai" element={view(<AiOperations />)} />
+        <Route path="settings" element={view(<SettingsPage />)} />
       </Route>
 
       {/* Executive / CEO — High-Level KPIs & Alarms */}
       <Route path="/dashboard" element={<ExecutiveLayout />}>
-        <Route index element={<ExecutiveDashboard />} />
-        <Route path="alarms" element={<AlarmCenter />} />
+        <Route index element={view(<ExecutiveDashboard />)} />
+        <Route path="alarms" element={view(<AlarmCenter />)} />
       </Route>
 
       <Route path="*" element={<Navigate to="/app" replace />} />

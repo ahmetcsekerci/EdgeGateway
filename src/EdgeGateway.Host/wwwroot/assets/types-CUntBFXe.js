@@ -1,0 +1,1 @@
+var e={Good:0,Uncertain:1,Bad:2};function t(t){return t===e.Good?{label:`Good`,color:`text-green-400`}:t===e.Uncertain?{label:`Uncertain`,color:`text-yellow-400`}:{label:`Bad`,color:`text-red-400`}}var n={Info:0,Warning:1,Critical:2};function r(e){return e>=n.Critical?`Critical`:e===n.Warning?`Warning`:`Info`}export{r as n,t};

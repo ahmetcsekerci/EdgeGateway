@@ -350,11 +350,28 @@ try
     var opcUaUseSecurity = bool.TryParse(builder.Configuration["OpcUa:UseSecurity"], out var opcSec) && opcSec;
 
     // Üretimde OPC UA sunucu sertifikasını doğrula (MITM koruması).
-    // Simülatör/geliştirme ortamında kendinden imzalı sertifikalar kabul edilir.
+    // Yapılandırma ANAHTARI TANIMSIZSA: Production'da varsayılan false (güvenli),
+    // Development/simülatörde true (kendinden imzalı sertifikalarla çalışma kolaylığı).
     var opcUaAcceptUntrusted =
         !bool.TryParse(builder.Configuration["OpcUa:AcceptUntrustedCertificates"], out var opcAccept)
             ? !builder.Environment.IsProduction()
             : opcAccept;
+
+    // Üretimde güvenilmeyen sertifikaların açıkça açılması ciddi bir MITM riskidir;
+    // gizli kalmasın diye kritik seviyede uyarı bas.
+    if (opcUaAcceptUntrusted && builder.Environment.IsProduction())
+    {
+        Log.Warning(
+            "GÜVENLİK: OpcUa:AcceptUntrustedCertificates=true Production ortamında açık — " +
+            "güvenilmeyen (kendinden imzalı) OPC UA sunucu sertifikaları kabul edilecek (MITM riski). " +
+            "Sunucu sertifikasını /data/certificates/opcua/trusted altına ekleyip bu değeri false yapın.");
+    }
+    else if (!opcUaAcceptUntrusted)
+    {
+        Log.Information(
+            "OpcUa sertifika doğrulaması ETKİN — güvenilmeyen sunucu sertifikaları reddedilecek " +
+            "(/data/certificates/opcua/rejected altına yazılır).");
+    }
 
     builder.Services.AddSingleton<IProtocolAdapter>(sp =>
     {
