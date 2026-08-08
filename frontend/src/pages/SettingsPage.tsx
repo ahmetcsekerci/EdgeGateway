@@ -154,14 +154,14 @@ export default function SettingsPage() {
         <TabBtn active={tab === "general"} onClick={() => setTab("general")}>
           General
         </TabBtn>
-        {hasRole("supervisor") && (
+        {hasRole("admin") && (
           <TabBtn active={tab === "users"} onClick={() => setTab("users")}>
             Users
           </TabBtn>
         )}
       </div>
 
-      {tab === "users" && hasRole("supervisor") && <UserManagement />}
+      {tab === "users" && hasRole("admin") && <UserManagement />}
 
       {tab === "general" && (
         <>

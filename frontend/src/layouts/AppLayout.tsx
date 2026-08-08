@@ -7,7 +7,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
 import AlarmBanner from "@/components/AlarmBanner";
 import ThemeToggle from "@/components/ThemeToggle";
-import { useAuth, roleBadge } from "@/auth/AuthContext";
+import { useAuth, roleBadge, type RbacRole } from "@/auth/AuthContext";
 import {
   useTelemetryBridge,
   useTelemetryConnected,
@@ -34,24 +34,34 @@ import {
   UserCircle,
 } from "lucide-react";
 
-const navigation = [
-  { to: "/app", label: "Dashboard", icon: Gauge, end: true },
-  { to: "/app/tags", label: "Tags", icon: Tags },
-  { to: "/app/adapters", label: "Adapters", icon: Cable },
-  { to: "/app/live", label: "Live", icon: Radio },
-  { to: "/app/scada/designer", label: "SCADA Design", icon: LayoutDashboard },
-  { to: "/app/scada/runtime", label: "SCADA Runtime", icon: MonitorPlay },
-  { to: "/app/dashboard/designer", label: "Exec Design", icon: LayoutTemplate },
-  { to: "/app/dashboard/runtime", label: "Exec Runtime", icon: Presentation },
-  { to: "/app/alarms", label: "Alarms", icon: Bell },
-  { to: "/app/ai", label: "AI Ops", icon: Brain },
-  { to: "/app/settings", label: "Settings", icon: Settings },
+// Her bağlantı, görünürlük için gereken minimum rolü taşır (SCADA RBAC matrisi).
+const navigation: {
+  to: string;
+  label: string;
+  icon: typeof Gauge;
+  end?: boolean;
+  minRole: RbacRole;
+}[] = [
+  { to: "/app", label: "Dashboard", icon: Gauge, end: true, minRole: "viewer" },
+  { to: "/app/tags", label: "Tags", icon: Tags, minRole: "supervisor" },
+  { to: "/app/adapters", label: "Adapters", icon: Cable, minRole: "supervisor" },
+  { to: "/app/live", label: "Live", icon: Radio, minRole: "viewer" },
+  { to: "/app/scada/designer", label: "SCADA Design", icon: LayoutDashboard, minRole: "admin" },
+  { to: "/app/scada/runtime", label: "SCADA Runtime", icon: MonitorPlay, minRole: "viewer" },
+  { to: "/app/dashboard/designer", label: "Exec Design", icon: LayoutTemplate, minRole: "admin" },
+  { to: "/app/dashboard/runtime", label: "Exec Runtime", icon: Presentation, minRole: "viewer" },
+  { to: "/app/alarms", label: "Alarms", icon: Bell, minRole: "viewer" },
+  { to: "/app/ai", label: "AI Ops", icon: Brain, minRole: "supervisor" },
+  { to: "/app/settings", label: "Settings", icon: Settings, minRole: "supervisor" },
 ];
 
 export default function AppLayout() {
   const [collapsed, setCollapsed] = useState(false);
-  const { user, logout } = useAuth();
+  const { user, logout, hasRole } = useAuth();
   const navigate = useNavigate();
+
+  // Sidebar bağlantılarını aktif kullanıcının rolüne göre filtrele.
+  const visibleNav = navigation.filter((n) => hasRole(n.minRole));
   // Uygulama genelinde TEK SignalR bağlantısı: telemetri + alarm olayları.
   useTelemetryBridge();
   const connected = useTelemetryConnected();
@@ -88,7 +98,7 @@ export default function AppLayout() {
 
         {/* Nav items */}
         <nav className="flex-1 py-3 space-y-0.5 px-2">
-          {navigation.map(({ to, label, icon: Icon, end }) => (
+          {visibleNav.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}

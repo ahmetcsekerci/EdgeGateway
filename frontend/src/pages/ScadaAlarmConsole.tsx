@@ -36,6 +36,7 @@ import {
 import { getTags } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
 import { useAlarmStream } from "@/telemetry/useTelemetry";
+import { useAuth } from "@/auth/AuthContext";
 
 type Tab = "active" | "history" | "rules";
 type SeverityFilter = "All" | AlarmSeverity;
@@ -54,6 +55,11 @@ const STATE_STYLE: Record<string, string> = {
 };
 
 export default function ScadaAlarmConsole() {
+  // Alarm onaylama/susturma: Operator+; kural yönetimi (ekle/sil): Supervisor+.
+  const { hasRole } = useAuth();
+  const canAck = hasRole("operator");
+  const canManageRules = hasRole("supervisor");
+
   const [tab, setTab] = useState<Tab>("active");
   const [events, setEvents] = useState<ScadaAlarmEvent[]>([]);
   const [rules, setRules] = useState<ScadaAlarmRule[]>([]);
@@ -156,22 +162,24 @@ export default function ScadaAlarmConsole() {
           >
             <RefreshCw size={13} /> Refresh
           </button>
-          {tab === "rules" ? (
-            <button
-              onClick={() => setRuleModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500"
-            >
-              <Plus size={13} /> New Rule
-            </button>
-          ) : (
-            <button
-              onClick={ackAll}
-              disabled={!summary?.unacknowledged}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-40"
-            >
-              <Check size={13} /> Acknowledge All
-            </button>
-          )}
+          {tab === "rules"
+            ? canManageRules && (
+                <button
+                  onClick={() => setRuleModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500"
+                >
+                  <Plus size={13} /> New Rule
+                </button>
+              )
+            : canAck && (
+                <button
+                  onClick={ackAll}
+                  disabled={!summary?.unacknowledged}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-40"
+                >
+                  <Check size={13} /> Acknowledge All
+                </button>
+              )}
         </div>
       </div>
 
@@ -258,7 +266,7 @@ export default function ScadaAlarmConsole() {
             <Loader2 size={16} className="animate-spin" /> Loading…
           </div>
         ) : tab === "rules" ? (
-          <RulesTable rules={rules} onDelete={removeRule} />
+          <RulesTable rules={rules} onDelete={removeRule} canManage={canManageRules} />
         ) : filtered.length === 0 ? (
           <div className="px-4 py-10 text-center text-gray-500 text-sm">
             {tab === "active" ? "No active alarms." : "No alarm history."}
@@ -333,7 +341,7 @@ export default function ScadaAlarmConsole() {
                       {new Date(e.triggeredAt).toLocaleTimeString()}
                     </td>
                     <td className="px-3 py-2">
-                      {isAlarmUnacked(e.state) ? (
+                      {isAlarmUnacked(e.state) && canAck ? (
                         <button
                           onClick={() => ack(e.id)}
                           className="rounded bg-emerald-600/20 px-2.5 py-1 text-xs font-medium text-emerald-400 hover:bg-emerald-600/30"
@@ -404,9 +412,11 @@ function Stat({
 function RulesTable({
   rules,
   onDelete,
+  canManage,
 }: {
   rules: ScadaAlarmRule[];
   onDelete: (id: string) => void;
+  canManage: boolean;
 }) {
   if (rules.length === 0) {
     return (
@@ -456,12 +466,14 @@ function RulesTable({
               <td className="px-3 py-2 text-xs">{r.notifyEmail ? "✓" : "—"}</td>
               <td className="px-3 py-2 text-xs">{r.isEnabled ? "✓" : "—"}</td>
               <td className="px-3 py-2">
-                <button
-                  onClick={() => onDelete(r.id)}
-                  className="text-gray-500 hover:text-red-400"
-                >
-                  <Trash2 size={14} />
-                </button>
+                {canManage && (
+                  <button
+                    onClick={() => onDelete(r.id)}
+                    className="text-gray-500 hover:text-red-400"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
               </td>
             </tr>
           ))}

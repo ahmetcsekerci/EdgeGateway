@@ -38,6 +38,7 @@ import type {
 import type { TagDefinition } from "@/api/types";
 import { qualityLabel } from "@/api/types";
 import { useTagValue } from "@/telemetry/useTelemetry";
+import { useAuth } from "@/auth/AuthContext";
 
 // ─────────────────────────────────────────── constants
 
@@ -540,6 +541,8 @@ function SettingsTab({
   tag: TagDefinition;
   onSaved: (t: TagDefinition) => void;
 }) {
+  // Etiket yapılandırmasını düzenleme: Supervisor+ (etiket yönetimi).
+  const canEdit = useAuth().hasRole("supervisor");
   const [form, setForm] = useState<TagDefinition>({ ...tag });
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -654,15 +657,22 @@ function SettingsTab({
         )}
       </div>
 
-      <div className="mt-5 flex justify-end">
-        <button
-          onClick={save}
-          disabled={saving}
-          className="px-4 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-50 flex items-center gap-1.5"
-        >
-          {saving && <Loader2 size={12} className="animate-spin" />}
-          Save Settings
-        </button>
+      <div className="mt-5 flex justify-end items-center gap-3">
+        {!canEdit && (
+          <span className="text-xs text-gray-500">
+            Read-only — Supervisor role required to edit tags.
+          </span>
+        )}
+        {canEdit && (
+          <button
+            onClick={save}
+            disabled={saving}
+            className="px-4 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-50 flex items-center gap-1.5"
+          >
+            {saving && <Loader2 size={12} className="animate-spin" />}
+            Save Settings
+          </button>
+        )}
       </div>
     </div>
   );
@@ -682,6 +692,8 @@ const emptyRule = (tagId: string): Partial<ScadaAlarmRule> => ({
 });
 
 function AlarmsTab({ tag }: { tag: TagDefinition }) {
+  // Alarm kuralı yönetimi (ekle/düzenle/sil): Supervisor+.
+  const canManage = useAuth().hasRole("supervisor");
   const [rules, setRules] = useState<ScadaAlarmRule[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -722,12 +734,14 @@ function AlarmsTab({ tag }: { tag: TagDefinition }) {
         <h3 className="text-sm font-semibold text-white">
           Alarm Rules bound to this tag
         </h3>
+        {canManage && (
         <button
           onClick={() => setEditing(emptyRule(tag.tagId))}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500"
         >
           <Plus size={14} /> New Alarm
         </button>
+        )}
       </div>
 
       {err && (
@@ -783,22 +797,26 @@ function AlarmsTab({ tag }: { tag: TagDefinition }) {
                   </span>
                 </td>
                 <td className="px-4 py-2">
-                  <div className="flex gap-1">
-                    <button
-                      onClick={() => setEditing(r)}
-                      className="p-1 rounded hover:bg-gray-700 text-gray-400 hover:text-white"
-                      title="Edit"
-                    >
-                      <Edit size={14} />
-                    </button>
-                    <button
-                      onClick={() => setDeleteTarget(r)}
-                      className="p-1 rounded hover:bg-red-900/40 text-gray-400 hover:text-red-400"
-                      title="Delete"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                  {canManage ? (
+                    <div className="flex gap-1">
+                      <button
+                        onClick={() => setEditing(r)}
+                        className="p-1 rounded hover:bg-gray-700 text-gray-400 hover:text-white"
+                        title="Edit"
+                      >
+                        <Edit size={14} />
+                      </button>
+                      <button
+                        onClick={() => setDeleteTarget(r)}
+                        className="p-1 rounded hover:bg-red-900/40 text-gray-400 hover:text-red-400"
+                        title="Delete"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-gray-700">—</span>
+                  )}
                 </td>
               </tr>
             ))}

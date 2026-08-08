@@ -167,6 +167,82 @@ public sealed class RbacAuthorizationTests
         Assert.True(nextCalled, "Supervisor, yapılandırmayı değiştirebilmeli.");
     }
 
+    // ---- Etiket yönetimi: Supervisor gerekli ----------------------------
+
+    [Fact]
+    public async Task TagCreate_OperatorRole_Returns403()
+    {
+        // POST /api/tags (yazma değil) → etiket yönetimi → Supervisor gerekir.
+        var (status, nextCalled) = await RunAsync("POST", "/api/tags", RbacRoles.Operator);
+        Assert.Equal(403, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task TagDelete_OperatorRole_Returns403()
+    {
+        var (status, _) = await RunAsync("DELETE", "/api/tags/5", RbacRoles.Operator);
+        Assert.Equal(403, status);
+    }
+
+    [Fact]
+    public async Task TagScan_OperatorRole_Returns403()
+    {
+        var (status, _) = await RunAsync("POST", "/api/tags/discover", RbacRoles.Operator);
+        Assert.Equal(403, status);
+    }
+
+    [Fact]
+    public async Task TagCreate_SupervisorRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync("POST", "/api/tags", RbacRoles.Supervisor);
+        Assert.Equal(200, status);
+        Assert.True(nextCalled);
+    }
+
+    [Fact]
+    public async Task TagWrite_OperatorRole_StillAllowed_NotBlockedByMgmtRule()
+    {
+        // Kontrol yazma etiket yönetiminden AYRIDIR: Operator geçebilmeli.
+        var (_, nextCalled) = await RunAsync("POST", "/api/tags/5/write", RbacRoles.Operator);
+        Assert.True(nextCalled);
+    }
+
+    [Fact]
+    public async Task GetTags_ViewerRole_PassesThrough()
+    {
+        // Etiket GÖRÜNTÜLEME (GET) kısıtlanmaz.
+        var (status, nextCalled) = await RunAsync("GET", "/api/tags", RbacRoles.Viewer);
+        Assert.Equal(200, status);
+        Assert.True(nextCalled);
+    }
+
+    // ---- Kullanıcı yönetimi: yalnızca Admin -----------------------------
+
+    [Fact]
+    public async Task ListUsers_SupervisorRole_Returns403()
+    {
+        // Kullanıcı yönetimi artık yalnızca Admin (Supervisor bile 403 alır).
+        var (status, nextCalled) = await RunAsync("GET", "/api/admin/users", RbacRoles.Supervisor);
+        Assert.Equal(403, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task ListUsers_AdminRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync("GET", "/api/admin/users", RbacRoles.Admin);
+        Assert.Equal(200, status);
+        Assert.True(nextCalled);
+    }
+
+    [Fact]
+    public async Task CreateUser_SupervisorRole_Returns403()
+    {
+        var (status, _) = await RunAsync("POST", "/api/admin/users", RbacRoles.Supervisor);
+        Assert.Equal(403, status);
+    }
+
     // ---- Salt-okuma (GET) kısıtlanmaz -----------------------------------
 
     [Fact]

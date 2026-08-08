@@ -1,10 +1,11 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation, Link } from "react-router-dom";
+import { ShieldAlert } from "lucide-react";
 import AppLayout from "./layouts/AppLayout";
 import ExecutiveLayout from "./layouts/ExecutiveLayout";
 import PageFallback from "./components/PageFallback";
 import LoginPage from "./pages/LoginPage";
-import { useAuth } from "./auth/AuthContext";
+import { useAuth, type RbacRole } from "./auth/AuthContext";
 import { LAYOUT_TYPES } from "./api/scada";
 
 /** Kimlik doğrulaması yoksa /login'e yönlendiren rota koruması. */
@@ -14,6 +15,41 @@ function RequireAuth({ children }: { children: ReactNode }) {
   if (!ready) return null; // ilk token çözümü bitene kadar bekle
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
   return <>{children}</>;
+}
+
+/**
+ * Rol tabanlı rota koruması. Kimlik yoksa /login'e; rol yetersizse 403
+ * "Access Denied" sayfası (kabuk/kenar çubuğu korunur). URL'i elle yazarak
+ * yetkisiz sayfalara erişim engellenir.
+ */
+function RequireRole({ min, children }: { min: RbacRole; children: ReactNode }) {
+  const { user, ready, hasRole } = useAuth();
+  const location = useLocation();
+  if (!ready) return null;
+  if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
+  if (!hasRole(min)) return <AccessDenied required={min} />;
+  return <>{children}</>;
+}
+
+/** 403 — yetkisiz erişim geri dönüş sayfası. */
+function AccessDenied({ required }: { required: RbacRole }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-24 text-center">
+      <ShieldAlert size={48} className="text-red-400 mb-4" />
+      <h2 className="text-xl font-semibold text-white">403 — Access Denied</h2>
+      <p className="text-sm text-gray-400 mt-2 max-w-md">
+        Your role does not have permission to view this page. It requires the{" "}
+        <span className="font-medium text-gray-200 capitalize">{required}</span>{" "}
+        role or higher.
+      </p>
+      <Link
+        to="/app/scada/runtime"
+        className="mt-6 px-4 py-2 rounded bg-industrial-600 text-white text-sm hover:bg-industrial-500"
+      >
+        Go to SCADA Runtime
+      </Link>
+    </div>
+  );
 }
 
 // --- Kod bölme (code splitting) -------------------------------------------
@@ -44,6 +80,11 @@ function view(element: ReactNode): ReactNode {
   return <Suspense fallback={<PageFallback />}>{element}</Suspense>;
 }
 
+/** Rol korumalı, lazy sayfayı sarar (yetkisizse chunk indirilmez). */
+function roleView(min: RbacRole, element: ReactNode): ReactNode {
+  return <RequireRole min={min}>{view(element)}</RequireRole>;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -59,30 +100,18 @@ export default function App() {
           </RequireAuth>
         }
       >
+        {/* Görüntüleme herkese açık (Viewer+) */}
         <Route index element={view(<Dashboard />)} />
-        <Route path="tags" element={view(<TagsPage />)} />
-        {/* Tekil etiket detay görünümü: canlı+geçmiş trend, ayarlar, bağlı alarmlar */}
+        {/* Tekil etiket detay görünümü — tüm roller görüntüler (yazma içeride gated) */}
         <Route path="tags/:id" element={view(<TagDetailPage />)} />
-        <Route path="adapters" element={view(<AdaptersPage />)} />
         <Route path="live" element={view(<LivePage />)} />
-        {/* Tasarımcı ve çalışma zamanı TAMAMEN ayrı rotalar. */}
         <Route
           path="scada"
-          element={<Navigate to="/app/scada/designer" replace />}
-        />
-        <Route
-          path="scada/designer"
-          element={view(<ScadaDesigner fixedType={LAYOUT_TYPES.ScadaProcess} />)}
+          element={<Navigate to="/app/scada/runtime" replace />}
         />
         <Route
           path="scada/runtime"
           element={view(<KioskRuntime layoutType={LAYOUT_TYPES.ScadaProcess} />)}
-        />
-        <Route
-          path="dashboard/designer"
-          element={view(
-            <ScadaDesigner fixedType={LAYOUT_TYPES.ExecutiveDashboard} />,
-          )}
         />
         <Route
           path="dashboard/runtime"
@@ -91,8 +120,28 @@ export default function App() {
           )}
         />
         <Route path="alarms" element={view(<ScadaAlarmConsole />)} />
-        <Route path="ai" element={view(<AiOperations />)} />
-        <Route path="settings" element={view(<SettingsPage />)} />
+
+        {/* Etiket yönetimi & yapılandırma — Supervisor+ */}
+        <Route path="tags" element={roleView("supervisor", <TagsPage />)} />
+        <Route path="adapters" element={roleView("supervisor", <AdaptersPage />)} />
+        <Route path="ai" element={roleView("supervisor", <AiOperations />)} />
+        <Route path="settings" element={roleView("supervisor", <SettingsPage />)} />
+
+        {/* Düzen tasarımı — yalnızca Admin */}
+        <Route
+          path="scada/designer"
+          element={roleView(
+            "admin",
+            <ScadaDesigner fixedType={LAYOUT_TYPES.ScadaProcess} />,
+          )}
+        />
+        <Route
+          path="dashboard/designer"
+          element={roleView(
+            "admin",
+            <ScadaDesigner fixedType={LAYOUT_TYPES.ExecutiveDashboard} />,
+          )}
+        />
       </Route>
 
       {/* Executive / CEO — High-Level KPIs & Alarms (auth required) */}
