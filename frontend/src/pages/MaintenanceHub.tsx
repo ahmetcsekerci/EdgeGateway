@@ -30,9 +30,12 @@ import {
   type Assignee,
   type WorkOrderHistory,
   type ApprovalSettings,
+  type WorkOrderChangeEvent,
 } from "@/api/workorders";
 import { useAuth } from "@/auth/AuthContext";
-import { Check, XCircle, History } from "lucide-react";
+import { useToast } from "@/toast/ToastContext";
+import { useWorkOrderStream } from "@/telemetry/useTelemetry";
+import { Check, XCircle, History, ShieldAlert } from "lucide-react";
 
 // ─────────────────────────────────────────── styling helpers
 
@@ -69,6 +72,7 @@ function fmtDate(iso: string | null): string {
 
 export default function MaintenanceHub() {
   const { hasRole, user } = useAuth();
+  const { addToast } = useToast();
   const canDelete = hasRole("supervisor");
 
   const [approval, setApproval] = useState<ApprovalSettings | null>(null);
@@ -88,6 +92,11 @@ export default function MaintenanceHub() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [detail, setDetail] = useState<WorkOrder | null>(null);
+  // Pending drag → approval prompt (set by the drop interceptor).
+  const [approvalPrompt, setApprovalPrompt] = useState<{
+    order: WorkOrder;
+    target: WorkOrderStatus;
+  } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -117,20 +126,110 @@ export default function MaintenanceHub() {
       .catch(() => setApproval(null));
   }, []);
 
-  // Kanban stage change (drag-drop or detail modal).
-  const moveToStatus = async (id: string, status: WorkOrderStatus) => {
-    const order = orders.find((o) => o.id === id);
-    if (!order || order.status === status) return;
-    // Optimistic update.
+  // Reconcile one order into state from an authoritative server record.
+  const patchOrder = useCallback((wo: WorkOrder) => {
     setOrders((prev) =>
-      prev.map((o) => (o.id === id ? { ...o, status } : o)),
+      prev.some((o) => o.id === wo.id)
+        ? prev.map((o) => (o.id === wo.id ? wo : o))
+        : [wo, ...prev],
     );
-    try {
-      await updateWorkOrder(id, { status });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Update failed");
-      await load(); // revert on failure
+  }, []);
+
+  // Real-time cross-session sync (SignalR "WorkOrderChanged"). No toast here —
+  // toasts fire only for the acting user's own interactions.
+  useWorkOrderStream((evt: WorkOrderChangeEvent) => {
+    setOrders((prev) => {
+      if (evt.action === "deleted") return prev.filter((o) => o.id !== evt.id);
+      const idx = prev.findIndex((o) => o.id === evt.id);
+      if (idx === -1) {
+        void load(); // unknown id (created elsewhere) → refetch full record
+        return prev;
+      }
+      const next = [...prev];
+      next[idx] = {
+        ...next[idx],
+        status: evt.status,
+        priority: evt.priority,
+        assignedToUserId: evt.assignedToUserId,
+      };
+      return next;
+    });
+  });
+
+  // Transition RBAC — mirrors backend enforcement. null = allowed.
+  const denyReason = (target: WorkOrderStatus): string | null => {
+    if (!hasRole("operator")) return "Your role cannot modify work orders.";
+    if (target === "Closed" && !hasRole("supervisor"))
+      return "Access Denied: Your role cannot transition tickets to Closed.";
+    return null;
+  };
+
+  // Commit a stage change and reconcile the card to the backend's effective
+  // status (e.g. PendingApproval) — never leaves a stale/optimistic column.
+  const commitMove = useCallback(
+    async (id: string, target: WorkOrderStatus, notes?: string) => {
+      const title = orders.find((o) => o.id === id)?.title ?? "Work order";
+      try {
+        const updated = await updateWorkOrder(
+          id,
+          notes != null ? { status: target, resolutionNotes: notes } : { status: target },
+        );
+        patchOrder(updated);
+        if (updated.status === "PendingApproval") {
+          addToast(
+            "info",
+            "Submitted for approval",
+            `'${updated.title}' is awaiting approval.`,
+          );
+        } else {
+          addToast(
+            "success",
+            "Status updated",
+            `'${updated.title}' → ${STATUS_LABEL[updated.status]}`,
+          );
+        }
+      } catch (e) {
+        addToast(
+          "error",
+          "Update failed",
+          e instanceof Error ? e.message : `Could not update '${title}'.`,
+        );
+        await load(); // resync to server truth
+      }
+    },
+    [orders, patchOrder, addToast, load],
+  );
+
+  // Drag-drop interceptor — runs BEFORE any UI state change or backend call.
+  const requestMove = (id: string, target: WorkOrderStatus) => {
+    const order = orders.find((o) => o.id === id);
+    if (!order || order.status === target) return;
+
+    // PendingApproval is a system-managed state — not a manual drop target.
+    if (target === "PendingApproval") {
+      addToast(
+        "warning",
+        "Not allowed",
+        "Pending Approval is set by the approval workflow, not manually.",
+      );
+      return;
     }
+
+    // 1) Unauthorized move → block immediately, card stays put.
+    const reason = denyReason(target);
+    if (reason) {
+      addToast("error", "Access Denied", reason);
+      return;
+    }
+
+    // 2) Approval required → open the notes modal, card stays put.
+    if (approval?.enabled && (target === "Resolved" || target === "Closed")) {
+      setApprovalPrompt({ order, target });
+      return;
+    }
+
+    // 3) Normal transition.
+    void commitMove(id, target);
   };
 
   return (
@@ -208,7 +307,7 @@ export default function MaintenanceHub() {
           <Loader2 size={16} className="animate-spin" /> Loading…
         </div>
       ) : view === "kanban" ? (
-        <KanbanBoard orders={orders} onMove={moveToStatus} onOpen={setDetail} />
+        <KanbanBoard orders={orders} onMove={requestMove} onOpen={setDetail} />
       ) : (
         <TableView orders={orders} onOpen={setDetail} />
       )}
@@ -217,9 +316,10 @@ export default function MaintenanceHub() {
         <CreateModal
           assignees={assignees}
           onClose={() => setCreateOpen(false)}
-          onSaved={async () => {
+          onCreated={(wo) => {
             setCreateOpen(false);
-            await load();
+            patchOrder(wo);
+            addToast("success", "Work order created", `'${wo.title}' was created.`);
           }}
         />
       )}
@@ -232,13 +332,26 @@ export default function MaintenanceHub() {
           canApprove={canApprove}
           approvalEnabled={!!approval?.enabled}
           onClose={() => setDetail(null)}
-          onSaved={async () => {
+          onSaved={(wo) => {
             setDetail(null);
-            await load();
+            if (wo) patchOrder(wo);
           }}
-          onDeleted={async () => {
+          onDeleted={(id) => {
             setDetail(null);
-            await load();
+            setOrders((prev) => prev.filter((o) => o.id !== id));
+          }}
+        />
+      )}
+
+      {approvalPrompt && (
+        <ApprovalPromptModal
+          order={approvalPrompt.order}
+          target={approvalPrompt.target}
+          onClose={() => setApprovalPrompt(null)}
+          onSubmit={async (notes) => {
+            const { order, target } = approvalPrompt;
+            setApprovalPrompt(null);
+            await commitMove(order.id, target, notes);
           }}
         />
       )}
@@ -435,11 +548,11 @@ function TableView({
 function CreateModal({
   assignees,
   onClose,
-  onSaved,
+  onCreated,
 }: {
   assignees: Assignee[];
   onClose: () => void;
-  onSaved: () => void;
+  onCreated: (wo: WorkOrder) => void;
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -453,14 +566,14 @@ function CreateModal({
     setSaving(true);
     setError(null);
     try {
-      await createWorkOrder({
+      const created = await createWorkOrder({
         title: title.trim(),
         description: description.trim(),
         priority,
         assignedToUserId: assignedTo || null,
         dueDate: dueDate ? new Date(dueDate).toISOString() : null,
       });
-      onSaved();
+      onCreated(created);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Create failed");
     } finally {
@@ -551,9 +664,10 @@ function DetailModal({
   canApprove: boolean;
   approvalEnabled: boolean;
   onClose: () => void;
-  onSaved: () => void;
-  onDeleted: () => void;
+  onSaved: (wo: WorkOrder | null) => void;
+  onDeleted: (id: string) => void;
 }) {
+  const { addToast } = useToast();
   const [status, setStatus] = useState<WorkOrderStatus>(order.status);
   const [priority, setPriority] = useState<WorkOrderPriority>(order.priority);
   const [assignedTo, setAssignedTo] = useState(order.assignedToUserId ?? "");
@@ -574,16 +688,34 @@ function DetailModal({
   const save = async () => {
     setSaving(true);
     setError(null);
+    const assigneeChanged = (order.assignedToUserId ?? "") !== (assignedTo || "");
+    const statusChanged = order.status !== status;
     try {
-      await updateWorkOrder(order.id, {
+      const updated = await updateWorkOrder(order.id, {
         status,
         priority,
         assignedToUserId: assignedTo || null,
         resolutionNotes: notes,
       });
-      onSaved();
+      // Prefer the most meaningful toast for this save.
+      if (updated.status === "PendingApproval" && statusChanged) {
+        addToast("info", "Submitted for approval", `'${updated.title}' is awaiting approval.`);
+      } else if (statusChanged) {
+        addToast("success", "Status updated", `'${updated.title}' → ${STATUS_LABEL[updated.status]}`);
+      } else if (assigneeChanged) {
+        addToast(
+          "success",
+          "Technician assigned",
+          assignedTo ? `'${updated.title}' assigned to ${assignedTo}.` : `'${updated.title}' unassigned.`,
+        );
+      } else {
+        addToast("success", "Work order updated", `'${updated.title}' saved.`);
+      }
+      onSaved(updated);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Update failed");
+      const msg = e instanceof Error ? e.message : "Update failed";
+      setError(msg);
+      addToast("error", "Update failed", msg);
     } finally {
       setSaving(false);
     }
@@ -593,11 +725,19 @@ function DetailModal({
     setSaving(true);
     setError(null);
     try {
-      if (approve) await approveWorkOrder(order.id, notes);
-      else await rejectWorkOrder(order.id, notes);
-      onSaved();
+      const updated = approve
+        ? await approveWorkOrder(order.id, notes)
+        : await rejectWorkOrder(order.id, notes);
+      addToast(
+        approve ? "success" : "warning",
+        approve ? "Work order approved" : "Work order rejected",
+        `'${order.title}' → ${STATUS_LABEL[updated.status]}`,
+      );
+      onSaved(updated);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Action failed");
+      const msg = e instanceof Error ? e.message : "Action failed";
+      setError(msg);
+      addToast("error", "Action failed", msg);
     } finally {
       setSaving(false);
     }
@@ -607,9 +747,12 @@ function DetailModal({
     setDeleting(true);
     try {
       await deleteWorkOrder(order.id);
-      onDeleted();
+      addToast("success", "Work order deleted", `'${order.title}' was removed.`);
+      onDeleted(order.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Delete failed");
+      const msg = e instanceof Error ? e.message : "Delete failed";
+      setError(msg);
+      addToast("error", "Delete failed", msg);
       setDeleting(false);
     }
   };
@@ -766,6 +909,76 @@ function DetailModal({
         </div>
       </div>
     </ModalShell>
+  );
+}
+
+// ─────────────────────────────────────────── approval prompt (drag interceptor)
+
+function ApprovalPromptModal({
+  order,
+  target,
+  onClose,
+  onSubmit,
+}: {
+  order: WorkOrder;
+  target: WorkOrderStatus;
+  onClose: () => void;
+  onSubmit: (notes: string) => void | Promise<void>;
+}) {
+  const [notes, setNotes] = useState(order.resolutionNotes ?? "");
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async () => {
+    setSubmitting(true);
+    await onSubmit(notes.trim());
+    // Parent closes the modal on success; if it stays mounted, re-enable.
+    setSubmitting(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="bg-gray-900 border border-amber-800/60 rounded-lg w-full max-w-md">
+        <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-800">
+          <ShieldAlert size={16} className="text-amber-400" />
+          <h3 className="text-sm font-semibold text-white">Approval Required</h3>
+        </div>
+        <div className="p-4 space-y-3">
+          <p className="text-xs text-gray-400">
+            Moving{" "}
+            <span className="text-gray-200 font-medium">“{order.title}”</span> to{" "}
+            <span className="text-amber-300 font-medium">{STATUS_LABEL[target]}</span>{" "}
+            requires approval. Enter handoff/completion notes to submit for
+            approval.
+          </p>
+          <Field label="Handoff / Completion Notes">
+            <textarea
+              className={`${inputCls} h-24 resize-none`}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Describe the work completed for the approver…"
+              autoFocus
+            />
+          </Field>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              onClick={onClose}
+              disabled={submitting}
+              className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={submit}
+              disabled={submitting}
+              className="px-4 py-1.5 rounded text-xs bg-amber-600 text-white hover:bg-amber-500 disabled:opacity-50 flex items-center gap-1.5"
+            >
+              {submitting && <Loader2 size={12} className="animate-spin" />}
+              Submit for Approval
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 

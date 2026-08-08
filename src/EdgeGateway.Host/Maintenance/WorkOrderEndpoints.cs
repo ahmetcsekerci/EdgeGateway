@@ -102,6 +102,18 @@ public static class WorkOrderEndpoints
         var existing = await svc.GetAsync(id, ct);
         if (existing is null) return Results.NotFound();
 
+        // Kapatma (Closed) yalnızca Supervisor+ yetkisiyle yapılabilir; Operator kapatamaz.
+        // Frontend Kanban interceptor'ı da bunu yansıtır (anında geri bildirim).
+        var actor = Actor(http);
+        if (string.Equals(request.Status, WorkOrderStatuses.Closed, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(existing.Status, WorkOrderStatuses.Closed, StringComparison.OrdinalIgnoreCase)
+            && !CanClose(actor.Role))
+        {
+            return Results.Json(
+                new ErrorResponse { Error = "Access Denied: Your role cannot transition tickets to Closed." },
+                statusCode: 403);
+        }
+
         var patch = new WorkOrder
         {
             Id = id,
@@ -116,9 +128,14 @@ public static class WorkOrderEndpoints
             DueDate = request.DueDate ?? existing.DueDate,
         };
 
-        var updated = await svc.UpdateAsync(patch, Actor(http), ct);
+        var updated = await svc.UpdateAsync(patch, actor, ct);
         return updated is null ? Results.NotFound() : Results.Ok(updated);
     }
+
+    /// <summary>Yalnızca Supervisor ve Admin iş emrini Closed durumuna taşıyabilir.</summary>
+    private static bool CanClose(string? role) =>
+        string.Equals(role, "admin", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(role, "supervisor", StringComparison.OrdinalIgnoreCase);
 
     private static async Task<IResult> ApproveWorkOrder(
         HttpContext http, WorkOrderService svc, string id, ApprovalActionRequest? request, CancellationToken ct)

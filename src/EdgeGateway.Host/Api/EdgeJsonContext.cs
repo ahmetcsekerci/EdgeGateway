@@ -88,6 +88,7 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(EdgeGateway.Host.Maintenance.UpdateWorkOrderRequest))]
 [JsonSerializable(typeof(EdgeGateway.Host.Maintenance.ApprovalActionRequest))]
 [JsonSerializable(typeof(EdgeGateway.Host.Maintenance.ApprovalSettingsDto))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.WorkOrderChangeEvent))]
 [JsonSerializable(typeof(EdgeGateway.Host.Maintenance.AssigneeDto))]
 [JsonSerializable(typeof(List<EdgeGateway.Host.Maintenance.AssigneeDto>))]
 

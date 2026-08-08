@@ -65,6 +65,18 @@ export interface ApprovalSettings {
   approvalRoles: string[];
 }
 
+/** SignalR "WorkOrderChanged" real-time event — broadcast to all sessions. */
+export interface WorkOrderChangeEvent {
+  id: string;
+  status: WorkOrderStatus;
+  title: string;
+  priority: WorkOrderPriority;
+  assignedToUserId: string | null;
+  /** created | updated | approval-requested | approved | rejected | deleted */
+  action: string;
+  actorName: string;
+}
+
 export interface CreateWorkOrder {
   title: string;
   description?: string;

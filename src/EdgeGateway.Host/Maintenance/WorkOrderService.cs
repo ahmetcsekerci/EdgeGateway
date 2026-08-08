@@ -1,6 +1,8 @@
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Config;
+using Microsoft.AspNetCore.SignalR;
 
 namespace EdgeGateway.Host.Maintenance;
 
@@ -19,6 +21,23 @@ public sealed class ApprovalSettingsDto
 }
 
 /// <summary>
+/// SignalR ile tüm bağlı oturumlara yayınlanan iş emri değişiklik olayı
+/// ("WorkOrderChanged"). Diğer operatör/supervisor panoları Kanban kartlarını
+/// gerçek zamanlı günceller.
+/// </summary>
+public sealed class WorkOrderChangeEvent
+{
+    public string Id { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Priority { get; set; } = string.Empty;
+    public string? AssignedToUserId { get; set; }
+    /// <summary>created | updated | approved | rejected | deleted</summary>
+    public string Action { get; set; } = string.Empty;
+    public string ActorName { get; set; } = string.Empty;
+}
+
+/// <summary>
 /// Bakım iş emri iş mantığı: CRUD, zaman çizelgesi denetimi, bildirimler ve
 /// yapılandırılabilir onay iş akışı. REST uç noktaları ve alarm değerlendiricisi
 /// bu servisi kullanır.
@@ -30,6 +49,7 @@ public sealed class WorkOrderService
     private readonly INotificationRepository _notifications;
     private readonly IUserRepository _users;
     private readonly RuntimeConfig _config;
+    private readonly IHubContext<EdgeHub> _hub;
     private readonly ILogger<WorkOrderService> _logger;
 
     public WorkOrderService(
@@ -38,6 +58,7 @@ public sealed class WorkOrderService
         INotificationRepository notifications,
         IUserRepository users,
         RuntimeConfig config,
+        IHubContext<EdgeHub> hub,
         ILogger<WorkOrderService> logger)
     {
         _repo = repo;
@@ -45,6 +66,7 @@ public sealed class WorkOrderService
         _notifications = notifications;
         _users = users;
         _config = config;
+        _hub = hub;
         _logger = logger;
     }
 
@@ -107,6 +129,7 @@ public sealed class WorkOrderService
                 "Work order assigned", $"You were assigned '{created.Title}'.", ct);
         }
 
+        await BroadcastAsync(created, "created", actor, ct);
         return created;
     }
 
@@ -137,6 +160,8 @@ public sealed class WorkOrderService
         await NotifyRolesAsync(new[] { RbacRoleName.Supervisor, RbacRoleName.Admin },
             NotificationTypes.Alarm, "Alarm work order created",
             $"'{order.Title}' ({priority}) was auto-created by an alarm.", ct);
+
+        await BroadcastAsync(order, "created", ActorContext.System, ct);
 
         _logger.LogInformation(
             "İş emri otomatik oluşturuldu: {Id} ({Priority}) — alarm #{AlarmId}",
@@ -207,6 +232,7 @@ public sealed class WorkOrderService
                 fromStatus, effectiveStatus, patch.ResolutionNotes, ct);
         }
 
+        await BroadcastAsync(updated, approvalRequested ? "approval-requested" : "updated", actor, ct);
         return updated;
     }
 
@@ -235,6 +261,7 @@ public sealed class WorkOrderService
             await NotifyUserAsync(existing.AssignedToUserId!, NotificationTypes.Approval,
                 "Work order approved", $"'{existing.Title}' was approved by {actor.Name}.", ct);
         }
+        if (updated is not null) await BroadcastAsync(updated, "approved", actor, ct);
         return updated;
     }
 
@@ -255,12 +282,39 @@ public sealed class WorkOrderService
             await NotifyUserAsync(existing.AssignedToUserId!, NotificationTypes.Approval,
                 "Work order rejected", $"'{existing.Title}' was rejected by {actor.Name}.", ct);
         }
+        if (updated is not null) await BroadcastAsync(updated, "rejected", actor, ct);
         return updated;
     }
 
-    public Task<bool> DeleteAsync(string id, CancellationToken ct = default) => _repo.DeleteAsync(id, ct);
+    public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
+    {
+        var ok = await _repo.DeleteAsync(id, ct);
+        if (ok) await BroadcastDeletedAsync(id, ct);
+        return ok;
+    }
 
     // ---- yardımcılar ---------------------------------------------------
+
+    /// <summary>Tüm bağlı SignalR oturumlarına iş emri değişikliğini yayınlar.</summary>
+    private Task BroadcastAsync(WorkOrder order, string action, ActorContext actor, CancellationToken ct) =>
+        _hub.Clients.All.SendAsync("WorkOrderChanged", new WorkOrderChangeEvent
+        {
+            Id = order.Id,
+            Status = order.Status,
+            Title = order.Title,
+            Priority = order.Priority,
+            AssignedToUserId = order.AssignedToUserId,
+            Action = action,
+            ActorName = string.IsNullOrWhiteSpace(actor.Name) ? actor.UserId : actor.Name,
+        }, ct);
+
+    /// <summary>Silme yayını (yalnızca kimlik gerekir).</summary>
+    private Task BroadcastDeletedAsync(string id, CancellationToken ct) =>
+        _hub.Clients.All.SendAsync("WorkOrderChanged", new WorkOrderChangeEvent
+        {
+            Id = id,
+            Action = "deleted",
+        }, ct);
 
     private Task LogAsync(
         string woId, ActorContext actor, string action,

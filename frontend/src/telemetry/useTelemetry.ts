@@ -11,6 +11,7 @@ import {
 } from "@microsoft/signalr";
 import type { TagValue } from "@/api/types";
 import type { ScadaAlarmEvent } from "@/api/scada";
+import type { WorkOrderChangeEvent } from "@/api/workorders";
 import { telemetryStore } from "./TelemetryStore";
 import { getTagSnapshots } from "@/api/client";
 
@@ -60,6 +61,19 @@ export function useAlarmStream(onAlarm: (e: ScadaAlarmEvent) => void): void {
 
   useEffect(
     () => telemetryStore.subscribeAlarms((e) => ref.current(e)),
+    [],
+  );
+}
+
+/** Gerçek zamanlı iş emri (Kanban) değişikliklerine abone olur. */
+export function useWorkOrderStream(
+  onChange: (e: WorkOrderChangeEvent) => void,
+): void {
+  const ref = useRef(onChange);
+  ref.current = onChange;
+
+  useEffect(
+    () => telemetryStore.subscribeWorkOrders((e) => ref.current(e)),
     [],
   );
 }
@@ -119,6 +133,10 @@ export function useTelemetryBridge(): void {
 
     conn.on("AlarmEvent", (evt: ScadaAlarmEvent) => {
       if (evt?.id != null) telemetryStore.emitAlarm(evt);
+    });
+
+    conn.on("WorkOrderChanged", (evt: WorkOrderChangeEvent) => {
+      if (evt?.id) telemetryStore.emitWorkOrder(evt);
     });
 
     conn.onreconnected(() => telemetryStore.setConnected(true));
