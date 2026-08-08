@@ -556,8 +556,18 @@ export default function TagsPage() {
                     <td className="px-4 py-2 text-gray-600">
                       {page * PAGE_SIZE + i + 1}
                     </td>
-                    <td className="px-4 py-2 text-white font-mono text-xs">
-                      {t.tagId}
+                    <td className="px-4 py-2 font-mono text-xs">
+                      {t.id != null ? (
+                        <button
+                          onClick={() => navigate(`/app/tags/${t.id}`)}
+                          className="text-industrial-300 hover:text-industrial-200 hover:underline text-left"
+                          title="Open tag details"
+                        >
+                          {t.tagId}
+                        </button>
+                      ) : (
+                        <span className="text-white">{t.tagId}</span>
+                      )}
                     </td>
                     <td className="px-4 py-2 text-gray-200">{t.name || "—"}</td>
                     {tab === "calculated" ? (
