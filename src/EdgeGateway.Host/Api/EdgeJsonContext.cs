@@ -37,6 +37,12 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(GatewayStatus))]
 [JsonSerializable(typeof(AdapterStatus))]
 [JsonSerializable(typeof(List<AdapterStatus>))]
+
+// --- Adaptör sağlama & tanılama (Phase 2) ---
+[JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterTestRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterTestResult))]
+[JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterApplyResult))]
+[JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterReconnectResult))]
 [JsonSerializable(typeof(SyncStatusRecord))]
 [JsonSerializable(typeof(SensorRecord))]
 
@@ -72,6 +78,24 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(UpdateUserRequest))]
 [JsonSerializable(typeof(ResetPasswordRequest))]
 [JsonSerializable(typeof(MessageResponse))]
+
+// --- Bakım iş emirleri (work orders) ---
+[JsonSerializable(typeof(WorkOrder))]
+[JsonSerializable(typeof(List<WorkOrder>))]
+[JsonSerializable(typeof(WorkOrderHistory))]
+[JsonSerializable(typeof(List<WorkOrderHistory>))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.CreateWorkOrderRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.UpdateWorkOrderRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.ApprovalActionRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.ApprovalSettingsDto))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.WorkOrderChangeEvent))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.AssigneeDto))]
+[JsonSerializable(typeof(List<EdgeGateway.Host.Maintenance.AssigneeDto>))]
+
+// --- Bildirimler ---
+[JsonSerializable(typeof(Notification))]
+[JsonSerializable(typeof(List<Notification>))]
+[JsonSerializable(typeof(EdgeGateway.Host.Notifications.UnreadCountDto))]
 
 // --- Yedekleme / geri yükleme ---
 [JsonSerializable(typeof(RestoreRequest))]
@@ -120,6 +144,10 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(AiWidget))]
 [JsonSerializable(typeof(List<AiWidget>))]
 [JsonSerializable(typeof(AiStatusResponse))]
+[JsonSerializable(typeof(EdgeGateway.Host.Ai.AnomalyAnalyzeRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Ai.AnomalyAnalysis))]
+[JsonSerializable(typeof(EdgeGateway.Host.Ai.AnomalyPoint))]
+[JsonSerializable(typeof(System.Collections.Generic.List<EdgeGateway.Host.Ai.AnomalyPoint>))]
 
 // --- Genel ---
 [JsonSerializable(typeof(HealthResponse))]

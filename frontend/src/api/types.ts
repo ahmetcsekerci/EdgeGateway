@@ -59,6 +59,12 @@ export interface TagDefinition {
   /** OPC UA AccessLevel: kontrol komutu (yazma) kabul eder mi? */
   writable: boolean;
 
+  // Ölçekleme (raw → engineering) parametreleri (opsiyonel).
+  rawMin?: number | null;
+  rawMax?: number | null;
+  scaledMin?: number | null;
+  scaledMax?: number | null;
+
   createdAt?: string;
   updatedAt?: string;
 }
@@ -123,9 +129,29 @@ export interface RuntimeConfig {
   mqttHost: string;
   mqttPort: number;
   mqttTopic: string;
+  // MQTT ek kimlik/istemci ayarları (Phase 2).
+  mqttClientId?: string;
+  mqttUsername?: string;
+  mqttPassword?: string;
+  // Modbus TCP adaptörü (Phase 2 — düzenlenebilir sağlama).
+  modbusHost?: string;
+  modbusPort?: number;
+  modbusUnitId?: number;
+  modbusPollIntervalMs?: number;
+  modbusEnabled?: boolean;
+  // OPC UA adaptörü (Phase 2).
+  opcUaEndpoint?: string;
+  opcUaSecurityPolicy?: string;
+  opcUaAuthMode?: string;
   purgeCheckInterval: string;
   purgeDiskPath: string;
   purgeMaxAgeDays: number;
+  // İş emri onay motoru (Phase 5 refinement).
+  enableWorkOrderApproval?: boolean;
+  approvalStructure?: string;
+  approvalRoles?: string;
+  // Diğer sunucu alanları çalışma zamanında korunur.
+  [key: string]: unknown;
 }
 
 /** Veri saklama (purge) ayarları — C# PurgeConfigDto. */

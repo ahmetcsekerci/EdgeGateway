@@ -61,6 +61,19 @@ public class TagDefinition
     /// </summary>
     public bool Writable { get; set; }
 
+    // --- Ölçekleme (raw → engineering) parametreleri (opsiyonel) ---
+    /// <summary>Ham (cihaz) değer aralığının alt sınırı.</summary>
+    public double? RawMin { get; set; }
+
+    /// <summary>Ham (cihaz) değer aralığının üst sınırı.</summary>
+    public double? RawMax { get; set; }
+
+    /// <summary>Ölçeklenmiş (mühendislik) değer aralığının alt sınırı.</summary>
+    public double? ScaledMin { get; set; }
+
+    /// <summary>Ölçeklenmiş (mühendislik) değer aralığının üst sınırı.</summary>
+    public double? ScaledMax { get; set; }
+
     /// <summary>Kaydın oluşturulduğu zaman.</summary>
     public DateTimeOffset CreatedAt { get; set; }
 

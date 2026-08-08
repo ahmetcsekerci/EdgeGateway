@@ -76,22 +76,80 @@ public sealed class DeepSeekClient
             "(model: {Model}, tags: {TagCount})...",
             _options.Model, tags.Count);
 
+        var messages = new List<ChatMessage>
+        {
+            new() { Role = "system", Content = AiPrompts.SystemPrompt },
+            new()
+            {
+                Role = "user",
+                Content = AiPrompts.BuildUserPrompt(tags, layoutType, focusMode, pageTarget),
+            },
+        };
+
+        return await CompleteChatAsync(messages, jsonMode: true, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Alarm anlık görüntüsünü LLM'e gönderip kök-neden / bastırma / kurtarma JSON'u
+    /// üretmesini ister (Phase 4 — Alarm Rationalization). Ağ/kimlik/biçim hatalarında
+    /// istisna fırlatmaz — <see cref="LlmResult"/> döner.
+    /// </summary>
+    public Task<LlmResult> AnalyzeAlarmsAsync(
+        string alarmSummary, string systemPrompt, CancellationToken ct = default)
+    {
+        if (!_options.IsConfigured)
+        {
+            return Task.FromResult(new LlmResult { Success = false, Error = "DeepSeek API anahtarı yapılandırılmamış." });
+        }
+
+        _logger.LogInformation(
+            "DeepSeek alarm rationalization çağrısı yürütülüyor (model: {Model}).", _options.Model);
+
+        var messages = new List<ChatMessage>
+        {
+            new() { Role = "system", Content = systemPrompt },
+            new() { Role = "user", Content = alarmSummary },
+        };
+
+        return CompleteChatAsync(messages, jsonMode: true, ct);
+    }
+
+    /// <summary>
+    /// Serbest-metin özet üretir (JSON modu KAPALI) — anomali açıklaması gibi anlatısal
+    /// çıktılar için (Phase 4 — Anomaly explanation).
+    /// </summary>
+    public Task<LlmResult> SummarizeAsync(
+        string systemPrompt, string userPrompt, CancellationToken ct = default)
+    {
+        if (!_options.IsConfigured)
+        {
+            return Task.FromResult(new LlmResult { Success = false, Error = "DeepSeek API anahtarı yapılandırılmamış." });
+        }
+
+        var messages = new List<ChatMessage>
+        {
+            new() { Role = "system", Content = systemPrompt },
+            new() { Role = "user", Content = userPrompt },
+        };
+
+        return CompleteChatAsync(messages, jsonMode: false, ct);
+    }
+
+    /// <summary>
+    /// Paylaşılan OpenAI-uyumlu /chat/completions çağrısı. Anahtar yalnızca
+    /// Authorization başlığında kullanılır; hata gövdeleri redakte edilir.
+    /// </summary>
+    private async Task<LlmResult> CompleteChatAsync(
+        List<ChatMessage> messages, bool jsonMode, CancellationToken ct)
+    {
         try
         {
             var payload = new ChatRequest
             {
                 Model = _options.Model,
-                Temperature = 0.2, // Düzen üretimi yaratıcılık değil tutarlılık ister.
-                ResponseFormat = new ResponseFormat { Type = "json_object" },
-                Messages =
-                [
-                    new ChatMessage { Role = "system", Content = AiPrompts.SystemPrompt },
-                    new ChatMessage
-                    {
-                        Role = "user",
-                        Content = AiPrompts.BuildUserPrompt(tags, layoutType, focusMode, pageTarget),
-                    },
-                ],
+                Temperature = 0.2, // Analiz yaratıcılık değil tutarlılık ister.
+                ResponseFormat = jsonMode ? new ResponseFormat { Type = "json_object" } : null,
+                Messages = messages,
             };
 
             var json = JsonSerializer.Serialize(payload, AiJsonContext.Default.ChatRequest);

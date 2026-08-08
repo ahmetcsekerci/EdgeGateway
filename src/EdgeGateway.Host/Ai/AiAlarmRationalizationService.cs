@@ -78,12 +78,14 @@ public sealed class AiAlarmRationalizationService
         conn.Open();
 
         using var cmd = conn.CreateCommand();
+        // Gerçek şema: alarm_events (id INTEGER, tag_id, alarm_type, severity,
+        // threshold_value, value_at_trigger, triggered_at, state). triggered_at ISO-8601.
         cmd.CommandText = """
-            SELECT Id, TagId, AlarmType, Severity, ThresholdValue,
-                   TriggerValue, OccurredAt, State, EscalatedLevel
-            FROM ScadaAlarmEvents
-            WHERE OccurredAt >= @Since
-            ORDER BY OccurredAt DESC
+            SELECT id, tag_id, alarm_type, severity, threshold_value,
+                   value_at_trigger, triggered_at, state
+            FROM alarm_events
+            WHERE triggered_at >= @Since
+            ORDER BY triggered_at DESC
             LIMIT 500
             """;
         var param = cmd.CreateParameter();
@@ -96,7 +98,7 @@ public sealed class AiAlarmRationalizationService
         {
             events.Add(new AlarmEventEntry
             {
-                Id = reader.GetString(0),
+                Id = reader.GetInt64(0).ToString(),
                 TagId = reader.GetString(1),
                 AlarmType = reader.GetString(2),
                 Severity = reader.GetString(3),
@@ -104,7 +106,7 @@ public sealed class AiAlarmRationalizationService
                 TriggerValue = reader.GetDouble(5),
                 OccurredAt = DateTimeOffset.Parse(reader.GetString(6)),
                 State = reader.GetString(7),
-                EscalatedLevel = reader.GetInt32(8),
+                EscalatedLevel = 0,
             });
         }
 
@@ -204,12 +206,7 @@ public sealed class AiAlarmRationalizationService
             }
             """;
 
-        var result = await _deepSeek.GenerateLayoutAsync(
-            [],
-            "alarmRationalize",
-            sb.ToString(),
-            systemPrompt,
-            ct);
+        var result = await _deepSeek.AnalyzeAlarmsAsync(sb.ToString(), systemPrompt, ct);
 
         if (!result.Success || string.IsNullOrWhiteSpace(result.Content))
             return null;

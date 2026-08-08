@@ -32,5 +32,11 @@ export default defineConfig({
     // kenar cihazlarda (Raspberry Pi vb.) gereksiz yer kaplar ve kaynak kodu ifşa eder.
     // Hata ayıklama için: npm run build -- --sourcemap
     sourcemap: false,
+    // CSS küçültme kapalı: Vite 8 (rolldown) küçültme için lightningcss kullanır;
+    // lightningcss'in platforma özgü native ikilisi (musl-arm64) çapraz-platform
+    // Docker derlemesinde npm tarafından güvenilmez atlanıyor (npm/cli#4828).
+    // Küçültmeyi kapatmak native ikili gereksinimini kaldırır; CSS gzip ile zaten
+    // küçüktür ve JS küçültme (oxc) etkilenmez.
+    cssMinify: false,
   },
 });

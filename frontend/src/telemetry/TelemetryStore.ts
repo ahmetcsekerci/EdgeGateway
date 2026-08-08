@@ -12,9 +12,11 @@
 
 import type { TagValue } from "@/api/types";
 import type { ScadaAlarmEvent } from "@/api/scada";
+import type { WorkOrderChangeEvent } from "@/api/workorders";
 
 type TagListener = (value: TagValue) => void;
 type AlarmListener = (event: ScadaAlarmEvent) => void;
+type WorkOrderListener = (event: WorkOrderChangeEvent) => void;
 type StatusListener = (connected: boolean) => void;
 
 class TelemetryStore {
@@ -28,6 +30,7 @@ class TelemetryStore {
   private readonly globalListeners = new Set<TagListener>();
 
   private readonly alarmListeners = new Set<AlarmListener>();
+  private readonly workOrderListeners = new Set<WorkOrderListener>();
   private readonly statusListeners = new Set<StatusListener>();
 
   private connected = false;
@@ -92,6 +95,16 @@ class TelemetryStore {
     }
   }
 
+  emitWorkOrder(event: WorkOrderChangeEvent): void {
+    for (const cb of this.workOrderListeners) {
+      try {
+        cb(event);
+      } catch (err) {
+        console.error("Work order listener failed:", err);
+      }
+    }
+  }
+
   setConnected(value: boolean): void {
     if (this.connected === value) return;
     this.connected = value;
@@ -132,6 +145,11 @@ class TelemetryStore {
   subscribeAlarms(cb: AlarmListener): () => void {
     this.alarmListeners.add(cb);
     return () => this.alarmListeners.delete(cb);
+  }
+
+  subscribeWorkOrders(cb: WorkOrderListener): () => void {
+    this.workOrderListeners.add(cb);
+    return () => this.workOrderListeners.delete(cb);
   }
 
   subscribeStatus(cb: StatusListener): () => void {

@@ -663,6 +663,18 @@ function RuleModal({
             />
             Send email notification (requires SMTP configured in Settings)
           </label>
+
+          <label className="flex items-center gap-2 text-sm text-gray-300">
+            <input
+              type="checkbox"
+              checked={form.autoCreateWorkOrder ?? false}
+              onChange={(e) =>
+                setForm({ ...form, autoCreateWorkOrder: e.target.checked })
+              }
+              className="rounded bg-gray-800 border-gray-600 accent-industrial-500"
+            />
+            Auto-create maintenance work order on trigger
+          </label>
         </div>
 
         <div className="px-4 py-3 border-t border-gray-800 flex justify-end gap-2">

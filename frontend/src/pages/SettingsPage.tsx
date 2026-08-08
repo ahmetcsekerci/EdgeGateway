@@ -22,6 +22,7 @@ import {
   Database,
 } from "lucide-react";
 import SmtpSettingsCard from "@/components/SmtpSettingsCard";
+import ApprovalSettingsCard from "@/components/ApprovalSettingsCard";
 import UserManagement from "./UserManagement";
 import { useAuth } from "@/auth/AuthContext";
 
@@ -387,6 +388,9 @@ export default function SettingsPage() {
 
           {/* SMTP bildirim yapılandırması (SCADA alarm e-postaları). */}
           <SmtpSettingsCard />
+
+          {/* İş emri onay motoru (yalnızca Admin). */}
+          {hasRole("admin") && <ApprovalSettingsCard />}
         </>
       )}
     </div>

@@ -556,8 +556,18 @@ export default function TagsPage() {
                     <td className="px-4 py-2 text-gray-600">
                       {page * PAGE_SIZE + i + 1}
                     </td>
-                    <td className="px-4 py-2 text-white font-mono text-xs">
-                      {t.tagId}
+                    <td className="px-4 py-2 font-mono text-xs">
+                      {t.id != null ? (
+                        <button
+                          onClick={() => navigate(`/app/tags/${t.id}`)}
+                          className="text-industrial-300 hover:text-industrial-200 hover:underline text-left"
+                          title="Open tag details"
+                        >
+                          {t.tagId}
+                        </button>
+                      ) : (
+                        <span className="text-white">{t.tagId}</span>
+                      )}
                     </td>
                     <td className="px-4 py-2 text-gray-200">{t.name || "—"}</td>
                     {tab === "calculated" ? (
@@ -757,6 +767,34 @@ export default function TagsPage() {
                   type="number"
                 />
               </div>
+
+              {/* Ölçekleme (raw → engineering) — opsiyonel */}
+              <div className="grid grid-cols-4 gap-2">
+                {(
+                  [
+                    ["Raw Min", "rawMin"],
+                    ["Raw Max", "rawMax"],
+                    ["Scaled Min", "scaledMin"],
+                    ["Scaled Max", "scaledMax"],
+                  ] as const
+                ).map(([label, key]) => (
+                  <Field
+                    key={key}
+                    label={label}
+                    type="number"
+                    value={
+                      editingTag[key] != null ? String(editingTag[key]) : ""
+                    }
+                    onChange={(v) =>
+                      setEditingTag((t) => ({
+                        ...t,
+                        [key]: v === "" ? null : Number(v),
+                      }))
+                    }
+                  />
+                ))}
+              </div>
+
               <label className="flex items-center gap-2 text-sm text-gray-300">
                 <input
                   type="checkbox"

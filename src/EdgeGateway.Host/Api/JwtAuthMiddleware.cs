@@ -117,6 +117,13 @@ public sealed class JwtAuthMiddleware
             return RbacRoleLevel.Supervisor;
         }
 
+        // --- Adaptör sağlama & tanılama: /api/adapters (test, apply, reconnect) → Supervisor ---
+        // Adaptör yapılandırması sistem yapılandırmasıyla aynı seviyededir.
+        if (resource.Equals("adapters", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Supervisor;
+        }
+
         // --- Kullanıcı yönetimi: /api/admin/users → tüm yöntemler yalnızca Admin ---
         // (Supervisor 'Ayarlar'ı görür ancak Kullanıcı Yönetimini GÖREMEZ.)
         if (segments.Length >= 3
@@ -124,6 +131,20 @@ public sealed class JwtAuthMiddleware
             && segments[2].Equals("users", StringComparison.OrdinalIgnoreCase))
         {
             return RbacRoleLevel.Admin;
+        }
+
+        // --- Bakım iş emirleri: /api/workorders → en az Operator; silme → Supervisor ---
+        // (Viewer gizli/erişimsiz; tüm yöntemler kimlik + Operator gerektirir.)
+        if (resource.Equals("workorders", StringComparison.OrdinalIgnoreCase))
+        {
+            return HttpMethods.IsDelete(method) ? RbacRoleLevel.Supervisor : RbacRoleLevel.Operator;
+        }
+
+        // --- Bildirimler: /api/notifications → kimlik doğrulaması yeterli (her rol) ---
+        // Viewer seviyesi = "geçerli token gerekir; rol kısıtı yok".
+        if (resource.Equals("notifications", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Viewer;
         }
 
         return null;

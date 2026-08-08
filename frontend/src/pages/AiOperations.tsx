@@ -1,60 +1,33 @@
-import { useState, useCallback } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  scoreAnomaly,
-  getAnomalyStats,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  ReferenceLine,
+} from "recharts";
+import {
+  analyzeAnomaly,
   naturalLanguageQuery,
   alarmRationalization,
+  type AnomalyAnalysis,
+  type NlQueryResponse,
+  type NlQueryRow,
+  type AlarmRationalizationResponse,
 } from "../api/ai";
+import { getTags } from "@/api/client";
+import type { TagDefinition } from "@/api/types";
+import { useTagValue } from "@/telemetry/useTelemetry";
 
 // =====================================================
-// AI Operations Page — Phase 5 (Anomaly, NL Query, Rationalization)
+// AI Operations — Phase 4 (Anomaly, NL Query, Rationalization)
+// Fully wired to real system data + DeepSeekClient.
 // =====================================================
 
 type TabId = "anomaly" | "nlquery" | "rationalization";
-
-interface AnomalyResult {
-  tagId: string;
-  timestamp: string;
-  value: number;
-  isAnomaly: boolean;
-  isWarning: boolean;
-  modifiedZScore: number | null;
-  median: number | null;
-  mad: number | null;
-  sampleCount: number;
-}
-
-interface WindowStats {
-  tagId: string;
-  sampleCount: number;
-  median: number;
-  mad: number;
-  min: number;
-  max: number;
-  mean: number;
-  stdDev: number;
-  cv: number;
-}
-
-interface NlQueryResult {
-  question: string;
-  answer: string;
-  data?: unknown[];
-  error?: string;
-  engine: string;
-  elapsedMs: number;
-}
-
-interface AlarmRationalizationReport {
-  title: string;
-  totalEvents: number;
-  windowMinutes: number;
-  conclusion: string;
-  rootCauses?: { tagId: string; reason: string }[];
-  cascades?: { tagId: string; triggeredBy: string }[];
-  severityScore?: number;
-  recommendations?: string[];
-}
 
 export default function AiOperations() {
   const [activeTab, setActiveTab] = useState<TabId>("anomaly");
@@ -67,11 +40,10 @@ export default function AiOperations() {
         </h1>
         <p className="mt-2 text-gray-600 dark:text-gray-400">
           Predictive analytics, natural language queries, and alarm
-          intelligence.
+          intelligence — powered by live plant data.
         </p>
       </div>
 
-      {/* Tabs */}
       <div className="flex gap-1 mb-6 border-b border-gray-200 dark:border-gray-700">
         {(
           [
@@ -94,7 +66,6 @@ export default function AiOperations() {
         ))}
       </div>
 
-      {/* Tab Content */}
       <div className="min-h-[400px]">
         {activeTab === "anomaly" && <AnomalyTab />}
         {activeTab === "nlquery" && <NaturalLanguageQueryTab />}
@@ -105,144 +76,319 @@ export default function AiOperations() {
 }
 
 // ──────────────────────────────────────────
-// Tab 1: Anomaly Detection
+// Shared: searchable tag dropdown picker
 // ──────────────────────────────────────────
 
+function TagPicker({
+  tags,
+  value,
+  onChange,
+  loading,
+}: {
+  tags: TagDefinition[];
+  value: string;
+  onChange: (tagId: string) => void;
+  loading: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDoc = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = q
+      ? tags.filter(
+          (t) =>
+            t.tagId.toLowerCase().includes(q) ||
+            (t.name ?? "").toLowerCase().includes(q),
+        )
+      : tags;
+    return list.slice(0, 50);
+  }, [tags, query]);
+
+  return (
+    <div className="relative" ref={boxRef}>
+      <input
+        type="text"
+        value={open ? query : value}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => {
+          setQuery("");
+          setOpen(true);
+        }}
+        placeholder={loading ? "Loading tags…" : "Search & select a tag…"}
+        disabled={loading}
+        className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm"
+      />
+      {open && (
+        <div className="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-xl">
+          {filtered.length === 0 ? (
+            <div className="px-3 py-2 text-sm text-gray-500">No tags match.</div>
+          ) : (
+            filtered.map((t) => (
+              <button
+                key={t.tagId}
+                onClick={() => {
+                  onChange(t.tagId);
+                  setOpen(false);
+                }}
+                className="w-full text-left px-3 py-2 hover:bg-blue-50 dark:hover:bg-blue-900/30 border-b border-gray-100 dark:border-gray-700 last:border-0"
+              >
+                <div className="font-mono text-xs text-gray-900 dark:text-gray-100">
+                  {t.tagId}
+                </div>
+                {t.name && (
+                  <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                    {t.name}
+                    {t.unit ? ` · ${t.unit}` : ""}
+                    {t.protocol ? ` · ${t.protocol}` : ""}
+                  </div>
+                )}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function useTags() {
+  const [tags, setTags] = useState<TagDefinition[]>([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    getTags()
+      .then((t) => setTags(t.filter((x) => !x.isCalculated)))
+      .catch(() => setTags([]))
+      .finally(() => setLoading(false));
+  }, []);
+  return { tags, loading };
+}
+
+// ──────────────────────────────────────────
+// Tab 1: Anomaly Detection (history chart)
+// ──────────────────────────────────────────
+
+interface DotProps {
+  cx?: number;
+  cy?: number;
+  payload?: { isAnomaly?: boolean; isWarning?: boolean };
+}
+
+function AnomalyDot(props: DotProps) {
+  const { cx, cy, payload } = props;
+  if (cx == null || cy == null) return <g />;
+  if (payload?.isAnomaly)
+    return (
+      <circle cx={cx} cy={cy} r={4.5} fill="#ef4444" stroke="#fff" strokeWidth={1} />
+    );
+  if (payload?.isWarning)
+    return <circle cx={cx} cy={cy} r={3} fill="#f59e0b" />;
+  return <g />;
+}
+
 function AnomalyTab() {
+  const { tags, loading: tagsLoading } = useTags();
   const [tagId, setTagId] = useState("");
-  const [value, setValue] = useState("");
-  const [result, setResult] = useState<AnomalyResult | null>(null);
-  const [stats, setStats] = useState<WindowStats | null>(null);
+  const [result, setResult] = useState<AnomalyAnalysis | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleScore = useCallback(async () => {
-    if (!tagId.trim() || !value.trim()) {
-      setError("Tag ID and value are required.");
+  const analyze = useCallback(async () => {
+    if (!tagId) {
+      setError("Select a tag first.");
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const res = await scoreAnomaly({
-        tagId: tagId.trim(),
-        value: parseFloat(value),
-      });
-      setResult(res);
-      // Also fetch stats
-      try {
-        const s = await getAnomalyStats(tagId.trim());
-        setStats(s);
-      } catch {
-        setStats(null);
-      }
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Anomaly scoring failed.");
+      setResult(await analyzeAnomaly(tagId, 100));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Anomaly analysis failed.");
       setResult(null);
-      setStats(null);
     } finally {
       setLoading(false);
     }
-  }, [tagId, value]);
+  }, [tagId]);
+
+  const chartData = useMemo(
+    () =>
+      (result?.points ?? []).map((p, i) => ({
+        i,
+        ts: new Date(p.timestamp).getTime(),
+        value: p.value,
+        zScore: p.zScore,
+        isAnomaly: p.isAnomaly,
+        isWarning: p.isWarning,
+      })),
+    [result],
+  );
+
+  const bands = useMemo(() => {
+    if (!result) return null;
+    return {
+      mean: result.mean,
+      upper: result.mean + result.thresholdZ * result.stdDev,
+      lower: result.mean - result.thresholdZ * result.stdDev,
+    };
+  }, [result]);
 
   return (
     <div className="space-y-6">
       <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6">
         <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
-          Score Tag Value for Anomaly
+          Statistical Anomaly Detection
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+        <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-4 items-end">
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Tag ID
+              Tag
             </label>
-            <input
-              type="text"
+            <TagPicker
+              tags={tags}
               value={tagId}
-              onChange={(e) => setTagId(e.target.value)}
-              placeholder="e.g. Pump_01_Speed"
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              onChange={setTagId}
+              loading={tagsLoading}
             />
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Value
-            </label>
-            <input
-              type="number"
-              step="any"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              placeholder="e.g. 1450.5"
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            />
-          </div>
-          <div className="flex items-end">
-            <button
-              onClick={handleScore}
-              disabled={loading}
-              className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium"
-            >
-              {loading ? "Scoring..." : "Score Value"}
-            </button>
-          </div>
+          <button
+            onClick={analyze}
+            disabled={loading || !tagId}
+            className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium h-[42px]"
+          >
+            {loading ? "Analyzing…" : "Analyze Anomaly"}
+          </button>
         </div>
-
         {error && (
-          <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 text-sm">
+          <div className="mt-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 text-sm">
             {error}
           </div>
         )}
       </div>
 
-      {/* Result */}
       {result && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6">
-          <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
-            Anomaly Score Result
-          </h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <Stat label="Tag ID" value={result.tagId} />
-            <Stat label="Value" value={result.value.toFixed(3)} />
+        <>
+          {/* Stat tiles */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+            <Stat label="Samples" value={result.sampleCount.toString()} />
+            <Stat label="Mean" value={fmt(result.mean)} />
+            <Stat label="Std Dev (σ)" value={fmt(result.stdDev)} />
             <Stat
-              label="Status"
-              value={
-                result.isAnomaly
-                  ? "🔴 Anomaly"
-                  : result.isWarning
-                    ? "🟡 Warning"
-                    : "🟢 Normal"
-              }
-              highlight={result.isAnomaly || result.isWarning}
+              label="Anomalies"
+              value={result.anomalyCount.toString()}
+              highlight={result.anomalyCount > 0}
             />
             <Stat
-              label="Modified Z-Score"
-              value={result.modifiedZScore?.toFixed(3) ?? "N/A"}
+              label="Warnings"
+              value={result.warningCount.toString()}
             />
-            <Stat label="Median" value={result.median?.toFixed(3) ?? "N/A"} />
-            <Stat label="MAD" value={result.mad?.toFixed(3) ?? "N/A"} />
-            <Stat label="Sample Count" value={result.sampleCount.toString()} />
           </div>
-        </div>
-      )}
 
-      {/* Window Stats */}
-      {stats && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6">
-          <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
-            Rolling Window Statistics
-          </h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <Stat label="Samples" value={stats.sampleCount.toString()} />
-            <Stat label="Min" value={stats.min.toFixed(3)} />
-            <Stat label="Max" value={stats.max.toFixed(3)} />
-            <Stat label="Mean" value={stats.mean.toFixed(3)} />
-            <Stat label="Median" value={stats.median.toFixed(3)} />
-            <Stat label="MAD" value={stats.mad.toFixed(3)} />
-            <Stat label="Std Dev" value={stats.stdDev.toFixed(3)} />
-            <Stat label="CV" value={(stats.cv * 100).toFixed(1) + "%"} />
+          {/* Chart */}
+          <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+                Telemetry — anomalies highlighted in{" "}
+                <span className="text-red-500">red</span>
+              </h2>
+              <span className="text-xs text-gray-500 dark:text-gray-400 font-mono">
+                {result.tagId}
+              </span>
+            </div>
+            {chartData.length < 2 ? (
+              <p className="text-sm text-gray-500 dark:text-gray-400 py-8 text-center">
+                Not enough stored telemetry to plot.
+              </p>
+            ) : (
+              <div className="h-80">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={chartData}
+                    margin={{ top: 6, right: 16, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" strokeOpacity={0.4} />
+                    <XAxis
+                      dataKey="ts"
+                      type="number"
+                      domain={["dataMin", "dataMax"]}
+                      scale="time"
+                      tick={{ fontSize: 10, fill: "#94a3b8" }}
+                      tickFormatter={(ts: number) =>
+                        new Date(ts).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      }
+                    />
+                    <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} width={48} />
+                    <Tooltip
+                      contentStyle={{
+                        background: "#0f172a",
+                        border: "1px solid #334155",
+                        borderRadius: 6,
+                        fontSize: 12,
+                      }}
+                      labelFormatter={(ts) => new Date(Number(ts)).toLocaleString()}
+                      formatter={(v, _n, item) => {
+                        const z = (item?.payload as { zScore?: number })?.zScore;
+                        return [`${Number(v).toFixed(2)}  (Z=${z ?? "—"})`, "value"];
+                      }}
+                    />
+                    {bands && (
+                      <>
+                        <ReferenceLine
+                          y={bands.mean}
+                          stroke="#38bdf8"
+                          strokeDasharray="4 4"
+                          label={{ value: "mean", fontSize: 10, fill: "#38bdf8", position: "right" }}
+                        />
+                        <ReferenceLine y={bands.upper} stroke="#ef4444" strokeOpacity={0.5} strokeDasharray="2 4" />
+                        <ReferenceLine y={bands.lower} stroke="#ef4444" strokeOpacity={0.5} strokeDasharray="2 4" />
+                      </>
+                    )}
+                    <Line
+                      type="monotone"
+                      dataKey="value"
+                      stroke="#3b82f6"
+                      strokeWidth={1.6}
+                      dot={<AnomalyDot />}
+                      isAnimationActive={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </div>
-        </div>
+
+          {/* AI explanation card */}
+          <div className="bg-gradient-to-br from-blue-50 to-white dark:from-blue-900/20 dark:to-gray-800 rounded-lg border border-blue-200 dark:border-blue-800 p-6">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="text-xl">🧠</span>
+              <h3 className="text-md font-semibold text-gray-900 dark:text-white">
+                AI Explanation
+              </h3>
+              <span className="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300">
+                engine: {result.engine}
+              </span>
+            </div>
+            <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed">
+              {result.explanation}
+            </p>
+          </div>
+        </>
       )}
     </div>
   );
@@ -252,38 +398,44 @@ function AnomalyTab() {
 // Tab 2: Natural Language Query
 // ──────────────────────────────────────────
 
+const PRESET_QUERIES = [
+  "Which pumps are running above 80%?",
+  "What is the temperature in Zone 3?",
+  "List active alarms for Tank 1",
+  "Show latest values for all Modbus tags",
+];
+
 function NaturalLanguageQueryTab() {
   const [question, setQuestion] = useState("");
-  const [result, setResult] = useState<NlQueryResult | null>(null);
+  const [result, setResult] = useState<NlQueryResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleQuery = useCallback(async () => {
-    if (!question.trim()) {
+  const run = useCallback(async (q: string) => {
+    if (!q.trim()) {
       setError("Please enter a question.");
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const res = await naturalLanguageQuery({
-        question: question.trim(),
-      });
-      setResult(res);
-    } catch (e: unknown) {
+      setResult(await naturalLanguageQuery({ question: q.trim() }));
+    } catch (e) {
       setError(e instanceof Error ? e.message : "Query failed.");
       setResult(null);
     } finally {
       setLoading(false);
     }
-  }, [question]);
+  }, []);
 
-  const exampleQueries = [
-    "Show me all pumps that are running",
-    "What is the temperature in Zone 3?",
-    "List tags above 80% in the last hour",
-    "Find all alarms for Tank 1 today",
-  ];
+  // Split rows into "value cards" (rows carrying a numeric value) and table rows.
+  const { valueRows, tableRows } = useMemo(() => {
+    const rows = result?.rows ?? [];
+    const valueRows = rows.filter(
+      (r) => typeof r.value === "number" && typeof r.tagId === "string",
+    );
+    return { valueRows, tableRows: valueRows.length > 0 ? [] : rows };
+  }, [result]);
 
   return (
     <div className="space-y-6">
@@ -296,24 +448,27 @@ function NaturalLanguageQueryTab() {
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleQuery()}
+            onKeyDown={(e) => e.key === "Enter" && run(question)}
             placeholder='e.g. "Which pumps are running above 80%?"'
             className="flex-1 px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-base"
           />
           <button
-            onClick={handleQuery}
+            onClick={() => run(question)}
             disabled={loading}
-            className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium"
+            className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors font-medium"
           >
-            {loading ? "Thinking..." : "Ask"}
+            {loading ? "Thinking…" : "Ask"}
           </button>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {exampleQueries.map((q) => (
+          {PRESET_QUERIES.map((q) => (
             <button
               key={q}
-              onClick={() => setQuestion(q)}
+              onClick={() => {
+                setQuestion(q);
+                run(q);
+              }}
               className="px-3 py-1.5 text-xs bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400 rounded-full hover:bg-blue-100 dark:hover:bg-blue-900/30 hover:text-blue-700 dark:hover:text-blue-400 transition-colors"
             >
               {q}
@@ -328,78 +483,170 @@ function NaturalLanguageQueryTab() {
         )}
       </div>
 
-      {/* Result */}
       {result && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-              Query Result
-            </h2>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-gray-600 dark:text-gray-400 italic">
+              Interpreted as: <span className="not-italic font-medium">{result.interpretedAs || result.question}</span>
+            </p>
             <span className="text-xs text-gray-500 dark:text-gray-400">
-              Engine: {result.engine} • {result.elapsedMs}ms
+              {result.rowCount} result{result.rowCount === 1 ? "" : "s"} · engine:{" "}
+              {result.engine} · {result.elapsedMs}ms
             </span>
           </div>
-          <p className="text-sm text-gray-600 dark:text-gray-400 mb-4 italic">
-            "{result.question}"
-          </p>
 
-          {result.error ? (
-            <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 text-sm">
-              {result.error}
+          {result.rowCount === 0 && (
+            <div className="p-4 bg-gray-50 dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700 text-sm text-gray-600 dark:text-gray-400">
+              No matching tags or telemetry for this question.
             </div>
-          ) : (
-            <div className="prose prose-sm dark:prose-invert max-w-none">
-              <pre className="whitespace-pre-wrap font-sans text-sm text-gray-900 dark:text-gray-100 bg-gray-50 dark:bg-gray-900 p-4 rounded-lg">
-                {result.answer}
-              </pre>
-              {result.data && result.data.length > 0 && (
-                <div className="mt-4">
-                  <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Data ({result.data.length} rows)
-                  </h3>
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full text-sm">
-                      <thead>
-                        <tr className="border-b border-gray-200 dark:border-gray-700">
-                          {Object.keys(
-                            result.data[0] as Record<string, unknown>,
-                          ).map((key) => (
-                            <th
-                              key={key}
-                              className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400"
-                            >
-                              {key}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {result.data.map((row, i) => (
-                          <tr
-                            key={i}
-                            className="border-b border-gray-100 dark:border-gray-800"
-                          >
-                            {Object.values(row as Record<string, unknown>).map(
-                              (val, j) => (
-                                <td
-                                  key={j}
-                                  className="px-3 py-2 text-gray-900 dark:text-gray-100"
-                                >
-                                  {String(val)}
-                                </td>
-                              ),
-                            )}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
+          )}
+
+          {/* Live value cards */}
+          {valueRows.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {valueRows.map((r, i) => (
+                <LiveValueCard key={String(r.tagId) + i} row={r} />
+              ))}
+            </div>
+          )}
+
+          {/* Table for non-value rows (search results, stats, alarms) */}
+          {tableRows.length > 0 && <RowTable rows={tableRows} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LiveValueCard({ row }: { row: NlQueryRow }) {
+  const tagId = String(row.tagId);
+  const name = row.name ? String(row.name) : "";
+  const unit = row.unit ? String(row.unit) : "";
+  const restValue = typeof row.value === "number" ? row.value : null;
+
+  const live = useTagValue(tagId);
+  const displayValue = live?.value ?? restValue;
+
+  // Accumulate a small live sparkline from streamed values.
+  const [spark, setSpark] = useState<number[]>(
+    restValue != null ? [restValue] : [],
+  );
+  const lastTs = useRef(0);
+  useEffect(() => {
+    if (!live) return;
+    const ts = new Date(live.timestamp).getTime();
+    if (!Number.isFinite(ts) || ts <= lastTs.current) return;
+    lastTs.current = ts;
+    setSpark((prev) => [...prev, live.value].slice(-30));
+  }, [live]);
+
+  const quality = live ? (live.quality === 192 ? "Good" : "Bad") : null;
+
+  return (
+    <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="font-mono text-xs text-gray-500 dark:text-gray-400 truncate">
+            {tagId}
+          </div>
+          {name && (
+            <div className="text-sm font-medium text-gray-900 dark:text-white truncate">
+              {name}
             </div>
           )}
         </div>
-      )}
+        {quality && (
+          <span
+            className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded-full ${
+              quality === "Good"
+                ? "bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-400"
+                : "bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-400"
+            }`}
+          >
+            ● {quality}
+          </span>
+        )}
+      </div>
+      <div className="mt-2 flex items-end gap-1">
+        <span className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">
+          {displayValue != null ? displayValue.toFixed(2) : "—"}
+        </span>
+        {unit && (
+          <span className="text-xs text-gray-500 dark:text-gray-400 mb-1">
+            {unit}
+          </span>
+        )}
+        {live && (
+          <span className="ml-auto text-[10px] text-blue-500 mb-1 animate-pulse">
+            live
+          </span>
+        )}
+      </div>
+      <Sparkline points={spark} />
+    </div>
+  );
+}
+
+function Sparkline({ points }: { points: number[] }) {
+  if (points.length < 2) {
+    return <div className="h-8 mt-2 text-[10px] text-gray-400">awaiting live trend…</div>;
+  }
+  const w = 200;
+  const h = 32;
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = max - min || 1;
+  const d = points
+    .map((v, i) => {
+      const x = (i / (points.length - 1)) * w;
+      const y = h - ((v - min) / span) * h;
+      return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-8 mt-2" preserveAspectRatio="none">
+      <path d={d} fill="none" stroke="#3b82f6" strokeWidth={1.5} />
+    </svg>
+  );
+}
+
+function RowTable({ rows }: { rows: NlQueryRow[] }) {
+  const cols = Object.keys(rows[0]);
+  return (
+    <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
+      <div className="overflow-x-auto">
+        <table className="min-w-full text-sm">
+          <thead className="bg-gray-50 dark:bg-gray-900">
+            <tr>
+              {cols.map((c) => (
+                <th
+                  key={c}
+                  className="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400"
+                >
+                  {c}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => (
+              <tr
+                key={i}
+                className="border-t border-gray-100 dark:border-gray-700"
+              >
+                {cols.map((c) => (
+                  <td
+                    key={c}
+                    className="px-3 py-2 text-gray-900 dark:text-gray-100 font-mono text-xs"
+                  >
+                    {row[c] == null ? "—" : String(row[c])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -409,20 +656,17 @@ function NaturalLanguageQueryTab() {
 // ──────────────────────────────────────────
 
 function RationalizationTab() {
-  const [windowMinutes, setWindowMinutes] = useState(15);
-  const [result, setResult] = useState<AlarmRationalizationReport | null>(null);
+  const [windowMinutes, setWindowMinutes] = useState(60);
+  const [result, setResult] = useState<AlarmRationalizationResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleAnalyze = useCallback(async () => {
+  const analyze = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await alarmRationalization({
-        windowMinutes,
-      });
-      setResult(res);
-    } catch (e: unknown) {
+      setResult(await alarmRationalization({ windowMinutes }));
+    } catch (e) {
       setError(e instanceof Error ? e.message : "Rationalization failed.");
       setResult(null);
     } finally {
@@ -430,153 +674,158 @@ function RationalizationTab() {
     }
   }, [windowMinutes]);
 
-  const severityColor = (score?: number) => {
-    if (!score) return "bg-gray-500";
-    if (score >= 8) return "bg-red-600";
-    if (score >= 5) return "bg-orange-500";
-    return "bg-yellow-500";
-  };
+  const clusters = result?.clusters ?? [];
+  const primary = clusters[0];
+  // Secondary (cascading) alarms to suppress = related tags across clusters minus the primary root.
+  const suppression = useMemo(() => {
+    const out: { tagId: string; underRoot: string }[] = [];
+    for (const c of clusters) {
+      for (const tid of c.relatedTagIds) {
+        if (tid !== c.rootTagId) out.push({ tagId: tid, underRoot: c.rootTagId });
+      }
+    }
+    return out;
+  }, [clusters]);
+  const recovery = useMemo(
+    () => Array.from(new Set(clusters.flatMap((c) => c.recommendedActions))),
+    [clusters],
+  );
+
+  const sevColor = (s: number) =>
+    s >= 8 ? "bg-red-600" : s >= 5 ? "bg-orange-500" : "bg-yellow-500";
 
   return (
     <div className="space-y-6">
       <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6">
         <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
-          Alarm Flood Analysis & Root Cause
+          Alarm Flood Analysis &amp; Root Cause
         </h2>
-        <div className="flex items-end gap-4 mb-4">
+        <div className="flex items-end gap-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Analysis Window (minutes)
+              Analysis Window
             </label>
             <select
               value={windowMinutes}
               onChange={(e) => setWindowMinutes(parseInt(e.target.value))}
-              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500"
             >
-              <option value={5}>Last 5 minutes</option>
               <option value={15}>Last 15 minutes</option>
-              <option value={30}>Last 30 minutes</option>
               <option value={60}>Last 1 hour</option>
-              <option value={120}>Last 2 hours</option>
+              <option value={360}>Last 6 hours</option>
+              <option value={1440}>Last 24 hours</option>
+              <option value={10080}>Last 7 days</option>
             </select>
           </div>
           <button
-            onClick={handleAnalyze}
+            onClick={analyze}
             disabled={loading}
-            className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium"
+            className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors font-medium"
           >
-            {loading ? "Analyzing..." : "Run Analysis"}
+            {loading ? "Analyzing…" : "Run Analysis"}
           </button>
         </div>
-
         {error && (
-          <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 text-sm">
+          <div className="mt-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 text-sm">
             {error}
           </div>
         )}
       </div>
 
-      {/* Result */}
       {result && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6">
-          <div className="flex items-center justify-between mb-6">
+        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-6 space-y-6">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
               {result.title}
             </h2>
-            <div className="flex items-center gap-3">
-              {result.severityScore != null && (
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-gray-600 dark:text-gray-400">
-                    Severity:
-                  </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-white text-sm font-bold ${severityColor(result.severityScore)}`}
-                  >
-                    {result.severityScore}/10
-                  </span>
-                </div>
-              )}
-              <span className="text-sm text-gray-500 dark:text-gray-400">
-                {result.totalEvents} events • {result.windowMinutes}min window
-              </span>
-            </div>
+            <span className="text-sm text-gray-500 dark:text-gray-400">
+              {result.totalEvents} events · {result.windowMinutes}min · engine:{" "}
+              {result.engine}
+            </span>
           </div>
 
-          {/* Root Causes */}
-          {result.rootCauses && result.rootCauses.length > 0 && (
-            <div className="mb-6">
-              <h3 className="text-md font-semibold text-red-700 dark:text-red-400 mb-3">
-                🔍 Likely Root Causes
-              </h3>
-              <div className="space-y-2">
-                {result.rootCauses.map((rc, i) => (
-                  <div
-                    key={i}
-                    className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg"
-                  >
-                    <span className="font-mono text-sm font-semibold text-red-800 dark:text-red-300">
-                      {rc.tagId}
-                    </span>
-                    <p className="text-sm text-red-700 dark:text-red-400 mt-1">
-                      {rc.reason}
+          {result.totalEvents === 0 ? (
+            <div className="p-4 bg-gray-50 dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700 text-sm text-gray-600 dark:text-gray-400">
+              {result.conclusion}
+            </div>
+          ) : (
+            <>
+              {/* 1. Root Cause Identification */}
+              {primary && (
+                <section>
+                  <h3 className="text-md font-semibold text-red-700 dark:text-red-400 mb-2">
+                    🔍 Root Cause — Primary Triggering Asset
+                  </h3>
+                  <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                    <div className="flex items-center gap-3 mb-1">
+                      <span className="font-mono text-sm font-bold text-red-800 dark:text-red-300">
+                        {primary.rootTagId}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-white text-xs font-bold ${sevColor(primary.severityScore)}`}
+                      >
+                        severity {primary.severityScore}/10
+                      </span>
+                    </div>
+                    <p className="text-sm text-red-700 dark:text-red-400">
+                      {primary.cause}
                     </p>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
+                </section>
+              )}
 
-          {/* Cascading Alarms */}
-          {result.cascades && result.cascades.length > 0 && (
-            <div className="mb-6">
-              <h3 className="text-md font-semibold text-orange-700 dark:text-orange-400 mb-3">
-                📎 Cascading Alarms
-              </h3>
-              <div className="space-y-2">
-                {result.cascades.map((c, i) => (
-                  <div
-                    key={i}
-                    className="p-3 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-lg flex items-center gap-3"
-                  >
-                    <span className="font-mono text-sm text-orange-800 dark:text-orange-300">
-                      {c.tagId}
-                    </span>
-                    <span className="text-orange-400">→</span>
-                    <span className="text-sm text-orange-600 dark:text-orange-400">
-                      triggered by {c.triggeredBy}
-                    </span>
+              {/* 2. Alarm Flood Suppression Recommendations */}
+              {suppression.length > 0 && (
+                <section>
+                  <h3 className="text-md font-semibold text-orange-700 dark:text-orange-400 mb-2">
+                    📎 Suppress Secondary / Cascading Alarms
+                  </h3>
+                  <div className="space-y-2">
+                    {suppression.map((s, i) => (
+                      <div
+                        key={i}
+                        className="p-3 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-lg flex items-center gap-3 text-sm"
+                      >
+                        <span className="font-mono text-orange-800 dark:text-orange-300">
+                          {s.tagId}
+                        </span>
+                        <span className="text-orange-400">→ cascaded from</span>
+                        <span className="font-mono text-orange-700 dark:text-orange-400">
+                          {s.underRoot}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </section>
+              )}
+
+              {/* 3. Actionable Recovery Steps */}
+              {recovery.length > 0 && (
+                <section>
+                  <h3 className="text-md font-semibold text-blue-700 dark:text-blue-400 mb-2">
+                    💡 Actionable Recovery Steps
+                  </h3>
+                  <ol className="space-y-1.5 list-decimal list-inside">
+                    {recovery.map((r, i) => (
+                      <li
+                        key={i}
+                        className="text-sm text-gray-700 dark:text-gray-300"
+                      >
+                        {r}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+
+              {/* Executive conclusion */}
+              <div className="p-4 bg-gray-50 dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700">
+                <p className="text-sm text-gray-700 dark:text-gray-300">
+                  {result.conclusion}
+                </p>
               </div>
-            </div>
+            </>
           )}
-
-          {/* Recommendations */}
-          {result.recommendations && result.recommendations.length > 0 && (
-            <div className="mb-4">
-              <h3 className="text-md font-semibold text-blue-700 dark:text-blue-400 mb-3">
-                💡 Recommended Actions
-              </h3>
-              <ul className="space-y-1.5">
-                {result.recommendations.map((rec, i) => (
-                  <li
-                    key={i}
-                    className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300"
-                  >
-                    <span className="text-blue-500 mt-0.5">•</span>
-                    {rec}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {/* Conclusion */}
-          <div className="p-4 bg-gray-50 dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700">
-            <p className="text-sm text-gray-700 dark:text-gray-300">
-              {result.conclusion}
-            </p>
-          </div>
         </div>
       )}
     </div>
@@ -584,8 +833,13 @@ function RationalizationTab() {
 }
 
 // ──────────────────────────────────────────
-// Helper Components
+// Helpers
 // ──────────────────────────────────────────
+
+function fmt(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  return Math.abs(n) >= 1000 ? n.toFixed(0) : n.toFixed(3);
+}
 
 function Stat({
   label,
@@ -597,12 +851,12 @@ function Stat({
   highlight?: boolean;
 }) {
   return (
-    <div>
+    <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
       <dt className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
         {label}
       </dt>
       <dd
-        className={`mt-1 text-sm font-semibold ${
+        className={`mt-1 text-lg font-bold tabular-nums ${
           highlight
             ? "text-red-600 dark:text-red-400"
             : "text-gray-900 dark:text-white"

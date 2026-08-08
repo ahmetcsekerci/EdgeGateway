@@ -71,6 +71,7 @@ const ScadaDesigner = lazy(() => import("./pages/ScadaDesigner"));
 const ScadaAlarmConsole = lazy(() => import("./pages/ScadaAlarmConsole"));
 const KioskRuntime = lazy(() => import("./pages/KioskRuntime"));
 const AiOperations = lazy(() => import("./pages/AiOperations"));
+const MaintenanceHub = lazy(() => import("./pages/MaintenanceHub"));
 
 /**
  * Lazy bir sayfa bileşenini Suspense sınırına sarar. Kabuk (kenar çubuğu)
@@ -120,6 +121,9 @@ export default function App() {
           )}
         />
         <Route path="alarms" element={view(<ScadaAlarmConsole />)} />
+
+        {/* Bakım merkezi (iş emirleri) — Operator+ */}
+        <Route path="maintenance" element={roleView("operator", <MaintenanceHub />)} />
 
         {/* Etiket yönetimi & yapılandırma — Supervisor+ */}
         <Route path="tags" element={roleView("supervisor", <TagsPage />)} />

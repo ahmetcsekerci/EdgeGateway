@@ -120,6 +120,12 @@ public sealed class ScadaAlarmRule
     public bool NotifyEmail { get; set; }
 
     /// <summary>
+    /// Tetiklendiğinde otomatik olarak bağlı bir bakım iş emri (work order)
+    /// oluşturulsun mu? (Phase 5 — Bakım Merkezi entegrasyonu.)
+    /// </summary>
+    public bool AutoCreateWorkOrder { get; set; }
+
+    /// <summary>
     /// Bastırma (suppression) bitiş zamanı. null ise bastırma yok.
     /// Bastırma aktifken bu kurala ait alarm olayı tetiklenmez.
     /// Bakım çalışmaları sırasında yanlış alarm yağmurunu önler.

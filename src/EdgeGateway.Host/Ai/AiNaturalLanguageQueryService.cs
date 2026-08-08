@@ -138,14 +138,9 @@ public sealed class AiNaturalLanguageQueryService
 
         var userPrompt = $"AVAILABLE TAGS:\n{tagContext}\n\nQUESTION: {question}";
 
-        // Use the existing DeepSeekClient via a reflection-free approach:
-        // we send a layout-style prompt and extract JSON from the content.
-        var result = await _deepSeek.GenerateLayoutAsync(
-            [],
-            "nlQuery",    // layoutType = special nlQuery mode
-            userPrompt,   // focusMode = our custom user prompt
-            systemPrompt, // pageTarget = our system prompt
-            ct);
+        // AnalyzeAlarmsAsync, "sistem + kullanıcı istemi → JSON" için genel amaçlı bir
+        // sohbet çağrısıdır (JSON modu açık). NLQ niyet ayrıştırması da bunu kullanır.
+        var result = await _deepSeek.AnalyzeAlarmsAsync(userPrompt, systemPrompt, ct);
 
         if (!result.Success || string.IsNullOrWhiteSpace(result.Content))
             return null;
@@ -402,12 +397,13 @@ public sealed class AiNaturalLanguageQueryService
                 {
                     conn3.Open();
                     using var cmd = conn3.CreateCommand();
+                    // Gerçek şema: alarm_events (id INTEGER, tag_id, alarm_type, ...).
                     cmd.CommandText = """
-                        SELECT Id, TagId, AlarmType, Severity, ThresholdValue,
-                               TriggerValue, OccurredAt, State, EscalatedLevel
-                        FROM ScadaAlarmEvents
-                        WHERE State IN ('ActiveUnack', 'ActiveAck')
-                        ORDER BY Severity DESC, OccurredAt DESC
+                        SELECT id, tag_id, alarm_type, severity, threshold_value,
+                               value_at_trigger, triggered_at, state
+                        FROM alarm_events
+                        WHERE state IN ('ActiveUnack', 'ActiveAck')
+                        ORDER BY severity DESC, triggered_at DESC
                         LIMIT 200
                         """;
 
@@ -416,7 +412,7 @@ public sealed class AiNaturalLanguageQueryService
                     {
                         rows.Add(new Dictionary<string, object?>
                         {
-                            ["id"] = reader.GetString(0),
+                            ["id"] = reader.GetInt64(0),
                             ["tagId"] = reader.GetString(1),
                             ["alarmType"] = reader.GetString(2),
                             ["severity"] = reader.GetString(3),
@@ -424,7 +420,6 @@ public sealed class AiNaturalLanguageQueryService
                             ["triggerValue"] = reader.GetDouble(5),
                             ["occurredAt"] = reader.GetString(6),
                             ["state"] = reader.GetString(7),
-                            ["escalatedLevel"] = reader.GetInt32(8),
                         });
                     }
                 }
