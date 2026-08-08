@@ -13,6 +13,16 @@ public sealed class RuntimeConfig
     public string MqttHost { get; set; } = "mosquitto";
     public int MqttPort { get; set; } = 1883;
     public string MqttTopic { get; set; } = "sensors/#";
+
+    /// <summary>MQTT istemci kimliği (boş ise adaptör rastgele bir kimlik üretir).</summary>
+    public string MqttClientId { get; set; } = string.Empty;
+
+    /// <summary>MQTT broker kullanıcı adı (kimlik doğrulama gerektiren broker'lar için).</summary>
+    public string MqttUsername { get; set; } = string.Empty;
+
+    /// <summary>MQTT broker parolası. /data/config.json'a düz metin yazılır — üretimde broker ACL kullanın.</summary>
+    public string MqttPassword { get; set; } = string.Empty;
+
     public string PurgeCheckInterval { get; set; } = "00:10:00";
     public string PurgeDiskPath { get; set; } = "/data";
     public int PurgeMaxAgeDays { get; set; } = 30;
@@ -32,6 +42,16 @@ public sealed class RuntimeConfig
 
     /// <summary>Modbus adaptörü açılışta başlatılsın mı?</summary>
     public bool ModbusEnabled { get; set; } = true;
+
+    // --- OPC UA adaptörü ---
+    /// <summary>OPC UA uç noktası (örn. opc.tcp://opc-plc:50000).</summary>
+    public string OpcUaEndpoint { get; set; } = "opc.tcp://opc-plc:50000";
+
+    /// <summary>Güvenlik politikası: "None" | "Basic256Sha256" | "Aes128Sha256RsaOaep" vb.</summary>
+    public string OpcUaSecurityPolicy { get; set; } = "None";
+
+    /// <summary>Kimlik doğrulama modu: "Anonymous" | "User" | "Certificate".</summary>
+    public string OpcUaAuthMode { get; set; } = "Anonymous";
 
     // --- İş emri onay motoru (Phase 5 refinement) ---
     /// <summary>Onay iş akışı etkin mi? Kapalıysa durum değişimleri anındadır.</summary>

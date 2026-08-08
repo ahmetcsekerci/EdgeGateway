@@ -98,6 +98,10 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
 
     public async Task ReconnectAsync(CancellationToken cancellationToken = default)
     {
+        // Yeniden bağlanırken güncel parametreleri (Host/Port/UnitId/PollInterval) yeniden
+        // oku — böylece "Kaydet & Uygula" adaptörü yeniden yaratmadan yeni IP/portu uygular.
+        ParseParameters(Configuration.Parameters);
+
         StopPolling();
 
         try

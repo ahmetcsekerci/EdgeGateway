@@ -657,8 +657,24 @@ public static class ApiEndpoints
 
         config.Deadband = incoming.Deadband;
         config.MqttHost = incoming.MqttHost;
-        config.MqttPort = incoming.MqttPort;
+        if (incoming.MqttPort is > 0 and <= 65535) config.MqttPort = incoming.MqttPort;
         config.MqttTopic = incoming.MqttTopic;
+        config.MqttClientId = incoming.MqttClientId ?? string.Empty;
+        config.MqttUsername = incoming.MqttUsername ?? string.Empty;
+        config.MqttPassword = incoming.MqttPassword ?? string.Empty;
+
+        // Modbus TCP canlı yayın adaptörü ayarları.
+        if (!string.IsNullOrWhiteSpace(incoming.ModbusHost)) config.ModbusHost = incoming.ModbusHost;
+        if (incoming.ModbusPort is > 0 and <= 65535) config.ModbusPort = incoming.ModbusPort;
+        if (incoming.ModbusUnitId is >= 0 and <= 255) config.ModbusUnitId = incoming.ModbusUnitId;
+        if (incoming.ModbusPollIntervalMs is >= 50 and <= 3_600_000) config.ModbusPollIntervalMs = incoming.ModbusPollIntervalMs;
+        config.ModbusEnabled = incoming.ModbusEnabled;
+
+        // OPC UA adaptörü ayarları.
+        if (!string.IsNullOrWhiteSpace(incoming.OpcUaEndpoint)) config.OpcUaEndpoint = incoming.OpcUaEndpoint;
+        if (!string.IsNullOrWhiteSpace(incoming.OpcUaSecurityPolicy)) config.OpcUaSecurityPolicy = incoming.OpcUaSecurityPolicy;
+        if (!string.IsNullOrWhiteSpace(incoming.OpcUaAuthMode)) config.OpcUaAuthMode = incoming.OpcUaAuthMode;
+
         config.PurgeCheckInterval = incoming.PurgeCheckInterval;
         config.PurgeDiskPath = incoming.PurgeDiskPath;
         config.PurgeMaxAgeDays = incoming.PurgeMaxAgeDays;

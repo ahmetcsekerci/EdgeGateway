@@ -30,6 +30,9 @@ public sealed class MqttTestAdapter : IProtocolAdapter
     private string _brokerHost = "mosquitto";
     private int _brokerPort = 1883;
     private string _subscribeTopic = "sensors/#";
+    private string _clientId = string.Empty;
+    private string _username = string.Empty;
+    private string _password = string.Empty;
 
     public MqttTestAdapter(AdapterConfiguration configuration, ILogger<MqttTestAdapter> logger)
     {
@@ -57,12 +60,7 @@ public sealed class MqttTestAdapter : IProtocolAdapter
         var factory = new MqttFactory();
         _client = factory.CreateMqttClient();
 
-        var options = new MqttClientOptionsBuilder()
-            .WithTcpServer(_brokerHost, _brokerPort)
-            .WithClientId($"edge-gateway-{Guid.NewGuid():N}")
-            .WithCleanSession()
-            .WithKeepAlivePeriod(TimeSpan.FromSeconds(30))
-            .Build();
+        var options = BuildClientOptions();
 
         _client.ApplicationMessageReceivedAsync += OnMessageReceivedAsync;
 
@@ -98,33 +96,55 @@ public sealed class MqttTestAdapter : IProtocolAdapter
 
     public Task ReconnectAsync(CancellationToken cancellationToken = default)
     {
-        // Stop the current connection cycle
+        // Güncel parametreleri (Host/Port/Topic/ClientId/kimlik) yeniden oku — "Kaydet & Uygula"
+        // ve "Zorla Yeniden Bağlan" bu yolla yeni ayarları çalışan örneğe uygular.
+        ParseParameters(Configuration.Parameters);
+
+        // Mevcut bağlantı döngüsünü durdur ve soketi kapat — açık ayar değişiklikleri
+        // (ör. yeni broker IP'si) için taze bir bağlantı zorunludur.
         try { _connectionCts?.Cancel(); } catch { /* yut */ }
         _connectionCts?.Dispose();
         _connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-        if (_client is not null && _client.IsConnected)
-        {
-            _logger.LogInformation("MqttTestAdapter '{Name}' zaten bagli, yeniden baglanmaya gerek yok.", InstanceName);
-            return Task.CompletedTask;
-        }
-
         var factory = new MqttFactory();
-        try { _client?.Dispose(); } catch { /* yut */ }
+        if (_client is not null)
+        {
+            _client.ApplicationMessageReceivedAsync -= OnMessageReceivedAsync;
+            try { _client.Dispose(); } catch { /* yut */ }
+        }
         _client = factory.CreateMqttClient();
         _client.ApplicationMessageReceivedAsync += OnMessageReceivedAsync;
 
-        var options = new MqttClientOptionsBuilder()
-            .WithTcpServer(_brokerHost, _brokerPort)
-            .WithClientId($"edge-gateway-{Guid.NewGuid():N}")
-            .WithCleanSession()
-            .WithKeepAlivePeriod(TimeSpan.FromSeconds(30))
-            .Build();
+        var options = BuildClientOptions();
 
         _ = Task.Run(() => ConnectAndSubscribeAsync(options, _connectionCts.Token), _connectionCts.Token);
-        _logger.LogInformation("MqttTestAdapter '{Name}' yeniden baglanma baslatildi.", InstanceName);
+        _logger.LogInformation(
+            "MqttTestAdapter '{Name}' yeniden baglanma baslatildi: {Host}:{Port}",
+            InstanceName, _brokerHost, _brokerPort);
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>Güncel parametrelerden MQTT istemci seçeneklerini kurar (StartAsync + ReconnectAsync ortak).</summary>
+    private MqttClientOptions BuildClientOptions()
+    {
+        var clientId = string.IsNullOrWhiteSpace(_clientId)
+            ? $"edge-gateway-{Guid.NewGuid():N}"
+            : _clientId;
+
+        var builder = new MqttClientOptionsBuilder()
+            .WithTcpServer(_brokerHost, _brokerPort)
+            .WithClientId(clientId)
+            .WithCleanSession()
+            .WithKeepAlivePeriod(TimeSpan.FromSeconds(30));
+
+        // Kimlik doğrulama yalnızca kullanıcı adı verildiğinde uygulanır (anonim broker'lar için boş bırakılır).
+        if (!string.IsNullOrWhiteSpace(_username))
+        {
+            builder = builder.WithCredentials(_username, _password);
+        }
+
+        return builder.Build();
     }
 
     public Task UpdateTagMappingsAsync(IReadOnlyList<TagDefinition> tags, CancellationToken cancellationToken = default)
@@ -161,6 +181,12 @@ public sealed class MqttTestAdapter : IProtocolAdapter
             _brokerPort = portNode.GetValue<int>();
         if (parameters.TryGetPropertyValue("Topic", out var topicNode) && topicNode is not null)
             _subscribeTopic = topicNode.GetValue<string>() ?? _subscribeTopic;
+        if (parameters.TryGetPropertyValue("ClientId", out var cidNode) && cidNode is not null)
+            _clientId = cidNode.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("Username", out var userNode) && userNode is not null)
+            _username = userNode.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("Password", out var pwNode) && pwNode is not null)
+            _password = pwNode.GetValue<string>() ?? string.Empty;
     }
 
     private async Task ConnectAndSubscribeAsync(MqttClientOptions options, CancellationToken cancellationToken)

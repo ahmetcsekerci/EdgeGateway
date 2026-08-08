@@ -117,6 +117,13 @@ public sealed class JwtAuthMiddleware
             return RbacRoleLevel.Supervisor;
         }
 
+        // --- Adaptör sağlama & tanılama: /api/adapters (test, apply, reconnect) → Supervisor ---
+        // Adaptör yapılandırması sistem yapılandırmasıyla aynı seviyededir.
+        if (resource.Equals("adapters", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Supervisor;
+        }
+
         // --- Kullanıcı yönetimi: /api/admin/users → tüm yöntemler yalnızca Admin ---
         // (Supervisor 'Ayarlar'ı görür ancak Kullanıcı Yönetimini GÖREMEZ.)
         if (segments.Length >= 3

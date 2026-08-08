@@ -37,6 +37,12 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(GatewayStatus))]
 [JsonSerializable(typeof(AdapterStatus))]
 [JsonSerializable(typeof(List<AdapterStatus>))]
+
+// --- Adaptör sağlama & tanılama (Phase 2) ---
+[JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterTestRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterTestResult))]
+[JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterApplyResult))]
+[JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterReconnectResult))]
 [JsonSerializable(typeof(SyncStatusRecord))]
 [JsonSerializable(typeof(SensorRecord))]
 

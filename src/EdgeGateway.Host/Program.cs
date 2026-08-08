@@ -191,6 +191,13 @@ try
         runtimeConfig.ModbusEnabled = modbusEnabled;
     }
 
+    // OPC UA uç noktası ortam/appsettings geçersiz kılması (OpcUa__DefaultEndpoint).
+    var opcUaEndpointOverride = builder.Configuration["OpcUa:DefaultEndpoint"];
+    if (!string.IsNullOrWhiteSpace(opcUaEndpointOverride))
+    {
+        runtimeConfig.OpcUaEndpoint = opcUaEndpointOverride;
+    }
+
     builder.Services.AddSingleton(runtimeConfig);
 
     // --- Yapılandırma bölümlerini seçeneklere bağla (AOT-güvenli: dinamik bağlayıcı yok) ---
@@ -353,12 +360,19 @@ try
     // --- Etiket → adaptör dağıtıcısı (keşif sonrası canlı abonelik yenileme) ---
     builder.Services.AddSingleton<AdapterTagSynchronizer>();
 
+    // --- Adaptör sağlama & tanılama (bağlantı testi, Kaydet & Uygula, zorla yeniden bağlan) ---
+    builder.Services.AddSingleton<AdapterProvisioningService>();
+
     // --- OPC UA adaptörü: endüstriyel PLC/sunucu aboneliği ---
     // Uç nokta öncelik sırası: OpcUa:DefaultEndpoint yapılandırması → opc-plc varsayılanı.
-    var opcUaEndpoint = builder.Configuration["OpcUa:DefaultEndpoint"] ?? "opc.tcp://opc-plc:50000";
+    // Uç nokta artık RuntimeConfig üzerinden yönetilir (UI'dan düzenlenebilir, config.json'a kalıcı).
+    var opcUaEndpoint = runtimeConfig.OpcUaEndpoint;
     var opcUaPublishingInterval =
         int.TryParse(builder.Configuration["OpcUa:PublishingIntervalMs"], out var opcInterval) ? opcInterval : 500;
-    var opcUaUseSecurity = bool.TryParse(builder.Configuration["OpcUa:UseSecurity"], out var opcSec) && opcSec;
+    // Güvenlik: açık "OpcUa:UseSecurity" bayrağı VEYA RuntimeConfig'deki politika None dışıysa etkin.
+    var opcUaUseSecurity =
+        (bool.TryParse(builder.Configuration["OpcUa:UseSecurity"], out var opcSec) && opcSec)
+        || !string.Equals(runtimeConfig.OpcUaSecurityPolicy, "None", StringComparison.OrdinalIgnoreCase);
 
     // Üretimde OPC UA sunucu sertifikasını doğrula (MITM koruması).
     // Yapılandırma ANAHTARI TANIMSIZSA: Production'da varsayılan false (güvenli),
@@ -419,7 +433,10 @@ try
             {
                 ["Host"] = runtimeConfig.MqttHost,
                 ["Port"] = runtimeConfig.MqttPort,
-                ["Topic"] = runtimeConfig.MqttTopic
+                ["Topic"] = runtimeConfig.MqttTopic,
+                ["ClientId"] = runtimeConfig.MqttClientId,
+                ["Username"] = runtimeConfig.MqttUsername,
+                ["Password"] = runtimeConfig.MqttPassword
             }
         };
         return new MqttTestAdapter(config, logger);
@@ -500,6 +517,7 @@ try
     app.MapUserAdminApi();
     app.MapWorkOrderApi();
     app.MapNotificationApi();
+    app.MapAdapterApi();
 
     // --- Prometheus metrik endpoint'i ---
     app.MapMetricsEndpoints();

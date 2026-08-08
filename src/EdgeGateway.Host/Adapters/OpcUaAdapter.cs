@@ -160,7 +160,11 @@ public sealed class OpcUaAdapter : IProtocolAdapter
     /// </summary>
     public async Task ReconnectAsync(CancellationToken cancellationToken = default)
     {
-        _logger.LogInformation("OpcUa '{Name}' yeniden bağlanma başlatılıyor...", InstanceName);
+        // Güncel parametreleri (EndpointUrl/UseSecurity vb.) yeniden oku — "Kaydet & Uygula"
+        // adaptörü yeniden yaratmadan yeni uç noktayı çalışan örneğe uygular.
+        ParseParameters(Configuration.Parameters);
+
+        _logger.LogInformation("OpcUa '{Name}' yeniden bağlanma başlatılıyor... ({Endpoint})", InstanceName, _endpointUrl);
 
         await TearDownSessionAsync(cancellationToken).ConfigureAwait(false);
         await ConnectAndSubscribeAsync(cancellationToken).ConfigureAwait(false);

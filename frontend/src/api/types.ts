@@ -129,6 +129,20 @@ export interface RuntimeConfig {
   mqttHost: string;
   mqttPort: number;
   mqttTopic: string;
+  // MQTT ek kimlik/istemci ayarları (Phase 2).
+  mqttClientId?: string;
+  mqttUsername?: string;
+  mqttPassword?: string;
+  // Modbus TCP adaptörü (Phase 2 — düzenlenebilir sağlama).
+  modbusHost?: string;
+  modbusPort?: number;
+  modbusUnitId?: number;
+  modbusPollIntervalMs?: number;
+  modbusEnabled?: boolean;
+  // OPC UA adaptörü (Phase 2).
+  opcUaEndpoint?: string;
+  opcUaSecurityPolicy?: string;
+  opcUaAuthMode?: string;
   purgeCheckInterval: string;
   purgeDiskPath: string;
   purgeMaxAgeDays: number;
@@ -136,7 +150,7 @@ export interface RuntimeConfig {
   enableWorkOrderApproval?: boolean;
   approvalStructure?: string;
   approvalRoles?: string;
-  // Diğer sunucu alanları (modbus vb.) çalışma zamanında korunur.
+  // Diğer sunucu alanları çalışma zamanında korunur.
   [key: string]: unknown;
 }
 
