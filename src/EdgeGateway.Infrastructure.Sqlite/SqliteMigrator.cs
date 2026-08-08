@@ -210,6 +210,25 @@ public sealed class SqliteMigrator
         );
 
         CREATE INDEX IF NOT EXISTS IX_users_username ON users (username);
+
+        -- Bakım iş emirleri (work orders / tickets). Elle veya alarm tetiğiyle
+        -- oluşturulur. triggered_by_alarm_id doluysa bağlı alarm olayına referans.
+        CREATE TABLE IF NOT EXISTS work_orders (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            priority TEXT NOT NULL DEFAULT 'Medium',
+            status TEXT NOT NULL DEFAULT 'Open',
+            assigned_to_user_id TEXT NULL,
+            triggered_by_alarm_id TEXT NULL,
+            resolution_notes TEXT NULL,
+            due_date TEXT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS IX_work_orders_status ON work_orders (status, priority);
+        CREATE INDEX IF NOT EXISTS IX_work_orders_assigned ON work_orders (assigned_to_user_id);
         """;
 
 
@@ -246,6 +265,9 @@ public sealed class SqliteMigrator
         ("alarm_events", "shelved_reason", "TEXT NULL"),
         ("alarm_rules", "suppress_until", "TEXT NULL"),
         ("alarm_rules", "suppress_reason", "TEXT NULL"),
+
+        // --- Phase 5: Alarm → İş emri otomatik tetiği ---
+        ("alarm_rules", "auto_create_work_order", "INTEGER NOT NULL DEFAULT 0"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>

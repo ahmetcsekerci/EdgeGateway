@@ -35,6 +35,7 @@ public sealed class AlarmEvaluatorService
     private readonly IScadaAlarmRepository _repository;
     private readonly IHubContext<EdgeHub> _hub;
     private readonly SmtpNotificationService _notifier;
+    private readonly EdgeGateway.Host.Maintenance.WorkOrderService _workOrders;
     private readonly ILogger<AlarmEvaluatorService> _logger;
 
     /// <summary>
@@ -63,11 +64,13 @@ public sealed class AlarmEvaluatorService
         IScadaAlarmRepository repository,
         IHubContext<EdgeHub> hub,
         SmtpNotificationService notifier,
+        EdgeGateway.Host.Maintenance.WorkOrderService workOrders,
         ILogger<AlarmEvaluatorService> logger)
     {
         _repository = repository;
         _hub = hub;
         _notifier = notifier;
+        _workOrders = workOrders;
         _logger = logger;
     }
 
@@ -246,11 +249,26 @@ public sealed class AlarmEvaluatorService
         };
 
         var id = await _repository.InsertEventAsync(evt, ct);
+        evt.Id = id;
         _openEvents[rule.Id] = id;
 
         _logger.LogWarning(
             "ALARM: {RuleName} — {TagId} = {Value} ({AlarmType} eşik {Threshold}, {Severity})",
             evt.RuleName, evt.TagId, evt.ValueAtTrigger, evt.AlarmType, evt.ThresholdValue, evt.Severity);
+
+        // Otomatik bakım iş emri tetiği (Phase 5). Hata veri hattını bozmamalı.
+        if (rule.AutoCreateWorkOrder)
+        {
+            try
+            {
+                await _workOrders.CreateFromAlarmAsync(evt, ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Alarm '{Rule}' için otomatik iş emri oluşturulamadı.", evt.RuleName);
+            }
+        }
 
         await BroadcastAsync(evt, ct);
 

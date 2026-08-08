@@ -243,6 +243,44 @@ public sealed class RbacAuthorizationTests
         Assert.Equal(403, status);
     }
 
+    // ---- Bakım iş emirleri: Operator+; silme Supervisor ------------------
+
+    [Fact]
+    public async Task WorkOrders_ViewerRole_Returns403()
+    {
+        // Viewer bakım merkezini göremez/erişemez.
+        var (status, nextCalled) = await RunAsync("GET", "/api/workorders", RbacRoles.Viewer);
+        Assert.Equal(403, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task WorkOrders_OperatorRole_CanListAndCreate()
+    {
+        var (getStatus, getNext) = await RunAsync("GET", "/api/workorders", RbacRoles.Operator);
+        Assert.Equal(200, getStatus);
+        Assert.True(getNext);
+
+        var (postStatus, postNext) = await RunAsync("POST", "/api/workorders", RbacRoles.Operator);
+        Assert.Equal(200, postStatus);
+        Assert.True(postNext);
+    }
+
+    [Fact]
+    public async Task WorkOrderDelete_OperatorRole_Returns403()
+    {
+        var (status, _) = await RunAsync("DELETE", "/api/workorders/abc", RbacRoles.Operator);
+        Assert.Equal(403, status);
+    }
+
+    [Fact]
+    public async Task WorkOrderDelete_SupervisorRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync("DELETE", "/api/workorders/abc", RbacRoles.Supervisor);
+        Assert.Equal(200, status);
+        Assert.True(nextCalled);
+    }
+
     // ---- Salt-okuma (GET) kısıtlanmaz -----------------------------------
 
     [Fact]

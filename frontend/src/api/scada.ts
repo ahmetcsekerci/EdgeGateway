@@ -56,6 +56,8 @@ export interface ScadaAlarmRule {
   deadband: number;
   isEnabled: boolean;
   notifyEmail: boolean;
+  /** Tetiklendiğinde otomatik bakım iş emri oluştur (Phase 5). */
+  autoCreateWorkOrder?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

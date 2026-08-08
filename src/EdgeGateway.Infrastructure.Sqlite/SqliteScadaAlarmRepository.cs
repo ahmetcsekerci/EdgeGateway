@@ -13,7 +13,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
 {
     private const string RuleColumns =
         "id, tag_id, name, severity, alarm_type, threshold_value, deadband, " +
-        "is_enabled, notify_email, suppress_until, suppress_reason, created_at, updated_at";
+        "is_enabled, notify_email, suppress_until, suppress_reason, created_at, updated_at, " +
+        "auto_create_work_order";
 
     private const string EventColumns =
         "id, rule_id, tag_id, rule_name, severity, alarm_type, state, " +
@@ -85,11 +86,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             INSERT INTO alarm_rules
                 (id, tag_id, name, severity, alarm_type, threshold_value, deadband,
                  is_enabled, notify_email, suppress_until, suppress_reason,
-                 created_at, updated_at)
+                 created_at, updated_at, auto_create_work_order)
             VALUES
                 (@Id, @TagId, @Name, @Severity, @AlarmType, @Threshold, @Deadband,
                  @IsEnabled, @NotifyEmail, @SuppressUntil, @SuppressReason,
-                 @CreatedAt, @UpdatedAt)
+                 @CreatedAt, @UpdatedAt, @AutoCreateWorkOrder)
             ON CONFLICT(id) DO UPDATE SET
                 tag_id = excluded.tag_id,
                 name = excluded.name,
@@ -101,6 +102,7 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 notify_email = excluded.notify_email,
                 suppress_until = excluded.suppress_until,
                 suppress_reason = excluded.suppress_reason,
+                auto_create_work_order = excluded.auto_create_work_order,
                 updated_at = excluded.updated_at
             """;
         cmd.Parameters.AddWithValue("@Id", rule.Id);
@@ -112,6 +114,7 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.Parameters.AddWithValue("@Deadband", rule.Deadband);
         cmd.Parameters.AddWithValue("@IsEnabled", rule.IsEnabled ? 1 : 0);
         cmd.Parameters.AddWithValue("@NotifyEmail", rule.NotifyEmail ? 1 : 0);
+        cmd.Parameters.AddWithValue("@AutoCreateWorkOrder", rule.AutoCreateWorkOrder ? 1 : 0);
         cmd.Parameters.AddWithValue("@SuppressUntil", (object?)IsoOrNull(rule.SuppressUntil) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@SuppressReason", (object?)rule.SuppressReason ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@CreatedAt", Iso(rule.CreatedAt));
@@ -476,6 +479,7 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         SuppressReason = r.IsDBNull(10) ? null : r.GetString(10),
         CreatedAt = ParseTs(r.GetString(11)),
         UpdatedAt = ParseTs(r.GetString(12)),
+        AutoCreateWorkOrder = !r.IsDBNull(13) && r.GetInt32(13) != 0,
     };
 
     private static ScadaAlarmEvent MapEvent(SqliteDataReader r) => new()

@@ -1,0 +1,759 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Wrench,
+  Plus,
+  LayoutGrid,
+  List,
+  X,
+  Loader2,
+  Trash2,
+  Bell,
+  User,
+  Calendar,
+  RefreshCw,
+} from "lucide-react";
+import {
+  getWorkOrders,
+  getAssignees,
+  createWorkOrder,
+  updateWorkOrder,
+  deleteWorkOrder,
+  WORK_ORDER_STATUSES,
+  WORK_ORDER_PRIORITIES,
+  type WorkOrder,
+  type WorkOrderStatus,
+  type WorkOrderPriority,
+  type Assignee,
+} from "@/api/workorders";
+import { useAuth } from "@/auth/AuthContext";
+
+// ─────────────────────────────────────────── styling helpers
+
+const STATUS_LABEL: Record<WorkOrderStatus, string> = {
+  Open: "Open",
+  InProgress: "In Progress",
+  Resolved: "Resolved",
+  Closed: "Closed",
+};
+
+const STATUS_ACCENT: Record<WorkOrderStatus, string> = {
+  Open: "border-t-slate-500",
+  InProgress: "border-t-blue-500",
+  Resolved: "border-t-emerald-500",
+  Closed: "border-t-gray-600",
+};
+
+const PRIORITY_BADGE: Record<WorkOrderPriority, string> = {
+  Critical: "bg-red-500/15 text-red-400 border-red-500/30",
+  High: "bg-orange-500/15 text-orange-400 border-orange-500/30",
+  Medium: "bg-amber-500/15 text-amber-400 border-amber-500/30",
+  Low: "bg-slate-500/15 text-slate-400 border-slate-500/30",
+};
+
+function fmtDate(iso: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString();
+}
+
+// ─────────────────────────────────────────── main
+
+export default function MaintenanceHub() {
+  const { hasRole } = useAuth();
+  const canDelete = hasRole("supervisor");
+
+  const [orders, setOrders] = useState<WorkOrder[]>([]);
+  const [assignees, setAssignees] = useState<Assignee[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<"kanban" | "table">("kanban");
+  const [filterPriority, setFilterPriority] = useState("all");
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [detail, setDetail] = useState<WorkOrder | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await getWorkOrders(
+        filterPriority !== "all" ? { priority: filterPriority } : undefined,
+      );
+      setOrders(list);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load work orders");
+    } finally {
+      setLoading(false);
+    }
+  }, [filterPriority]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    getAssignees()
+      .then(setAssignees)
+      .catch(() => setAssignees([]));
+  }, []);
+
+  // Kanban stage change (drag-drop or detail modal).
+  const moveToStatus = async (id: string, status: WorkOrderStatus) => {
+    const order = orders.find((o) => o.id === id);
+    if (!order || order.status === status) return;
+    // Optimistic update.
+    setOrders((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, status } : o)),
+    );
+    try {
+      await updateWorkOrder(id, { status });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Update failed");
+      await load(); // revert on failure
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-2">
+          <Wrench size={20} className="text-industrial-500" />
+          <h2 className="text-xl font-semibold text-white">Maintenance Hub</h2>
+          <span className="text-xs text-gray-500">({orders.length})</span>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <select
+            value={filterPriority}
+            onChange={(e) => setFilterPriority(e.target.value)}
+            className="px-2 py-1.5 rounded bg-gray-900 border border-gray-700 text-xs text-gray-300"
+          >
+            <option value="all">All Priorities</option>
+            {WORK_ORDER_PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+
+          {/* View toggle */}
+          <div className="flex rounded-md overflow-hidden border border-gray-700">
+            <button
+              onClick={() => setView("kanban")}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs ${
+                view === "kanban"
+                  ? "bg-industrial-600 text-white"
+                  : "bg-gray-900 text-gray-400 hover:text-gray-200"
+              }`}
+            >
+              <LayoutGrid size={13} /> Kanban
+            </button>
+            <button
+              onClick={() => setView("table")}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs ${
+                view === "table"
+                  ? "bg-industrial-600 text-white"
+                  : "bg-gray-900 text-gray-400 hover:text-gray-200"
+              }`}
+            >
+              <List size={13} /> Table
+            </button>
+          </div>
+
+          <button
+            onClick={load}
+            title="Refresh"
+            className="p-1.5 rounded bg-gray-800 text-gray-300 hover:bg-gray-700 border border-gray-700"
+          >
+            <RefreshCw size={13} />
+          </button>
+
+          <button
+            onClick={() => setCreateOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500"
+          >
+            <Plus size={14} /> New Work Order
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="px-3 py-2 rounded bg-red-900/30 border border-red-800 text-red-300 text-sm">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="px-4 py-16 text-center text-gray-500 flex items-center justify-center gap-2">
+          <Loader2 size={16} className="animate-spin" /> Loading…
+        </div>
+      ) : view === "kanban" ? (
+        <KanbanBoard orders={orders} onMove={moveToStatus} onOpen={setDetail} />
+      ) : (
+        <TableView orders={orders} onOpen={setDetail} />
+      )}
+
+      {createOpen && (
+        <CreateModal
+          assignees={assignees}
+          onClose={() => setCreateOpen(false)}
+          onSaved={async () => {
+            setCreateOpen(false);
+            await load();
+          }}
+        />
+      )}
+
+      {detail && (
+        <DetailModal
+          order={detail}
+          assignees={assignees}
+          canDelete={canDelete}
+          onClose={() => setDetail(null)}
+          onSaved={async () => {
+            setDetail(null);
+            await load();
+          }}
+          onDeleted={async () => {
+            setDetail(null);
+            await load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────── Kanban
+
+function KanbanBoard({
+  orders,
+  onMove,
+  onOpen,
+}: {
+  orders: WorkOrder[];
+  onMove: (id: string, status: WorkOrderStatus) => void;
+  onOpen: (o: WorkOrder) => void;
+}) {
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overCol, setOverCol] = useState<WorkOrderStatus | null>(null);
+
+  const grouped = useMemo(() => {
+    const g: Record<WorkOrderStatus, WorkOrder[]> = {
+      Open: [],
+      InProgress: [],
+      Resolved: [],
+      Closed: [],
+    };
+    for (const o of orders) g[o.status]?.push(o);
+    return g;
+  }, [orders]);
+
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+      {WORK_ORDER_STATUSES.map((status) => (
+        <div
+          key={status}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setOverCol(status);
+          }}
+          onDragLeave={() => setOverCol((c) => (c === status ? null : c))}
+          onDrop={(e) => {
+            e.preventDefault();
+            const id = e.dataTransfer.getData("text/plain");
+            setOverCol(null);
+            setDragId(null);
+            if (id) onMove(id, status);
+          }}
+          className={`bg-gray-900 border rounded-lg flex flex-col min-h-[24rem] border-t-2 ${STATUS_ACCENT[status]} ${
+            overCol === status ? "border-industrial-500" : "border-gray-800"
+          }`}
+        >
+          <div className="px-3 py-2 border-b border-gray-800 flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-200 uppercase tracking-wider">
+              {STATUS_LABEL[status]}
+            </span>
+            <span className="text-xs text-gray-600">{grouped[status].length}</span>
+          </div>
+          <div className="flex-1 p-2 space-y-2 overflow-y-auto">
+            {grouped[status].map((o) => (
+              <div
+                key={o.id}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData("text/plain", o.id);
+                  e.dataTransfer.effectAllowed = "move";
+                  setDragId(o.id);
+                }}
+                onDragEnd={() => setDragId(null)}
+                onClick={() => onOpen(o)}
+                className={`rounded-md bg-gray-950 border border-gray-800 p-2.5 cursor-grab hover:border-gray-600 active:cursor-grabbing ${
+                  dragId === o.id ? "opacity-50" : ""
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-medium text-gray-100 leading-snug">
+                    {o.title}
+                  </span>
+                  <span
+                    className={`shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-medium border ${PRIORITY_BADGE[o.priority]}`}
+                  >
+                    {o.priority}
+                  </span>
+                </div>
+                <div className="mt-2 flex items-center gap-3 text-[10px] text-gray-500">
+                  {o.triggeredByAlarmId && (
+                    <span
+                      className="flex items-center gap-0.5 text-amber-400"
+                      title={`Alarm #${o.triggeredByAlarmId}`}
+                    >
+                      <Bell size={10} /> alarm
+                    </span>
+                  )}
+                  {o.assignedToUserId && (
+                    <span className="flex items-center gap-0.5 truncate">
+                      <User size={10} /> {o.assignedToUserId}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+            {grouped[status].length === 0 && (
+              <div className="text-center text-[11px] text-gray-700 py-8">
+                Drop tickets here
+              </div>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────── Table
+
+function TableView({
+  orders,
+  onOpen,
+}: {
+  orders: WorkOrder[];
+  onOpen: (o: WorkOrder) => void;
+}) {
+  if (orders.length === 0) {
+    return (
+      <div className="bg-gray-900 border border-gray-800 rounded-lg px-4 py-16 text-center text-gray-500 text-sm">
+        No work orders. Create one or wait for an alarm trigger.
+      </div>
+    );
+  }
+  return (
+    <div className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-950 text-gray-400 text-left text-xs">
+            <tr>
+              <th className="px-4 py-2 font-medium">Title</th>
+              <th className="px-4 py-2 font-medium">Priority</th>
+              <th className="px-4 py-2 font-medium">Status</th>
+              <th className="px-4 py-2 font-medium">Assigned</th>
+              <th className="px-4 py-2 font-medium">Source</th>
+              <th className="px-4 py-2 font-medium">Due</th>
+              <th className="px-4 py-2 font-medium">Created</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-800">
+            {orders.map((o) => (
+              <tr
+                key={o.id}
+                onClick={() => onOpen(o)}
+                className="hover:bg-gray-800/40 cursor-pointer"
+              >
+                <td className="px-4 py-2 text-gray-100">{o.title}</td>
+                <td className="px-4 py-2">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-xs border ${PRIORITY_BADGE[o.priority]}`}
+                  >
+                    {o.priority}
+                  </span>
+                </td>
+                <td className="px-4 py-2 text-gray-300">
+                  {STATUS_LABEL[o.status]}
+                </td>
+                <td className="px-4 py-2 text-gray-400">
+                  {o.assignedToUserId || "—"}
+                </td>
+                <td className="px-4 py-2">
+                  {o.triggeredByAlarmId ? (
+                    <span className="text-amber-400 text-xs flex items-center gap-1">
+                      <Bell size={11} /> Alarm #{o.triggeredByAlarmId}
+                    </span>
+                  ) : (
+                    <span className="text-gray-600 text-xs">Manual</span>
+                  )}
+                </td>
+                <td className="px-4 py-2 text-gray-500 text-xs">
+                  {fmtDate(o.dueDate)}
+                </td>
+                <td className="px-4 py-2 text-gray-500 text-xs">
+                  {fmtDate(o.createdAt)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────── Create modal
+
+function CreateModal({
+  assignees,
+  onClose,
+  onSaved,
+}: {
+  assignees: Assignee[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [priority, setPriority] = useState<WorkOrderPriority>("Medium");
+  const [assignedTo, setAssignedTo] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await createWorkOrder({
+        title: title.trim(),
+        description: description.trim(),
+        priority,
+        assignedToUserId: assignedTo || null,
+        dueDate: dueDate ? new Date(dueDate).toISOString() : null,
+      });
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Create failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell title="New Work Order" onClose={onClose}>
+      {error && <ErrorBox>{error}</ErrorBox>}
+      <Field label="Title">
+        <input
+          className={inputCls}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          autoFocus
+        />
+      </Field>
+      <Field label="Description">
+        <textarea
+          className={`${inputCls} h-20 resize-none`}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Priority">
+          <select
+            className={inputCls}
+            value={priority}
+            onChange={(e) => setPriority(e.target.value as WorkOrderPriority)}
+          >
+            {WORK_ORDER_PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Due Date">
+          <input
+            type="date"
+            className={inputCls}
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+          />
+        </Field>
+      </div>
+      <Field label="Assign Technician">
+        <select
+          className={inputCls}
+          value={assignedTo}
+          onChange={(e) => setAssignedTo(e.target.value)}
+        >
+          <option value="">— Unassigned —</option>
+          {assignees.map((a) => (
+            <option key={a.username} value={a.username}>
+              {a.fullName ? `${a.fullName} (${a.username})` : a.username}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <ModalActions
+        onClose={onClose}
+        onSave={save}
+        saving={saving}
+        disabled={!title.trim()}
+      />
+    </ModalShell>
+  );
+}
+
+// ─────────────────────────────────────────── Detail / resolution modal
+
+function DetailModal({
+  order,
+  assignees,
+  canDelete,
+  onClose,
+  onSaved,
+  onDeleted,
+}: {
+  order: WorkOrder;
+  assignees: Assignee[];
+  canDelete: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+  onDeleted: () => void;
+}) {
+  const [status, setStatus] = useState<WorkOrderStatus>(order.status);
+  const [priority, setPriority] = useState<WorkOrderPriority>(order.priority);
+  const [assignedTo, setAssignedTo] = useState(order.assignedToUserId ?? "");
+  const [notes, setNotes] = useState(order.resolutionNotes ?? "");
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await updateWorkOrder(order.id, {
+        status,
+        priority,
+        assignedToUserId: assignedTo || null,
+        resolutionNotes: notes,
+      });
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Update failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    setDeleting(true);
+    try {
+      await deleteWorkOrder(order.id);
+      onDeleted();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed");
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <ModalShell title={order.title} onClose={onClose}>
+      {error && <ErrorBox>{error}</ErrorBox>}
+
+      {order.description && (
+        <p className="text-xs text-gray-400 whitespace-pre-wrap">
+          {order.description}
+        </p>
+      )}
+
+      {order.triggeredByAlarmId && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded bg-amber-900/20 border border-amber-800/50 text-amber-300 text-xs">
+          <Bell size={13} />
+          Auto-generated from alarm event #{order.triggeredByAlarmId}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Status">
+          <select
+            className={inputCls}
+            value={status}
+            onChange={(e) => setStatus(e.target.value as WorkOrderStatus)}
+          >
+            {WORK_ORDER_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {STATUS_LABEL[s]}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Priority">
+          <select
+            className={inputCls}
+            value={priority}
+            onChange={(e) => setPriority(e.target.value as WorkOrderPriority)}
+          >
+            {WORK_ORDER_PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+
+      <Field label="Assigned Technician">
+        <select
+          className={inputCls}
+          value={assignedTo}
+          onChange={(e) => setAssignedTo(e.target.value)}
+        >
+          <option value="">— Unassigned —</option>
+          {assignees.map((a) => (
+            <option key={a.username} value={a.username}>
+              {a.fullName ? `${a.fullName} (${a.username})` : a.username}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      <Field label="Resolution / Repair Notes">
+        <textarea
+          className={`${inputCls} h-24 resize-none`}
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="Describe the fix applied…"
+        />
+      </Field>
+
+      <div className="flex items-center justify-between gap-2 pt-1 text-xs text-gray-600">
+        <span className="flex items-center gap-1">
+          <Calendar size={11} /> Due {fmtDate(order.dueDate)}
+        </span>
+        <span>Created {fmtDate(order.createdAt)}</span>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 pt-1">
+        {canDelete ? (
+          <button
+            onClick={remove}
+            disabled={deleting}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs text-red-400 hover:bg-red-900/30 border border-red-900/50 disabled:opacity-50"
+          >
+            {deleting ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Trash2 size={12} />
+            )}
+            Delete
+          </button>
+        ) : (
+          <span />
+        )}
+        <div className="flex gap-2">
+          <button
+            onClick={onClose}
+            className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={save}
+            disabled={saving}
+            className="px-4 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-50 flex items-center gap-1.5"
+          >
+            {saving && <Loader2 size={12} className="animate-spin" />}
+            Save
+          </button>
+        </div>
+      </div>
+    </ModalShell>
+  );
+}
+
+// ─────────────────────────────────────────── shared bits
+
+const inputCls =
+  "w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 focus:outline-none focus:border-industrial-600";
+
+function ModalShell({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800 sticky top-0 bg-gray-900">
+          <h3 className="text-sm font-semibold text-white truncate pr-4">
+            {title}
+          </h3>
+          <button onClick={onClose} className="text-gray-500 hover:text-white shrink-0">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="p-4 space-y-3">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function ModalActions({
+  onClose,
+  onSave,
+  saving,
+  disabled,
+}: {
+  onClose: () => void;
+  onSave: () => void;
+  saving: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex justify-end gap-2 pt-1">
+      <button
+        onClick={onClose}
+        className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700"
+      >
+        Cancel
+      </button>
+      <button
+        onClick={onSave}
+        disabled={saving || disabled}
+        className="px-4 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-50 flex items-center gap-1.5"
+      >
+        {saving && <Loader2 size={12} className="animate-spin" />}
+        Create
+      </button>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block text-sm">
+      <span className="text-gray-400 text-xs">{label}</span>
+      <div className="mt-1">{children}</div>
+    </label>
+  );
+}
+
+function ErrorBox({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="px-3 py-2 rounded bg-red-900/30 border border-red-800 text-red-300 text-xs">
+      {children}
+    </div>
+  );
+}

@@ -126,6 +126,13 @@ public sealed class JwtAuthMiddleware
             return RbacRoleLevel.Admin;
         }
 
+        // --- Bakım iş emirleri: /api/workorders → en az Operator; silme → Supervisor ---
+        // (Viewer gizli/erişimsiz; tüm yöntemler kimlik + Operator gerektirir.)
+        if (resource.Equals("workorders", StringComparison.OrdinalIgnoreCase))
+        {
+            return HttpMethods.IsDelete(method) ? RbacRoleLevel.Supervisor : RbacRoleLevel.Operator;
+        }
+
         return null;
     }
 

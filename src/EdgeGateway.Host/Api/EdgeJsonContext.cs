@@ -73,6 +73,14 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(ResetPasswordRequest))]
 [JsonSerializable(typeof(MessageResponse))]
 
+// --- Bakım iş emirleri (work orders) ---
+[JsonSerializable(typeof(WorkOrder))]
+[JsonSerializable(typeof(List<WorkOrder>))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.CreateWorkOrderRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.UpdateWorkOrderRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.AssigneeDto))]
+[JsonSerializable(typeof(List<EdgeGateway.Host.Maintenance.AssigneeDto>))]
+
 // --- Yedekleme / geri yükleme ---
 [JsonSerializable(typeof(RestoreRequest))]
 [JsonSerializable(typeof(BackupResponse))]

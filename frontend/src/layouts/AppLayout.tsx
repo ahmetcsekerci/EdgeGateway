@@ -30,6 +30,7 @@ import {
   Loader2,
   Radio,
   Brain,
+  Wrench,
   LogOut,
   UserCircle,
 } from "lucide-react";
@@ -51,6 +52,7 @@ const navigation: {
   { to: "/app/dashboard/designer", label: "Exec Design", icon: LayoutTemplate, minRole: "admin" },
   { to: "/app/dashboard/runtime", label: "Exec Runtime", icon: Presentation, minRole: "viewer" },
   { to: "/app/alarms", label: "Alarms", icon: Bell, minRole: "viewer" },
+  { to: "/app/maintenance", label: "Work Orders", icon: Wrench, minRole: "operator" },
   { to: "/app/ai", label: "AI Ops", icon: Brain, minRole: "supervisor" },
   { to: "/app/settings", label: "Settings", icon: Settings, minRole: "supervisor" },
 ];
