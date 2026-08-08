@@ -1,22 +1,81 @@
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Config;
 
 namespace EdgeGateway.Host.Maintenance;
 
+/// <summary>Bir eylemi yapan aktör (denetim/bildirim için).</summary>
+public readonly record struct ActorContext(string UserId, string Name, string Role)
+{
+    public static readonly ActorContext System = new("system", "System", "system");
+}
+
+/// <summary>Onay motoru ayarlarının salt-okunur görünümü (frontend için).</summary>
+public sealed class ApprovalSettingsDto
+{
+    public bool Enabled { get; set; }
+    public string Structure { get; set; } = "RoleBased";
+    public List<string> ApprovalRoles { get; set; } = new();
+}
+
 /// <summary>
-/// Bakım iş emri iş mantığı. REST uç noktaları ve alarm değerlendiricisi (otomatik
-/// tetik) bu servisi kullanır. Doğrulama ve alarm→iş-emri dönüşümü burada toplanır.
+/// Bakım iş emri iş mantığı: CRUD, zaman çizelgesi denetimi, bildirimler ve
+/// yapılandırılabilir onay iş akışı. REST uç noktaları ve alarm değerlendiricisi
+/// bu servisi kullanır.
 /// </summary>
 public sealed class WorkOrderService
 {
     private readonly IWorkOrderRepository _repo;
+    private readonly IWorkOrderHistoryRepository _history;
+    private readonly INotificationRepository _notifications;
+    private readonly IUserRepository _users;
+    private readonly RuntimeConfig _config;
     private readonly ILogger<WorkOrderService> _logger;
 
-    public WorkOrderService(IWorkOrderRepository repo, ILogger<WorkOrderService> logger)
+    public WorkOrderService(
+        IWorkOrderRepository repo,
+        IWorkOrderHistoryRepository history,
+        INotificationRepository notifications,
+        IUserRepository users,
+        RuntimeConfig config,
+        ILogger<WorkOrderService> logger)
     {
         _repo = repo;
+        _history = history;
+        _notifications = notifications;
+        _users = users;
+        _config = config;
         _logger = logger;
     }
+
+    // ---- onay ayarları -------------------------------------------------
+
+    public ApprovalSettingsDto GetApprovalSettings() => new()
+    {
+        Enabled = _config.EnableWorkOrderApproval,
+        Structure = _config.ApprovalStructure,
+        ApprovalRoles = ParseRoles(_config.ApprovalRoles),
+    };
+
+    /// <summary>Verilen rol onaylamaya yetkili mi?</summary>
+    public bool IsApprover(string? role)
+    {
+        if (!_config.EnableWorkOrderApproval) return false;
+        var r = (role ?? string.Empty).ToLowerInvariant();
+        if (string.Equals(_config.ApprovalStructure, "ManagerBased", StringComparison.OrdinalIgnoreCase))
+        {
+            return r == RbacRoleName.Admin;
+        }
+        return ParseRoles(_config.ApprovalRoles).Contains(r);
+    }
+
+    private static List<string> ParseRoles(string csv) =>
+        (csv ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => s.ToLowerInvariant())
+            .ToList();
+
+    // ---- sorgular ------------------------------------------------------
 
     public Task<List<WorkOrder>> ListAsync(
         string? status, string? priority, string? assignedTo, CancellationToken ct = default) =>
@@ -25,45 +84,40 @@ public sealed class WorkOrderService
     public Task<WorkOrder?> GetAsync(string id, CancellationToken ct = default) =>
         _repo.GetByIdAsync(id, ct);
 
-    /// <summary>Elle iş emri oluşturur. Geçersiz öncelik/durum düzeltilir.</summary>
-    public Task<WorkOrder> CreateAsync(WorkOrder order, CancellationToken ct = default)
+    public Task<List<WorkOrderHistory>> GetHistoryAsync(string id, CancellationToken ct = default) =>
+        _history.GetForWorkOrderAsync(id, ct);
+
+    // ---- oluşturma -----------------------------------------------------
+
+    public async Task<WorkOrder> CreateAsync(WorkOrder order, ActorContext actor, CancellationToken ct = default)
     {
         if (!WorkOrderPriorities.IsValid(order.Priority)) order.Priority = WorkOrderPriorities.Medium;
-        if (!WorkOrderStatuses.IsValid(order.Status)) order.Status = WorkOrderStatuses.Open;
-        return _repo.CreateAsync(order, ct);
+        order.Status = WorkOrderStatuses.Open;
+
+        var created = await _repo.CreateAsync(order, ct);
+
+        await LogAsync(created.Id, actor, WorkOrderActions.Created,
+            null, WorkOrderStatuses.Open, $"Created '{created.Title}'", ct);
+
+        if (!string.IsNullOrWhiteSpace(created.AssignedToUserId))
+        {
+            await LogAsync(created.Id, actor, WorkOrderActions.Assigned,
+                null, null, $"Assigned to {created.AssignedToUserId}", ct);
+            await NotifyUserAsync(created.AssignedToUserId!, NotificationTypes.Assignment,
+                "Work order assigned", $"You were assigned '{created.Title}'.", ct);
+        }
+
+        return created;
     }
 
-    public async Task<WorkOrder?> UpdateAsync(WorkOrder order, CancellationToken ct = default)
-    {
-        var existing = await _repo.GetByIdAsync(order.Id, ct);
-        if (existing is null) return null;
-
-        // Değiştirilebilir alanlar; oluşturulma/tetik bilgisi korunur.
-        existing.Title = order.Title;
-        existing.Description = order.Description;
-        existing.Priority = WorkOrderPriorities.IsValid(order.Priority) ? order.Priority : existing.Priority;
-        existing.Status = WorkOrderStatuses.IsValid(order.Status) ? order.Status : existing.Status;
-        existing.AssignedToUserId = order.AssignedToUserId;
-        existing.ResolutionNotes = order.ResolutionNotes;
-        existing.DueDate = order.DueDate;
-
-        return await _repo.UpdateAsync(existing, ct);
-    }
-
-    public Task<bool> DeleteAsync(string id, CancellationToken ct = default) =>
-        _repo.DeleteAsync(id, ct);
-
-    /// <summary>
-    /// Tetiklenen bir alarm olayından otomatik yüksek öncelikli iş emri üretir.
-    /// Kritik alarmlar Critical, diğerleri High önceliğe eşlenir.
-    /// </summary>
+    /// <summary>Tetiklenen alarmdan otomatik yüksek öncelikli iş emri (system aktörü).</summary>
     public async Task<WorkOrder> CreateFromAlarmAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
     {
         var priority = string.Equals(evt.Severity, AlarmSeverities.Critical, StringComparison.OrdinalIgnoreCase)
             ? WorkOrderPriorities.Critical
             : WorkOrderPriorities.High;
 
-        var order = new WorkOrder
+        var order = await _repo.CreateAsync(new WorkOrder
         {
             Title = $"[ALARM] {evt.RuleName}",
             Description =
@@ -74,12 +128,189 @@ public sealed class WorkOrderService
             Status = WorkOrderStatuses.Open,
             TriggeredByAlarmId = evt.Id.ToString(),
             CreatedAt = DateTimeOffset.UtcNow,
-        };
+        }, ct);
 
-        var created = await _repo.CreateAsync(order, ct);
+        await LogAsync(order.Id, ActorContext.System, WorkOrderActions.Created,
+            null, WorkOrderStatuses.Open, $"Auto-created from alarm #{evt.Id}", ct);
+
+        // Bakım personeline (supervisor + admin) bildirim gönder.
+        await NotifyRolesAsync(new[] { RbacRoleName.Supervisor, RbacRoleName.Admin },
+            NotificationTypes.Alarm, "Alarm work order created",
+            $"'{order.Title}' ({priority}) was auto-created by an alarm.", ct);
+
         _logger.LogInformation(
-            "İş emri otomatik oluşturuldu: {Id} ({Priority}) — alarm #{AlarmId} '{Rule}'",
-            created.Id, created.Priority, evt.Id, evt.RuleName);
-        return created;
+            "İş emri otomatik oluşturuldu: {Id} ({Priority}) — alarm #{AlarmId}",
+            order.Id, order.Priority, evt.Id);
+        return order;
     }
+
+    // ---- güncelleme (onay iş akışı dahil) ------------------------------
+
+    public async Task<WorkOrder?> UpdateAsync(WorkOrder patch, ActorContext actor, CancellationToken ct = default)
+    {
+        var existing = await _repo.GetByIdAsync(patch.Id, ct);
+        if (existing is null) return null;
+
+        var fromStatus = existing.Status;
+        var oldAssignee = existing.AssignedToUserId;
+        var requestedStatus = WorkOrderStatuses.IsValid(patch.Status) ? patch.Status : existing.Status;
+
+        // Onay motoru: Resolved/Closed'a geçiş PendingApproval'a yönlendirilir.
+        var approvalRequested = false;
+        var effectiveStatus = requestedStatus;
+        if (_config.EnableWorkOrderApproval
+            && (requestedStatus == WorkOrderStatuses.Resolved || requestedStatus == WorkOrderStatuses.Closed)
+            && fromStatus != requestedStatus
+            && fromStatus != WorkOrderStatuses.PendingApproval)
+        {
+            effectiveStatus = WorkOrderStatuses.PendingApproval;
+            approvalRequested = true;
+        }
+
+        existing.Title = patch.Title;
+        existing.Description = patch.Description;
+        if (WorkOrderPriorities.IsValid(patch.Priority)) existing.Priority = patch.Priority;
+        existing.AssignedToUserId = patch.AssignedToUserId;
+        existing.ResolutionNotes = patch.ResolutionNotes;
+        existing.DueDate = patch.DueDate;
+        existing.Status = effectiveStatus;
+
+        var updated = await _repo.UpdateAsync(existing, ct);
+        if (updated is null) return null;
+
+        // Atama değişikliği.
+        if (!string.Equals(oldAssignee, updated.AssignedToUserId, StringComparison.OrdinalIgnoreCase))
+        {
+            await LogAsync(updated.Id, actor, WorkOrderActions.Assigned,
+                null, null,
+                string.IsNullOrWhiteSpace(updated.AssignedToUserId)
+                    ? "Unassigned" : $"Assigned to {updated.AssignedToUserId}", ct);
+            if (!string.IsNullOrWhiteSpace(updated.AssignedToUserId))
+            {
+                await NotifyUserAsync(updated.AssignedToUserId!, NotificationTypes.Assignment,
+                    "Work order assigned", $"You were assigned '{updated.Title}'.", ct);
+            }
+        }
+
+        // Durum değişikliği / onay talebi.
+        if (approvalRequested)
+        {
+            await LogAsync(updated.Id, actor, WorkOrderActions.ApprovalRequested,
+                fromStatus, requestedStatus,
+                $"Requested transition to {requestedStatus}; awaiting approval", ct);
+            await NotifyApproversAsync(NotificationTypes.Approval, "Work order needs approval",
+                $"'{updated.Title}' is pending approval to {requestedStatus}.", ct);
+        }
+        else if (effectiveStatus != fromStatus)
+        {
+            await LogAsync(updated.Id, actor, WorkOrderActions.StatusChange,
+                fromStatus, effectiveStatus, patch.ResolutionNotes, ct);
+        }
+
+        return updated;
+    }
+
+    // ---- onay / ret ----------------------------------------------------
+
+    public async Task<WorkOrder?> ApproveAsync(
+        string id, ActorContext actor, string? notes, CancellationToken ct = default)
+    {
+        var existing = await _repo.GetByIdAsync(id, ct);
+        if (existing is null) return null;
+        if (existing.Status != WorkOrderStatuses.PendingApproval) return existing;
+
+        // Talep edilen hedef durumu geçmişten çöz (Resolved/Closed); yoksa Resolved.
+        var history = await _history.GetForWorkOrderAsync(id, ct);
+        var target = history.LastOrDefault(h => h.Action == WorkOrderActions.ApprovalRequested)?.ToStatus
+                     ?? WorkOrderStatuses.Resolved;
+
+        existing.Status = target;
+        if (!string.IsNullOrWhiteSpace(notes)) existing.ResolutionNotes = notes;
+        var updated = await _repo.UpdateAsync(existing, ct);
+
+        await LogAsync(id, actor, WorkOrderActions.Approved,
+            WorkOrderStatuses.PendingApproval, target, notes, ct);
+        if (!string.IsNullOrWhiteSpace(existing.AssignedToUserId))
+        {
+            await NotifyUserAsync(existing.AssignedToUserId!, NotificationTypes.Approval,
+                "Work order approved", $"'{existing.Title}' was approved by {actor.Name}.", ct);
+        }
+        return updated;
+    }
+
+    public async Task<WorkOrder?> RejectAsync(
+        string id, ActorContext actor, string? notes, CancellationToken ct = default)
+    {
+        var existing = await _repo.GetByIdAsync(id, ct);
+        if (existing is null) return null;
+        if (existing.Status != WorkOrderStatuses.PendingApproval) return existing;
+
+        existing.Status = WorkOrderStatuses.InProgress;
+        var updated = await _repo.UpdateAsync(existing, ct);
+
+        await LogAsync(id, actor, WorkOrderActions.Rejected,
+            WorkOrderStatuses.PendingApproval, WorkOrderStatuses.InProgress, notes, ct);
+        if (!string.IsNullOrWhiteSpace(existing.AssignedToUserId))
+        {
+            await NotifyUserAsync(existing.AssignedToUserId!, NotificationTypes.Approval,
+                "Work order rejected", $"'{existing.Title}' was rejected by {actor.Name}.", ct);
+        }
+        return updated;
+    }
+
+    public Task<bool> DeleteAsync(string id, CancellationToken ct = default) => _repo.DeleteAsync(id, ct);
+
+    // ---- yardımcılar ---------------------------------------------------
+
+    private Task LogAsync(
+        string woId, ActorContext actor, string action,
+        string? from, string? to, string? comments, CancellationToken ct) =>
+        _history.AddAsync(new WorkOrderHistory
+        {
+            WorkOrderId = woId,
+            ActorUserId = actor.UserId,
+            ActorName = string.IsNullOrWhiteSpace(actor.Name) ? actor.UserId : actor.Name,
+            Action = action,
+            FromStatus = from,
+            ToStatus = to,
+            Comments = comments,
+            CreatedAt = DateTimeOffset.UtcNow,
+        }, ct);
+
+    private Task NotifyUserAsync(string userId, string type, string title, string message, CancellationToken ct) =>
+        _notifications.AddAsync(new Notification
+        {
+            UserId = userId,
+            Title = title,
+            Message = message,
+            Type = type,
+            CreatedAt = DateTimeOffset.UtcNow,
+        }, ct);
+
+    private async Task NotifyRolesAsync(
+        IEnumerable<string> roles, string type, string title, string message, CancellationToken ct)
+    {
+        var set = roles.Select(r => r.ToLowerInvariant()).ToHashSet();
+        var users = await _users.GetAllAsync(ct);
+        foreach (var u in users.Where(u => u.Enabled && set.Contains(u.Role.ToLowerInvariant())))
+        {
+            await NotifyUserAsync(u.Username, type, title, message, ct);
+        }
+    }
+
+    private async Task NotifyApproversAsync(string type, string title, string message, CancellationToken ct)
+    {
+        var users = await _users.GetAllAsync(ct);
+        foreach (var u in users.Where(u => u.Enabled && IsApprover(u.Role)))
+        {
+            await NotifyUserAsync(u.Username, type, title, message, ct);
+        }
+    }
+}
+
+/// <summary>RBAC rol adı sabitleri (Api katmanına bağımlılık olmadan).</summary>
+internal static class RbacRoleName
+{
+    public const string Admin = "admin";
+    public const string Supervisor = "supervisor";
 }

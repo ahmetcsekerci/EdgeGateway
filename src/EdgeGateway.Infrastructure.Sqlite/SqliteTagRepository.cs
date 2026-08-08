@@ -18,6 +18,7 @@ public sealed class SqliteTagRepository : ITagRepository
         "Id, TagId, Name, Description, Unit, Enabled, " +
         "Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, " +
         "IsCalculated, Expression, Writable, " +
+        "RawMin, RawMax, ScaledMin, ScaledMax, " +
         "CreatedAt, UpdatedAt";
 
     /// <summary>INSERT/UPDATE için ortak parametre listesi.</summary>
@@ -25,12 +26,14 @@ public sealed class SqliteTagRepository : ITagRepository
         "TagId, Name, Description, Unit, Enabled, " +
         "Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, " +
         "IsCalculated, Expression, Writable, " +
+        "RawMin, RawMax, ScaledMin, ScaledMax, " +
         "CreatedAt, UpdatedAt";
 
     private const string InsertValues =
         "@TagId, @Name, @Description, @Unit, @Enabled, " +
         "@Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, " +
         "@IsCalculated, @Expression, @Writable, " +
+        "@RawMin, @RawMax, @ScaledMin, @ScaledMax, " +
         "@CreatedAt, @UpdatedAt";
 
     private readonly ISqliteConnectionFactory _connectionFactory;
@@ -101,8 +104,8 @@ public sealed class SqliteTagRepository : ITagRepository
         // parametreleri tespit edemez.
         return await connection.ExecuteScalarAsync<long>(
             """
-            INSERT INTO Tags (TagId, Name, Description, Unit, Enabled, Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, IsCalculated, Expression, Writable, CreatedAt, UpdatedAt)
-            VALUES (@TagId, @Name, @Description, @Unit, @Enabled, @Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, @IsCalculated, @Expression, @Writable, @CreatedAt, @UpdatedAt);
+            INSERT INTO Tags (TagId, Name, Description, Unit, Enabled, Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, IsCalculated, Expression, Writable, RawMin, RawMax, ScaledMin, ScaledMax, CreatedAt, UpdatedAt)
+            VALUES (@TagId, @Name, @Description, @Unit, @Enabled, @Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, @IsCalculated, @Expression, @Writable, @RawMin, @RawMax, @ScaledMin, @ScaledMax, @CreatedAt, @UpdatedAt);
             SELECT last_insert_rowid();
             """,
             new
@@ -121,6 +124,10 @@ public sealed class SqliteTagRepository : ITagRepository
                 tag.IsCalculated,
                 tag.Expression,
                 tag.Writable,
+                tag.RawMin,
+                tag.RawMax,
+                tag.ScaledMin,
+                tag.ScaledMax,
                 CreatedAt = tag.CreatedAt.ToString("O", CultureInfo.InvariantCulture),
                 UpdatedAt = tag.UpdatedAt.ToString("O", CultureInfo.InvariantCulture),
             });
@@ -153,6 +160,10 @@ public sealed class SqliteTagRepository : ITagRepository
                 IsCalculated = @IsCalculated,
                 Expression = @Expression,
                 Writable = @Writable,
+                RawMin = @RawMin,
+                RawMax = @RawMax,
+                ScaledMin = @ScaledMin,
+                ScaledMax = @ScaledMax,
                 UpdatedAt = @UpdatedAt
             WHERE Id = @Id;
             """,
@@ -173,6 +184,10 @@ public sealed class SqliteTagRepository : ITagRepository
                 tag.IsCalculated,
                 tag.Expression,
                 tag.Writable,
+                tag.RawMin,
+                tag.RawMax,
+                tag.ScaledMin,
+                tag.ScaledMax,
                 UpdatedAt = tag.UpdatedAt.ToString("O", CultureInfo.InvariantCulture),
             });
 
@@ -284,6 +299,10 @@ public sealed class SqliteTagRepository : ITagRepository
                 tag.IsCalculated,
                 tag.Expression,
                 tag.Writable,
+                tag.RawMin,
+                tag.RawMax,
+                tag.ScaledMin,
+                tag.ScaledMax,
                 CreatedAt = createdAt,
                 UpdatedAt = updatedAt,
             };

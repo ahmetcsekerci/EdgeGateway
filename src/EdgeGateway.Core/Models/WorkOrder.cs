@@ -52,13 +52,28 @@ public static class WorkOrderStatuses
 {
     public const string Open = "Open";
     public const string InProgress = "InProgress";
+
+    /// <summary>Onay motoru etkinken Resolved/Closed'a geçiş öncesi ara durum.</summary>
+    public const string PendingApproval = "PendingApproval";
+
     public const string Resolved = "Resolved";
     public const string Closed = "Closed";
 
     public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
     {
-        Open, InProgress, Resolved, Closed,
+        Open, InProgress, PendingApproval, Resolved, Closed,
     };
 
     public static bool IsValid(string? value) => value is not null && All.Contains(value);
+}
+
+/// <summary>İş emri geçmişi/olay eylem sabitleri (zaman çizelgesi denetimi).</summary>
+public static class WorkOrderActions
+{
+    public const string Created = "CREATED";
+    public const string Assigned = "ASSIGNED";
+    public const string StatusChange = "STATUS_CHANGE";
+    public const string ApprovalRequested = "STATUS_CHANGE_REQUESTED";
+    public const string Approved = "APPROVED";
+    public const string Rejected = "REJECTED";
 }

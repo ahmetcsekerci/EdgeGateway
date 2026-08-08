@@ -757,6 +757,34 @@ export default function TagsPage() {
                   type="number"
                 />
               </div>
+
+              {/* Ölçekleme (raw → engineering) — opsiyonel */}
+              <div className="grid grid-cols-4 gap-2">
+                {(
+                  [
+                    ["Raw Min", "rawMin"],
+                    ["Raw Max", "rawMax"],
+                    ["Scaled Min", "scaledMin"],
+                    ["Scaled Max", "scaledMax"],
+                  ] as const
+                ).map(([label, key]) => (
+                  <Field
+                    key={key}
+                    label={label}
+                    type="number"
+                    value={
+                      editingTag[key] != null ? String(editingTag[key]) : ""
+                    }
+                    onChange={(v) =>
+                      setEditingTag((t) => ({
+                        ...t,
+                        [key]: v === "" ? null : Number(v),
+                      }))
+                    }
+                  />
+                ))}
+              </div>
+
               <label className="flex items-center gap-2 text-sm text-gray-300">
                 <input
                   type="checkbox"

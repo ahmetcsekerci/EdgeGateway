@@ -646,7 +646,8 @@ public static class ApiEndpoints
 
     private static IResult GetConfig(RuntimeConfig config) => Results.Ok(config);
 
-    private static IResult UpdateConfig(RuntimeConfig config, ITagFilter tagFilter, RuntimeConfig incoming)
+    private static IResult UpdateConfig(
+        RuntimeConfig config, ITagFilter tagFilter, [FromBody] RuntimeConfig incoming)
     {
         // Deadband canlı uygulanır (singleton filtre örneği güncellenir).
         if (tagFilter is DeadbandFilter deadbandFilter && incoming.Deadband >= 0)
@@ -661,6 +662,13 @@ public static class ApiEndpoints
         config.PurgeCheckInterval = incoming.PurgeCheckInterval;
         config.PurgeDiskPath = incoming.PurgeDiskPath;
         config.PurgeMaxAgeDays = incoming.PurgeMaxAgeDays;
+
+        // İş emri onay motoru ayarları.
+        config.EnableWorkOrderApproval = incoming.EnableWorkOrderApproval;
+        if (!string.IsNullOrWhiteSpace(incoming.ApprovalStructure))
+            config.ApprovalStructure = incoming.ApprovalStructure;
+        if (!string.IsNullOrWhiteSpace(incoming.ApprovalRoles))
+            config.ApprovalRoles = incoming.ApprovalRoles;
 
         RuntimeConfigStore.Save(config);
         return Results.Ok(config);

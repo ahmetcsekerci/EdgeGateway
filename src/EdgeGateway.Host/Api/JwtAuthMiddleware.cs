@@ -133,6 +133,13 @@ public sealed class JwtAuthMiddleware
             return HttpMethods.IsDelete(method) ? RbacRoleLevel.Supervisor : RbacRoleLevel.Operator;
         }
 
+        // --- Bildirimler: /api/notifications → kimlik doğrulaması yeterli (her rol) ---
+        // Viewer seviyesi = "geçerli token gerekir; rol kısıtı yok".
+        if (resource.Equals("notifications", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Viewer;
+        }
+
         return null;
     }
 

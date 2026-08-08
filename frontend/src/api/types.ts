@@ -59,6 +59,12 @@ export interface TagDefinition {
   /** OPC UA AccessLevel: kontrol komutu (yazma) kabul eder mi? */
   writable: boolean;
 
+  // Ölçekleme (raw → engineering) parametreleri (opsiyonel).
+  rawMin?: number | null;
+  rawMax?: number | null;
+  scaledMin?: number | null;
+  scaledMax?: number | null;
+
   createdAt?: string;
   updatedAt?: string;
 }
@@ -126,6 +132,12 @@ export interface RuntimeConfig {
   purgeCheckInterval: string;
   purgeDiskPath: string;
   purgeMaxAgeDays: number;
+  // İş emri onay motoru (Phase 5 refinement).
+  enableWorkOrderApproval?: boolean;
+  approvalStructure?: string;
+  approvalRoles?: string;
+  // Diğer sunucu alanları (modbus vb.) çalışma zamanında korunur.
+  [key: string]: unknown;
 }
 
 /** Veri saklama (purge) ayarları — C# PurgeConfigDto. */

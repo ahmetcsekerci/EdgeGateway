@@ -7,6 +7,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
 import AlarmBanner from "@/components/AlarmBanner";
 import ThemeToggle from "@/components/ThemeToggle";
+import NotificationCenter from "@/components/NotificationCenter";
 import { useAuth, roleBadge, type RbacRole } from "@/auth/AuthContext";
 import {
   useTelemetryBridge,
@@ -156,9 +157,10 @@ export default function AppLayout() {
             </span>
           </div>
 
-          {/* User badge + role + logout */}
+          {/* Notifications + user badge + role + logout */}
           {user && (
             <div className="flex items-center gap-3">
+              <NotificationCenter />
               <div className="flex items-center gap-2">
                 <UserCircle size={20} className="text-gray-400" />
                 <div className="leading-tight text-right">

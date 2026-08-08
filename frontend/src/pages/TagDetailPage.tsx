@@ -626,6 +626,26 @@ function SettingsTab({
         />
       </div>
 
+      {/* Ölçekleme (raw → engineering) parametreleri */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">
+        {(
+          [
+            ["Raw Min", "rawMin"],
+            ["Raw Max", "rawMax"],
+            ["Scaled Min", "scaledMin"],
+            ["Scaled Max", "scaledMax"],
+          ] as const
+        ).map(([label, key]) => (
+          <TextField
+            key={key}
+            label={label}
+            type="number"
+            value={form[key] != null ? String(form[key]) : ""}
+            onChange={(v) => set(key, v === "" ? null : Number(v))}
+          />
+        ))}
+      </div>
+
       <div className="mt-3">
         <TextField
           label="Description"

@@ -32,5 +32,18 @@ public sealed class RuntimeConfig
 
     /// <summary>Modbus adaptörü açılışta başlatılsın mı?</summary>
     public bool ModbusEnabled { get; set; } = true;
+
+    // --- İş emri onay motoru (Phase 5 refinement) ---
+    /// <summary>Onay iş akışı etkin mi? Kapalıysa durum değişimleri anındadır.</summary>
+    public bool EnableWorkOrderApproval { get; set; }
+
+    /// <summary>Onay yapısı: "RoleBased" | "ManagerBased".</summary>
+    public string ApprovalStructure { get; set; } = "RoleBased";
+
+    /// <summary>
+    /// RoleBased yapıda onaylamaya yetkili roller (virgülle ayrılmış).
+    /// Varsayılan: supervisor, admin.
+    /// </summary>
+    public string ApprovalRoles { get; set; } = "supervisor,admin";
 }
 

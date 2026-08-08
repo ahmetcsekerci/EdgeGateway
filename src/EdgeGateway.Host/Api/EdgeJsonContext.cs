@@ -76,10 +76,19 @@ namespace EdgeGateway.Host.Api;
 // --- Bakım iş emirleri (work orders) ---
 [JsonSerializable(typeof(WorkOrder))]
 [JsonSerializable(typeof(List<WorkOrder>))]
+[JsonSerializable(typeof(WorkOrderHistory))]
+[JsonSerializable(typeof(List<WorkOrderHistory>))]
 [JsonSerializable(typeof(EdgeGateway.Host.Maintenance.CreateWorkOrderRequest))]
 [JsonSerializable(typeof(EdgeGateway.Host.Maintenance.UpdateWorkOrderRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.ApprovalActionRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Maintenance.ApprovalSettingsDto))]
 [JsonSerializable(typeof(EdgeGateway.Host.Maintenance.AssigneeDto))]
 [JsonSerializable(typeof(List<EdgeGateway.Host.Maintenance.AssigneeDto>))]
+
+// --- Bildirimler ---
+[JsonSerializable(typeof(Notification))]
+[JsonSerializable(typeof(List<Notification>))]
+[JsonSerializable(typeof(EdgeGateway.Host.Notifications.UnreadCountDto))]
 
 // --- Yedekleme / geri yükleme ---
 [JsonSerializable(typeof(RestoreRequest))]

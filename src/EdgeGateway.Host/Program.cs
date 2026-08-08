@@ -10,6 +10,7 @@ using EdgeGateway.Host.Kpi;
 using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Scada;
 using EdgeGateway.Host.Maintenance;
+using EdgeGateway.Host.Notifications;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Config;
 using EdgeGateway.Host.Workers;
@@ -262,8 +263,10 @@ try
     // --- Kullanıcı hesapları (RBAC) ---
     builder.Services.AddSingleton<IUserRepository, SqliteUserRepository>();
 
-    // --- Bakım iş emirleri (work orders) ---
+    // --- Bakım iş emirleri (work orders) + zaman çizelgesi + bildirimler ---
     builder.Services.AddSingleton<IWorkOrderRepository, SqliteWorkOrderRepository>();
+    builder.Services.AddSingleton<IWorkOrderHistoryRepository, SqliteWorkOrderHistoryRepository>();
+    builder.Services.AddSingleton<INotificationRepository, SqliteNotificationRepository>();
     builder.Services.AddSingleton<EdgeGateway.Host.Maintenance.WorkOrderService>();
 
     // --- SCADA/HMI katmanı: düzenler, alarm kuralları/olayları, SMTP, geçmiş ---
@@ -496,6 +499,7 @@ try
     app.MapBackupEndpoints();
     app.MapUserAdminApi();
     app.MapWorkOrderApi();
+    app.MapNotificationApi();
 
     // --- Prometheus metrik endpoint'i ---
     app.MapMetricsEndpoints();

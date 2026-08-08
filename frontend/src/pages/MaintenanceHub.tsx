@@ -18,20 +18,28 @@ import {
   createWorkOrder,
   updateWorkOrder,
   deleteWorkOrder,
+  getWorkOrderHistory,
+  getApprovalSettings,
+  approveWorkOrder,
+  rejectWorkOrder,
   WORK_ORDER_STATUSES,
   WORK_ORDER_PRIORITIES,
   type WorkOrder,
   type WorkOrderStatus,
   type WorkOrderPriority,
   type Assignee,
+  type WorkOrderHistory,
+  type ApprovalSettings,
 } from "@/api/workorders";
 import { useAuth } from "@/auth/AuthContext";
+import { Check, XCircle, History } from "lucide-react";
 
 // ─────────────────────────────────────────── styling helpers
 
 const STATUS_LABEL: Record<WorkOrderStatus, string> = {
   Open: "Open",
   InProgress: "In Progress",
+  PendingApproval: "Pending Approval",
   Resolved: "Resolved",
   Closed: "Closed",
 };
@@ -39,6 +47,7 @@ const STATUS_LABEL: Record<WorkOrderStatus, string> = {
 const STATUS_ACCENT: Record<WorkOrderStatus, string> = {
   Open: "border-t-slate-500",
   InProgress: "border-t-blue-500",
+  PendingApproval: "border-t-amber-500",
   Resolved: "border-t-emerald-500",
   Closed: "border-t-gray-600",
 };
@@ -59,8 +68,16 @@ function fmtDate(iso: string | null): string {
 // ─────────────────────────────────────────── main
 
 export default function MaintenanceHub() {
-  const { hasRole } = useAuth();
+  const { hasRole, user } = useAuth();
   const canDelete = hasRole("supervisor");
+
+  const [approval, setApproval] = useState<ApprovalSettings | null>(null);
+  const canApprove =
+    !!approval?.enabled &&
+    !!user &&
+    (approval.structure === "ManagerBased"
+      ? user.role === "admin"
+      : approval.approvalRoles.includes(user.role));
 
   const [orders, setOrders] = useState<WorkOrder[]>([]);
   const [assignees, setAssignees] = useState<Assignee[]>([]);
@@ -95,6 +112,9 @@ export default function MaintenanceHub() {
     getAssignees()
       .then(setAssignees)
       .catch(() => setAssignees([]));
+    getApprovalSettings()
+      .then(setApproval)
+      .catch(() => setApproval(null));
   }, []);
 
   // Kanban stage change (drag-drop or detail modal).
@@ -209,6 +229,8 @@ export default function MaintenanceHub() {
           order={detail}
           assignees={assignees}
           canDelete={canDelete}
+          canApprove={canApprove}
+          approvalEnabled={!!approval?.enabled}
           onClose={() => setDetail(null)}
           onSaved={async () => {
             setDetail(null);
@@ -242,6 +264,7 @@ function KanbanBoard({
     const g: Record<WorkOrderStatus, WorkOrder[]> = {
       Open: [],
       InProgress: [],
+      PendingApproval: [],
       Resolved: [],
       Closed: [],
     };
@@ -250,7 +273,7 @@ function KanbanBoard({
   }, [orders]);
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
       {WORK_ORDER_STATUSES.map((status) => (
         <div
           key={status}
@@ -516,6 +539,8 @@ function DetailModal({
   order,
   assignees,
   canDelete,
+  canApprove,
+  approvalEnabled,
   onClose,
   onSaved,
   onDeleted,
@@ -523,6 +548,8 @@ function DetailModal({
   order: WorkOrder;
   assignees: Assignee[];
   canDelete: boolean;
+  canApprove: boolean;
+  approvalEnabled: boolean;
   onClose: () => void;
   onSaved: () => void;
   onDeleted: () => void;
@@ -534,6 +561,15 @@ function DetailModal({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<WorkOrderHistory[]>([]);
+
+  const pending = order.status === "PendingApproval";
+
+  useEffect(() => {
+    getWorkOrderHistory(order.id)
+      .then(setHistory)
+      .catch(() => setHistory([]));
+  }, [order.id]);
 
   const save = async () => {
     setSaving(true);
@@ -548,6 +584,20 @@ function DetailModal({
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Update failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const decide = async (approve: boolean) => {
+    setSaving(true);
+    setError(null);
+    try {
+      if (approve) await approveWorkOrder(order.id, notes);
+      else await rejectWorkOrder(order.id, notes);
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Action failed");
     } finally {
       setSaving(false);
     }
@@ -579,6 +629,43 @@ function DetailModal({
           <Bell size={13} />
           Auto-generated from alarm event #{order.triggeredByAlarmId}
         </div>
+      )}
+
+      {/* Pending-approval banner + approve/reject (approvers only) */}
+      {pending && (
+        <div className="px-3 py-2.5 rounded bg-amber-900/20 border border-amber-800/50 space-y-2">
+          <div className="text-xs text-amber-300 font-medium">
+            Awaiting approval to close this work order.
+          </div>
+          {canApprove ? (
+            <div className="flex gap-2">
+              <button
+                onClick={() => decide(true)}
+                disabled={saving}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <Check size={13} /> Approve
+              </button>
+              <button
+                onClick={() => decide(false)}
+                disabled={saving}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-red-700 text-white hover:bg-red-600 disabled:opacity-50"
+              >
+                <XCircle size={13} /> Reject
+              </button>
+            </div>
+          ) : (
+            <div className="text-[11px] text-gray-500">
+              Only authorized approvers can approve or reject.
+            </div>
+          )}
+        </div>
+      )}
+
+      {approvalEnabled && !pending && (
+        <p className="text-[11px] text-gray-500">
+          Approval workflow is on — moving to Resolved/Closed requests approval.
+        </p>
       )}
 
       <div className="grid grid-cols-2 gap-3">
@@ -633,6 +720,9 @@ function DetailModal({
           placeholder="Describe the fix applied…"
         />
       </Field>
+
+      {/* Chronological timeline / activity stream */}
+      <Timeline history={history} />
 
       <div className="flex items-center justify-between gap-2 pt-1 text-xs text-gray-600">
         <span className="flex items-center gap-1">
@@ -754,6 +844,73 @@ function ErrorBox({ children }: { children: React.ReactNode }) {
   return (
     <div className="px-3 py-2 rounded bg-red-900/30 border border-red-800 text-red-300 text-xs">
       {children}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────── timeline
+
+const ACTION_DOT: Record<string, string> = {
+  CREATED: "bg-slate-400",
+  ASSIGNED: "bg-sky-400",
+  STATUS_CHANGE: "bg-blue-400",
+  STATUS_CHANGE_REQUESTED: "bg-amber-400",
+  APPROVED: "bg-emerald-400",
+  REJECTED: "bg-red-400",
+};
+
+function describeAction(h: WorkOrderHistory): string {
+  switch (h.action) {
+    case "CREATED":
+      return "created this work order";
+    case "ASSIGNED":
+      return h.comments ?? "changed assignment";
+    case "STATUS_CHANGE":
+      return `changed status ${h.fromStatus} → ${h.toStatus}`;
+    case "STATUS_CHANGE_REQUESTED":
+      return `requested approval to ${h.toStatus}`;
+    case "APPROVED":
+      return `approved (→ ${h.toStatus})`;
+    case "REJECTED":
+      return `rejected — returned to ${h.toStatus}`;
+    default:
+      return h.action;
+  }
+}
+
+function Timeline({ history }: { history: WorkOrderHistory[] }) {
+  return (
+    <div>
+      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-gray-500 mb-2">
+        <History size={12} /> Activity Timeline
+      </div>
+      {history.length === 0 ? (
+        <p className="text-[11px] text-gray-600">No activity recorded yet.</p>
+      ) : (
+        <ol className="relative border-l border-gray-800 ml-1.5 space-y-3">
+          {history.map((h) => (
+            <li key={h.id} className="ml-4">
+              <span
+                className={`absolute -left-[5px] mt-1 w-2 h-2 rounded-full ${
+                  ACTION_DOT[h.action] ?? "bg-slate-500"
+                }`}
+              />
+              <div className="text-xs text-gray-200">
+                <span className="font-medium">{h.actorName}</span>{" "}
+                <span className="text-gray-400">{describeAction(h)}</span>
+              </div>
+              {h.comments && h.action !== "ASSIGNED" && (
+                <div className="text-[11px] text-gray-500 italic mt-0.5">
+                  “{h.comments}”
+                </div>
+              )}
+              <div className="text-[10px] text-gray-600 mt-0.5">
+                {new Date(h.createdAt).toLocaleString()}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }

@@ -50,6 +50,12 @@ public sealed class TagRowDto
     public string Expression { get; set; } = string.Empty;
     public bool Writable { get; set; }
 
+    // Ölçekleme (raw → scaled) parametreleri.
+    public double? RawMin { get; set; }
+    public double? RawMax { get; set; }
+    public double? ScaledMin { get; set; }
+    public double? ScaledMax { get; set; }
+
     public string CreatedAt { get; set; } = string.Empty;
     public string UpdatedAt { get; set; } = string.Empty;
 
@@ -71,6 +77,10 @@ public sealed class TagRowDto
         IsCalculated = IsCalculated,
         Expression = Expression,
         Writable = Writable,
+        RawMin = RawMin,
+        RawMax = RawMax,
+        ScaledMin = ScaledMin,
+        ScaledMax = ScaledMax,
         CreatedAt = SqliteTimestampParser.Parse(CreatedAt),
         UpdatedAt = SqliteTimestampParser.Parse(UpdatedAt),
     };

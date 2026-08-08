@@ -6,12 +6,18 @@
 const BASE = "/api";
 const TOKEN_KEY = "edgegateway_token";
 
-export type WorkOrderStatus = "Open" | "InProgress" | "Resolved" | "Closed";
+export type WorkOrderStatus =
+  | "Open"
+  | "InProgress"
+  | "PendingApproval"
+  | "Resolved"
+  | "Closed";
 export type WorkOrderPriority = "Low" | "Medium" | "High" | "Critical";
 
 export const WORK_ORDER_STATUSES: WorkOrderStatus[] = [
   "Open",
   "InProgress",
+  "PendingApproval",
   "Resolved",
   "Closed",
 ];
@@ -39,6 +45,24 @@ export interface WorkOrder {
 export interface Assignee {
   username: string;
   fullName: string;
+}
+
+export interface WorkOrderHistory {
+  id: string;
+  workOrderId: string;
+  actorUserId: string;
+  actorName: string;
+  action: string;
+  fromStatus: string | null;
+  toStatus: string | null;
+  comments: string | null;
+  createdAt: string;
+}
+
+export interface ApprovalSettings {
+  enabled: boolean;
+  structure: string;
+  approvalRoles: string[];
 }
 
 export interface CreateWorkOrder {
@@ -110,3 +134,21 @@ export const updateWorkOrder = (id: string, body: UpdateWorkOrder) =>
 
 export const deleteWorkOrder = (id: string) =>
   req<void>(`/workorders/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+export const getWorkOrderHistory = (id: string) =>
+  req<WorkOrderHistory[]>(`/workorders/${encodeURIComponent(id)}/history`);
+
+export const getApprovalSettings = () =>
+  req<ApprovalSettings>("/workorders/approval-settings");
+
+export const approveWorkOrder = (id: string, notes?: string) =>
+  req<WorkOrder>(`/workorders/${encodeURIComponent(id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ notes: notes ?? "" }),
+  });
+
+export const rejectWorkOrder = (id: string, notes?: string) =>
+  req<WorkOrder>(`/workorders/${encodeURIComponent(id)}/reject`, {
+    method: "POST",
+    body: JSON.stringify({ notes: notes ?? "" }),
+  });
