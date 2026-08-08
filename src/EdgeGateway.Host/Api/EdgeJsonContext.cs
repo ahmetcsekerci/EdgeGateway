@@ -144,6 +144,10 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(AiWidget))]
 [JsonSerializable(typeof(List<AiWidget>))]
 [JsonSerializable(typeof(AiStatusResponse))]
+[JsonSerializable(typeof(EdgeGateway.Host.Ai.AnomalyAnalyzeRequest))]
+[JsonSerializable(typeof(EdgeGateway.Host.Ai.AnomalyAnalysis))]
+[JsonSerializable(typeof(EdgeGateway.Host.Ai.AnomalyPoint))]
+[JsonSerializable(typeof(System.Collections.Generic.List<EdgeGateway.Host.Ai.AnomalyPoint>))]
 
 // --- Genel ---
 [JsonSerializable(typeof(HealthResponse))]

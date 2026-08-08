@@ -83,18 +83,52 @@ export interface AnomalyStatsResponse {
 export const getAnomalyStats = (tagId: string) =>
   req<AnomalyStatsResponse>(`/ai/anomaly/stats/${encodeURIComponent(tagId)}`);
 
+// ----------------------------------------------------- Anomaly History Analysis
+
+export interface AnomalyPoint {
+  timestamp: string;
+  value: number;
+  zScore: number;
+  isAnomaly: boolean;
+  isWarning: boolean;
+}
+
+export interface AnomalyAnalysis {
+  tagId: string;
+  sampleCount: number;
+  mean: number;
+  stdDev: number;
+  min: number;
+  max: number;
+  thresholdZ: number;
+  anomalyCount: number;
+  warningCount: number;
+  points: AnomalyPoint[];
+  explanation: string;
+  engine: string;
+}
+
+export const analyzeAnomaly = (tagId: string, limit = 100) =>
+  req<AnomalyAnalysis>("/ai/anomaly/analyze", {
+    method: "POST",
+    body: JSON.stringify({ tagId, limit }),
+  });
+
 // ----------------------------------------------------- Natural Language Query
+// Matches backend NlQueryResult (rows are heterogeneous dictionaries).
 
 export interface NlQueryRequest {
   question: string;
 }
 
+export type NlQueryRow = Record<string, unknown>;
+
 export interface NlQueryResponse {
   question: string;
-  answer: string;
-  data?: unknown[];
-  error?: string;
+  interpretedAs: string;
   engine: string;
+  rows: NlQueryRow[];
+  rowCount: number;
   elapsedMs: number;
 }
 
@@ -105,6 +139,29 @@ export const naturalLanguageQuery = (body: NlQueryRequest) =>
   });
 
 // ----------------------------------------------------- Alarm Rationalization
+// Matches backend AlarmRationalizationReport (cluster-based).
+
+export interface AlarmEventEntry {
+  id: string;
+  tagId: string;
+  alarmType: string;
+  severity: string;
+  thresholdValue: number;
+  triggerValue: number;
+  occurredAt: string;
+  state: string;
+  escalatedLevel: number;
+}
+
+export interface AlarmCluster {
+  rootTagId: string;
+  rootAlarmId: string;
+  cause: string;
+  severityScore: number;
+  recommendedActions: string[];
+  relatedTagIds: string[];
+  events: AlarmEventEntry[];
+}
 
 export interface AlarmRationalizationRequest {
   windowMinutes: number;
@@ -114,11 +171,10 @@ export interface AlarmRationalizationResponse {
   title: string;
   totalEvents: number;
   windowMinutes: number;
+  clusters?: AlarmCluster[];
   conclusion: string;
-  rootCauses?: { tagId: string; reason: string }[];
-  cascades?: { tagId: string; triggeredBy: string }[];
-  severityScore?: number;
-  recommendations?: string[];
+  engine: string;
+  generatedAt: string;
 }
 
 export const alarmRationalization = (body: AlarmRationalizationRequest) =>

@@ -194,6 +194,115 @@ public sealed class AiAnomalyDetector
     }
 
     /// <summary>
+    /// Analyze a tag's recent history (last <paramref name="limit"/> points) with
+    /// classic mean/standard-deviation Z-Score. Flags every point whose |Z| exceeds
+    /// the anomaly threshold. Powers the AI Ops anomaly chart (Phase 4).
+    /// </summary>
+    public async Task<AnomalyAnalysis> AnalyzeHistoryAsync(
+        string tagId, int limit = 100, CancellationToken ct = default)
+    {
+        const double anomalyZ = 3.0;
+        const double warningZ = 2.0;
+
+        var raw = new List<(DateTimeOffset ts, double value)>();
+        try
+        {
+            using var conn = _db.CreateConnection();
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT Timestamp, Value FROM SensorData
+                WHERE TagId = @TagId
+                ORDER BY Timestamp DESC
+                LIMIT @Limit
+                """;
+            cmd.Parameters.AddWithValue("@TagId", tagId);
+            cmd.Parameters.AddWithValue("@Limit", Math.Clamp(limit, 10, 1000));
+
+            using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                if (reader.IsDBNull(1)) continue;
+                var value = reader.GetDouble(1);
+                var ts = reader.IsDBNull(0)
+                    ? DateTimeOffset.UtcNow
+                    : (DateTimeOffset.TryParse(reader.GetString(0), out var parsed) ? parsed : DateTimeOffset.UtcNow);
+                raw.Add((ts, value));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Anomaly history load failed for tag {TagId}.", tagId);
+        }
+
+        // Chronological order (query was DESC).
+        raw.Reverse();
+
+        var analysis = new AnomalyAnalysis
+        {
+            TagId = tagId,
+            SampleCount = raw.Count,
+            ThresholdZ = anomalyZ,
+        };
+
+        if (raw.Count < 2)
+        {
+            analysis.Explanation = raw.Count == 0
+                ? $"No historical telemetry found for '{tagId}'. Anomaly analysis needs stored samples."
+                : $"Only {raw.Count} sample stored for '{tagId}' — not enough to compute a distribution.";
+            return analysis;
+        }
+
+        var values = raw.Select(r => r.value).ToArray();
+        var mean = values.Average();
+        var variance = values.Sum(v => (v - mean) * (v - mean)) / (values.Length - 1);
+        var stdDev = Math.Sqrt(variance);
+
+        analysis.Mean = Math.Round(mean, 4);
+        analysis.StdDev = Math.Round(stdDev, 4);
+        analysis.Min = values.Min();
+        analysis.Max = values.Max();
+
+        foreach (var (ts, value) in raw)
+        {
+            var z = stdDev > 1e-9 ? (value - mean) / stdDev : 0.0;
+            var absZ = Math.Abs(z);
+            var isAnomaly = absZ >= anomalyZ;
+            var isWarning = !isAnomaly && absZ >= warningZ;
+            if (isAnomaly) analysis.AnomalyCount++;
+            else if (isWarning) analysis.WarningCount++;
+
+            analysis.Points.Add(new AnomalyPoint
+            {
+                Timestamp = ts.ToString("O"),
+                Value = value,
+                ZScore = Math.Round(z, 3),
+                IsAnomaly = isAnomaly,
+                IsWarning = isWarning,
+            });
+        }
+
+        analysis.Explanation = BuildHeuristicExplanation(analysis);
+        return analysis;
+    }
+
+    private static string BuildHeuristicExplanation(AnomalyAnalysis a)
+    {
+        if (a.StdDev < 1e-9)
+            return $"'{a.TagId}' held a constant value of {a.Mean} across {a.SampleCount} samples — no variation, no anomalies.";
+
+        if (a.AnomalyCount == 0 && a.WarningCount == 0)
+            return $"Across {a.SampleCount} samples, '{a.TagId}' stayed within ±3σ of its mean ({a.Mean}, σ={a.StdDev}). " +
+                   $"The signal is statistically stable — no anomalies detected.";
+
+        var worst = a.Points.OrderByDescending(p => Math.Abs(p.ZScore)).First();
+        return $"Detected {a.AnomalyCount} anomaly(ies) and {a.WarningCount} warning(s) in {a.SampleCount} samples of '{a.TagId}'. " +
+               $"Mean={a.Mean}, σ={a.StdDev}, range [{a.Min}, {a.Max}]. " +
+               $"The most extreme reading was {worst.Value} (Z={worst.ZScore:0.0}), deviating far beyond the expected band — " +
+               $"a likely sensor fault or genuine process excursion warranting inspection.";
+    }
+
+    /// <summary>
     /// Warm all windows from the database using the last N tags that have data.
     /// Called once on startup.
     /// </summary>
@@ -410,6 +519,39 @@ public sealed class WindowStats
 
     /// <summary>Coefficient of variation (std / mean) — measure of relative dispersion.</summary>
     public double Cv => Math.Abs(Mean) > 1e-9 ? StdDev / Math.Abs(Mean) : 0;
+}
+
+/// <summary>Full history anomaly analysis for a tag (Phase 4 — AI Ops chart).</summary>
+public sealed class AnomalyAnalysis
+{
+    public string TagId { get; set; } = string.Empty;
+    public int SampleCount { get; set; }
+    public double Mean { get; set; }
+    public double StdDev { get; set; }
+    public double Min { get; set; }
+    public double Max { get; set; }
+
+    /// <summary>|Z| threshold used to flag anomalies (3.0).</summary>
+    public double ThresholdZ { get; set; }
+    public int AnomalyCount { get; set; }
+    public int WarningCount { get; set; }
+    public List<AnomalyPoint> Points { get; set; } = new();
+
+    /// <summary>AI/heuristic narrative summarizing the deviation.</summary>
+    public string Explanation { get; set; } = string.Empty;
+
+    /// <summary>Engine that produced the explanation: "deepseek" | "heuristic".</summary>
+    public string Engine { get; set; } = "heuristic";
+}
+
+/// <summary>One analyzed telemetry point with its standard Z-Score.</summary>
+public sealed class AnomalyPoint
+{
+    public string Timestamp { get; set; } = string.Empty;
+    public double Value { get; set; }
+    public double ZScore { get; set; }
+    public bool IsAnomaly { get; set; }
+    public bool IsWarning { get; set; }
 }
 
 /// <summary>

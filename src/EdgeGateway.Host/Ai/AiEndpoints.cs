@@ -17,6 +17,7 @@ public static class AiEndpoints
         // Phase 5 — AI Operations
         ai.MapPost("/anomaly/score", ScoreAnomaly);
         ai.MapGet("/anomaly/stats/{tagId}", GetAnomalyStats);
+        ai.MapPost("/anomaly/analyze", AnalyzeAnomaly);
         ai.MapPost("/query", NaturalLanguageQuery);
         ai.MapPost("/alarm-rationalization", AlarmRationalization);
     }
@@ -110,6 +111,50 @@ public static class AiEndpoints
         return Results.Ok(stats);
     }
 
+    /// <summary>
+    /// Analyze a tag's recent history for anomalies (mean/σ Z-Score) and return the
+    /// scored series plus an AI/heuristic explanation.
+    /// POST /api/ai/anomaly/analyze
+    /// </summary>
+    private static async Task<IResult> AnalyzeAnomaly(
+        AiAnomalyDetector detector,
+        DeepSeekClient deepSeek,
+        AnomalyAnalyzeRequest request,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.TagId))
+            return Results.BadRequest(new ErrorResponse { Error = "TagId is required." });
+
+        var analysis = await detector.AnalyzeHistoryAsync(request.TagId, request.Limit ?? 100, ct);
+
+        // Best-effort LLM narrative; the deterministic heuristic remains the fallback.
+        if (deepSeek.IsConfigured && analysis.SampleCount >= 2)
+        {
+            try
+            {
+                const string sys =
+                    "You are an industrial reliability analyst. In 2-3 concise sentences, explain the " +
+                    "statistical anomaly finding for a plant operator. Be specific and actionable. Plain text, no markdown.";
+                var user =
+                    $"Tag '{analysis.TagId}': {analysis.SampleCount} samples, mean={analysis.Mean}, " +
+                    $"stdDev={analysis.StdDev}, range [{analysis.Min}, {analysis.Max}], " +
+                    $"{analysis.AnomalyCount} anomalies and {analysis.WarningCount} warnings flagged (|Z|>=3 = anomaly).";
+                var llm = await deepSeek.SummarizeAsync(sys, user, ct);
+                if (llm.Success && !string.IsNullOrWhiteSpace(llm.Content))
+                {
+                    analysis.Explanation = llm.Content.Trim();
+                    analysis.Engine = "deepseek";
+                }
+            }
+            catch
+            {
+                // Keep the heuristic explanation on any LLM failure.
+            }
+        }
+
+        return Results.Ok(analysis);
+    }
+
     // ──────────────────────────────────────────
     // Phase 5.2 — Natural Language Tag Query
     // ──────────────────────────────────────────
@@ -178,4 +223,11 @@ public sealed class NaturalLanguageQueryRequest
 public sealed class AlarmRationalizationRequest
 {
     public int WindowMinutes { get; set; } = 15;
+}
+
+/// <summary>Request for tag history anomaly analysis.</summary>
+public sealed class AnomalyAnalyzeRequest
+{
+    public string TagId { get; set; } = string.Empty;
+    public int? Limit { get; set; }
 }
