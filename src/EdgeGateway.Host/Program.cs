@@ -258,6 +258,9 @@ try
     // --- Alarm motoru (SignalR broadcast destekli) ---
     builder.Services.AddSingleton<IAlarmEngine, AlarmEngine>();
 
+    // --- Kullanıcı hesapları (RBAC) ---
+    builder.Services.AddSingleton<IUserRepository, SqliteUserRepository>();
+
     // --- SCADA/HMI katmanı: düzenler, alarm kuralları/olayları, SMTP, geçmiş ---
     builder.Services.AddSingleton<IScadaLayoutRepository, SqliteScadaLayoutRepository>();
     builder.Services.AddSingleton<IScadaAlarmRepository, SqliteScadaAlarmRepository>();
@@ -486,6 +489,7 @@ try
     app.MapScadaApi();
     app.MapAiApi();
     app.MapBackupEndpoints();
+    app.MapUserAdminApi();
 
     // --- Prometheus metrik endpoint'i ---
     app.MapMetricsEndpoints();
@@ -532,6 +536,32 @@ try
     {
         var migrator = scope.ServiceProvider.GetRequiredService<SqliteMigrator>();
         await migrator.MigrateAsync();
+
+        // --- Varsayılan yönetici hesabını tohumla (users tablosu boşsa) ---
+        // Kimlik bilgileri Jwt:Username / Jwt:Password'dan alınır (yoksa
+        // admin / edgegateway — mevcut legacy varsayılanıyla aynı). İlk girişte
+        // parolayı /settings/users üzerinden değiştirin.
+        var userRepo = scope.ServiceProvider.GetRequiredService<IUserRepository>();
+        if (await userRepo.CountAsync() == 0)
+        {
+            static string Or(string? v, string f) => string.IsNullOrWhiteSpace(v) ? f : v;
+            var seedUser = Or(builder.Configuration["Jwt:Username"], "admin");
+            var seedPass = Or(builder.Configuration["Jwt:Password"], "edgegateway");
+
+            await userRepo.CreateAsync(new EdgeGateway.Core.Models.UserAccount
+            {
+                Username = seedUser,
+                PasswordHash = EdgeGateway.Core.Security.PasswordHasher.Hash(seedPass),
+                FullName = "Administrator",
+                Role = "admin",
+                Enabled = true,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+
+            Log.Warning(
+                "Varsayılan yönetici hesabı '{User}' oluşturuldu. GÜVENLİK: İlk girişten " +
+                "sonra parolayı Ayarlar → Kullanıcılar üzerinden değiştirin.", seedUser);
+        }
     }
 
     Log.Information("EdgeGateway başarıyla başlatıldı.");

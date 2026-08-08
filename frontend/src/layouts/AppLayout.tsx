@@ -4,7 +4,10 @@
 
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import AlarmBanner from "@/components/AlarmBanner";
+import ThemeToggle from "@/components/ThemeToggle";
+import { useAuth, roleBadge, type RbacRole } from "@/auth/AuthContext";
 import {
   useTelemetryBridge,
   useTelemetryConnected,
@@ -27,28 +30,47 @@ import {
   Loader2,
   Radio,
   Brain,
+  LogOut,
+  UserCircle,
 } from "lucide-react";
 
-const navigation = [
-  { to: "/app", label: "Dashboard", icon: Gauge, end: true },
-  { to: "/app/tags", label: "Tags", icon: Tags },
-  { to: "/app/adapters", label: "Adapters", icon: Cable },
-  { to: "/app/live", label: "Live", icon: Radio },
-  { to: "/app/scada/designer", label: "SCADA Design", icon: LayoutDashboard },
-  { to: "/app/scada/runtime", label: "SCADA Runtime", icon: MonitorPlay },
-  { to: "/app/dashboard/designer", label: "Exec Design", icon: LayoutTemplate },
-  { to: "/app/dashboard/runtime", label: "Exec Runtime", icon: Presentation },
-  { to: "/app/alarms", label: "Alarms", icon: Bell },
-  { to: "/app/ai", label: "AI Ops", icon: Brain },
-  { to: "/app/settings", label: "Settings", icon: Settings },
+// Her bağlantı, görünürlük için gereken minimum rolü taşır (SCADA RBAC matrisi).
+const navigation: {
+  to: string;
+  label: string;
+  icon: typeof Gauge;
+  end?: boolean;
+  minRole: RbacRole;
+}[] = [
+  { to: "/app", label: "Dashboard", icon: Gauge, end: true, minRole: "viewer" },
+  { to: "/app/tags", label: "Tags", icon: Tags, minRole: "supervisor" },
+  { to: "/app/adapters", label: "Adapters", icon: Cable, minRole: "supervisor" },
+  { to: "/app/live", label: "Live", icon: Radio, minRole: "viewer" },
+  { to: "/app/scada/designer", label: "SCADA Design", icon: LayoutDashboard, minRole: "admin" },
+  { to: "/app/scada/runtime", label: "SCADA Runtime", icon: MonitorPlay, minRole: "viewer" },
+  { to: "/app/dashboard/designer", label: "Exec Design", icon: LayoutTemplate, minRole: "admin" },
+  { to: "/app/dashboard/runtime", label: "Exec Runtime", icon: Presentation, minRole: "viewer" },
+  { to: "/app/alarms", label: "Alarms", icon: Bell, minRole: "viewer" },
+  { to: "/app/ai", label: "AI Ops", icon: Brain, minRole: "supervisor" },
+  { to: "/app/settings", label: "Settings", icon: Settings, minRole: "supervisor" },
 ];
 
 export default function AppLayout() {
   const [collapsed, setCollapsed] = useState(false);
+  const { user, logout, hasRole } = useAuth();
+  const navigate = useNavigate();
+
+  // Sidebar bağlantılarını aktif kullanıcının rolüne göre filtrele.
+  const visibleNav = navigation.filter((n) => hasRole(n.minRole));
   // Uygulama genelinde TEK SignalR bağlantısı: telemetri + alarm olayları.
   useTelemetryBridge();
   const connected = useTelemetryConnected();
   const reconnecting = false;
+
+  const handleLogout = () => {
+    logout();
+    navigate("/login", { replace: true });
+  };
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
@@ -76,7 +98,7 @@ export default function AppLayout() {
 
         {/* Nav items */}
         <nav className="flex-1 py-3 space-y-0.5 px-2">
-          {navigation.map(({ to, label, icon: Icon, end }) => (
+          {visibleNav.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
@@ -95,25 +117,28 @@ export default function AppLayout() {
           ))}
         </nav>
 
-        {/* Connection status */}
-        <div className="px-3 py-3 border-t border-gray-800 text-xs text-gray-500">
-          <div className="flex items-center gap-2">
-            {connected ? (
-              <Wifi size={14} className="text-industrial-500" />
-            ) : reconnecting ? (
-              <Loader2 size={14} className="animate-spin text-yellow-400" />
-            ) : (
-              <WifiOff size={14} className="text-red-400" />
-            )}
-            {!collapsed && (
-              <span>
-                {connected
-                  ? "Live Connected"
-                  : reconnecting
-                    ? "Reconnecting..."
-                    : "Disconnected"}
-              </span>
-            )}
+        {/* Footer: theme toggle + connection status */}
+        <div className="px-2 py-2 border-t border-gray-800 space-y-1">
+          <ThemeToggle collapsed={collapsed} />
+          <div className="px-1 pt-1 text-xs text-gray-500">
+            <div className="flex items-center gap-2">
+              {connected ? (
+                <Wifi size={14} className="text-industrial-500" />
+              ) : reconnecting ? (
+                <Loader2 size={14} className="animate-spin text-yellow-400" />
+              ) : (
+                <WifiOff size={14} className="text-red-400" />
+              )}
+              {!collapsed && (
+                <span>
+                  {connected
+                    ? "Live Connected"
+                    : reconnecting
+                      ? "Reconnecting..."
+                      : "Disconnected"}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </aside>
@@ -128,6 +153,35 @@ export default function AppLayout() {
               Technical Panel
             </span>
           </div>
+
+          {/* User badge + role + logout */}
+          {user && (
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
+                <UserCircle size={20} className="text-gray-400" />
+                <div className="leading-tight text-right">
+                  <div className="text-xs font-medium text-gray-200">
+                    {user.fullName}
+                  </div>
+                  <div className="text-[10px] text-gray-500 font-mono">
+                    @{user.username}
+                  </div>
+                </div>
+                <span
+                  className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-medium border ${roleBadge(user.role).className}`}
+                >
+                  {roleBadge(user.role).label}
+                </span>
+              </div>
+              <button
+                onClick={handleLogout}
+                title="Logout"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs text-gray-400 hover:text-white hover:bg-gray-800 border border-gray-700"
+              >
+                <LogOut size={14} /> Logout
+              </button>
+            </div>
+          )}
         </header>
 
         {/* Page content */}

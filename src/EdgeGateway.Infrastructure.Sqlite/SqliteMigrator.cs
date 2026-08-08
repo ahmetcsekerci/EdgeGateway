@@ -195,6 +195,21 @@ public sealed class SqliteMigrator
 
         CREATE INDEX IF NOT EXISTS IX_kiosk_configs_default
             ON kiosk_configs (layout_type, is_default);
+
+        -- Kullanıcı hesapları (RBAC). password_hash: PBKDF2 biçimi
+        -- "pbkdf2$<iter>$<saltB64>$<hashB64>". role: admin|supervisor|operator|viewer.
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            full_name TEXT NOT NULL DEFAULT '',
+            role TEXT NOT NULL DEFAULT 'viewer',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            last_login TEXT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS IX_users_username ON users (username);
         """;
 
 

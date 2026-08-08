@@ -100,7 +100,11 @@ export function useTelemetryBridge(): void {
         : "/hubs/edge";
 
     const conn = new HubConnectionBuilder()
-      .withUrl(hubUrl)
+      // JWT'yi SignalR bağlantısına ekle (negotiate + WebSocket).
+      .withUrl(hubUrl, {
+        accessTokenFactory: () =>
+          localStorage.getItem("edgegateway_token") ?? "",
+      })
       .configureLogging(LogLevel.Error)
       .withAutomaticReconnect([0, 1000, 2000, 5000, 10000])
       .build();

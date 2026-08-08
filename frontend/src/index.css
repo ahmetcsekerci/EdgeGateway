@@ -88,6 +88,100 @@
   }
 }
 
+/* =====================================================================
+   Tema paleti — gray / slate / white ölçekleri CSS değişkenlerine bağlı.
+   Değerler "R G B" (boşluklu) biçiminde; Tailwind rgb(var(--x) / alpha).
+
+   • .dark  → normal (koyu-öncelikli) Tailwind değerleri.
+   • :root  → AÇIK mod: ölçek tersine çevrilir (50↔950, 100↔900 …) ve
+              "white" koyu bir tona döner. Böylece bg-gray-900 açık bir
+              yüzey, text-gray-200 koyu bir metin, text-white koyu başlık
+              olur — hiçbir bileşen sınıfı değişmeden.
+   ===================================================================== */
+@layer base {
+  /* ---- AÇIK MOD (kök, .dark yok) — ters ölçek ---- */
+  :root {
+    --c-white: 15 23 42;
+
+    --gray-50: 3 7 18;
+    --gray-100: 17 24 39;
+    --gray-200: 31 41 55;
+    --gray-300: 55 65 81;
+    --gray-400: 75 85 99;
+    --gray-500: 107 114 128;
+    --gray-600: 156 163 175;
+    --gray-700: 209 213 219;
+    --gray-800: 229 231 235;
+    --gray-900: 243 244 246;
+    --gray-950: 249 250 251;
+
+    --slate-50: 2 6 23;
+    --slate-100: 15 23 42;
+    --slate-200: 30 41 59;
+    --slate-300: 51 65 85;
+    --slate-400: 71 85 105;
+    --slate-500: 100 116 139;
+    --slate-600: 148 163 184;
+    --slate-700: 203 213 225;
+    --slate-800: 226 232 240;
+    --slate-900: 241 245 249;
+    --slate-950: 248 250 252;
+  }
+
+  /* ---- KOYU MOD — normal Tailwind ölçeği ---- */
+  .dark {
+    --c-white: 255 255 255;
+
+    --gray-50: 249 250 251;
+    --gray-100: 243 244 246;
+    --gray-200: 229 231 235;
+    --gray-300: 209 213 219;
+    --gray-400: 156 163 175;
+    --gray-500: 107 114 128;
+    --gray-600: 75 85 99;
+    --gray-700: 55 65 81;
+    --gray-800: 31 41 55;
+    --gray-900: 17 24 39;
+    --gray-950: 3 7 18;
+
+    --slate-50: 248 250 252;
+    --slate-100: 241 245 249;
+    --slate-200: 226 232 240;
+    --slate-300: 203 213 225;
+    --slate-400: 148 163 184;
+    --slate-500: 100 116 139;
+    --slate-600: 71 85 105;
+    --slate-700: 51 65 85;
+    --slate-800: 30 41 59;
+    --slate-900: 15 23 42;
+    --slate-950: 2 6 23;
+  }
+}
+
+/* Açık modda doygun/koyu renkli DÜZ butonlarda metni beyaz tut
+   (text-white açık modda koyuya döner; kırmızı/mavi/gradient zeminlerde
+   kontrast bozulmasın). Açık-yeşil "industrial" butonlar hariç — orada
+   koyu metin zaten yüksek kontrastlıdır. */
+:root:not(.dark) .text-white[class*="bg-red-"],
+:root:not(.dark) .text-white[class*="bg-rose-"],
+:root:not(.dark) .text-white[class*="bg-blue-"],
+:root:not(.dark) .text-white[class*="bg-sky-"],
+:root:not(.dark) .text-white[class*="bg-indigo-"],
+:root:not(.dark) .text-white[class*="bg-violet-"],
+:root:not(.dark) .text-white[class*="bg-purple-"],
+:root:not(.dark) .text-white[class*="bg-cyan-6"],
+:root:not(.dark) .text-white[class*="bg-cyan-7"],
+:root:not(.dark) .text-white[class*="bg-teal-6"],
+:root:not(.dark) .text-white[class*="bg-teal-7"],
+:root:not(.dark) .text-white[class*="bg-emerald-6"],
+:root:not(.dark) .text-white[class*="bg-emerald-7"],
+:root:not(.dark) .text-white[class*="bg-green-6"],
+:root:not(.dark) .text-white[class*="bg-green-7"],
+:root:not(.dark) .text-white[class*="bg-edge-"],
+:root:not(.dark) .text-white[class*="bg-gradient"] {
+  color: #fff;
+}
+
 /* Industrial IIoT specific utilities */
 @layer components {
   .status-indicator {

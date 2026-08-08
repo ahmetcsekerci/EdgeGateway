@@ -249,6 +249,25 @@ export function getTrend(
   return req<TrendResponse>(`/history/trend?${params.toString()}`);
 }
 
+/**
+ * Tek bir etiketin altörneklenmiş geçmiş serisi (Tag Detay görünümü trend grafiği).
+ * Backend: GET /api/history?tagId=&from=&to=&maxPoints=
+ */
+export function getTagHistory(
+  tagId: string,
+  fromIso: string,
+  toIso: string,
+  maxPoints = 1000,
+): Promise<TrendSeries> {
+  const params = new URLSearchParams({
+    tagId,
+    from: fromIso,
+    to: toIso,
+    maxPoints: String(maxPoints),
+  });
+  return req<TrendSeries>(`/history?${params.toString()}`);
+}
+
 // =====================================================
 // Kontrol (yazma) — Select-Before-Operate
 // =====================================================

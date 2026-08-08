@@ -1,0 +1,20 @@
+namespace EdgeGateway.Core.Models;
+
+/// <summary>
+/// Bir kullanıcı hesabı (RBAC). <see cref="PasswordHash"/> yalnızca depoda
+/// tutulur; API yanıtlarında ASLA döndürülmez.
+/// </summary>
+public sealed class UserAccount
+{
+    public long Id { get; set; }
+    public string Username { get; set; } = string.Empty;
+    public string PasswordHash { get; set; } = string.Empty;
+    public string FullName { get; set; } = string.Empty;
+
+    /// <summary>admin | supervisor | operator | viewer.</summary>
+    public string Role { get; set; } = "viewer";
+
+    public bool Enabled { get; set; } = true;
+    public DateTimeOffset? LastLogin { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}

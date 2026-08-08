@@ -35,6 +35,7 @@ public static class ApiEndpoints
         tags.MapPost("/", AddTag);
         tags.MapPut("/{id:long}", UpdateTag);
         tags.MapDelete("/{id:long}", DeleteTag);
+        tags.MapPost("/bulk-delete", BulkDeleteTags);
         tags.MapPost("/import", ImportTags);
         tags.MapGet("/export/excel", ExportTagsToExcel);
         tags.MapGet("/template/excel", GetExcelTemplate);
@@ -197,6 +198,39 @@ public static class ApiEndpoints
         await calculated.ReloadAsync(ct);
         await synchronizer.SynchronizeAsync(ct);
         return Results.NoContent();
+    }
+
+    /// <summary>
+    /// POST /api/tags/bulk-delete — { "ids": [1, 2, 3] }
+    /// Birden fazla etiketi tek istekte siler. Hesaplanan etiket önbelleği ve
+    /// adaptör eşlemeleri, tüm silmeler bittikten SONRA yalnızca bir kez tazelenir.
+    /// </summary>
+    private static async Task<IResult> BulkDeleteTags(
+        ITagRepository repo,
+        EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
+        AdapterTagSynchronizer synchronizer,
+        BulkDeleteTagsRequest request,
+        CancellationToken ct)
+    {
+        if (request.Ids is null || request.Ids.Count == 0)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "En az bir etiket kimliği gönderilmelidir." });
+        }
+
+        var deleted = 0;
+        foreach (var id in request.Ids.Distinct())
+        {
+            if (await repo.DeleteAsync(id, ct))
+            {
+                deleted++;
+            }
+        }
+
+        // Toplu silme sonrası önbellek/eşlemeleri tek seferde tazele.
+        await calculated.ReloadAsync(ct);
+        await synchronizer.SynchronizeAsync(ct);
+
+        return Results.Ok(new BulkDeleteResponse { Deleted = deleted, Requested = request.Ids.Count });
     }
 
     private static async Task<IResult> ImportTags(ITagRepository repo, ImportTagsRequest request, CancellationToken ct)
@@ -711,7 +745,11 @@ public static class ApiEndpoints
 
     // --------------------------------------------------------------- Auth
 
-    private static IResult Login(IConfiguration configuration, LoginRequest request)
+    private static async Task<IResult> Login(
+        IConfiguration configuration,
+        IUserRepository users,
+        LoginRequest request,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Username) ||
             string.IsNullOrWhiteSpace(request.Password))
@@ -727,41 +765,57 @@ public static class ApiEndpoints
         var issuer = Or(jwtSection["Issuer"], "EdgeGateway");
         var audience = Or(jwtSection["Audience"], "EdgeGatewayApi");
 
-        // --- RBAC: Multi-user lookup from Auth:Users config section ---
-        // Falls back to legacy Jwt:Username / Jwt:Password if Auth:Users is not configured.
         string? authenticatedRole = null;
         string? authenticatedDisplayName = null;
+        long? dbUserId = null;
 
-        var authSection = configuration.GetSection("Auth:Users");
-        var userList = authSection.GetChildren();
-        var userListHasEntries = false;
-
-        foreach (var userEntry in userList)
+        // --- Öncelik: veritabanı kullanıcı tablosu (UI'dan yönetilir) ---
+        var dbUser = await users.GetByUsernameAsync(request.Username, ct);
+        if (dbUser is not null)
         {
-            userListHasEntries = true;
-            var cfgUser = userEntry["Username"];
-            var cfgPass = userEntry["Password"];
-
-            if (string.Equals(request.Username, cfgUser, StringComparison.Ordinal) &&
-                string.Equals(request.Password, cfgPass, StringComparison.Ordinal))
+            if (!dbUser.Enabled)
             {
-                authenticatedRole = Or(userEntry["Role"], "viewer");
-                authenticatedDisplayName = userEntry["DisplayName"];
-                break;
+                return Results.Json(
+                    new ErrorResponse { Error = "Hesap devre dışı bırakılmış." }, statusCode: 403);
             }
-        }
-
-        // Legacy single-user fallback
-        if (!userListHasEntries)
-        {
-            var legacyUser = Or(jwtSection["Username"], "admin");
-            var legacyPass = Or(jwtSection["Password"], "edgegateway");
-
-            if (string.Equals(request.Username, legacyUser, StringComparison.Ordinal) &&
-                string.Equals(request.Password, legacyPass, StringComparison.Ordinal))
+            if (!EdgeGateway.Core.Security.PasswordHasher.Verify(request.Password, dbUser.PasswordHash))
             {
-                authenticatedRole = "admin";
-                authenticatedDisplayName = "Administrator";
+                return Results.Unauthorized();
+            }
+            authenticatedRole = dbUser.Role;
+            authenticatedDisplayName =
+                string.IsNullOrWhiteSpace(dbUser.FullName) ? dbUser.Username : dbUser.FullName;
+            dbUserId = dbUser.Id;
+        }
+        else
+        {
+            // --- Geri dönüş: yapılandırma tabanlı kullanıcılar (bootstrap dayanıklılığı) ---
+            // Auth:Users, yoksa legacy Jwt:Username / Jwt:Password.
+            var userList = configuration.GetSection("Auth:Users").GetChildren();
+            var userListHasEntries = false;
+
+            foreach (var userEntry in userList)
+            {
+                userListHasEntries = true;
+                if (string.Equals(request.Username, userEntry["Username"], StringComparison.Ordinal) &&
+                    string.Equals(request.Password, userEntry["Password"], StringComparison.Ordinal))
+                {
+                    authenticatedRole = Or(userEntry["Role"], "viewer");
+                    authenticatedDisplayName = userEntry["DisplayName"];
+                    break;
+                }
+            }
+
+            if (!userListHasEntries)
+            {
+                var legacyUser = Or(jwtSection["Username"], "admin");
+                var legacyPass = Or(jwtSection["Password"], "edgegateway");
+                if (string.Equals(request.Username, legacyUser, StringComparison.Ordinal) &&
+                    string.Equals(request.Password, legacyPass, StringComparison.Ordinal))
+                {
+                    authenticatedRole = "admin";
+                    authenticatedDisplayName = "Administrator";
+                }
             }
         }
 
@@ -804,6 +858,12 @@ public static class ApiEndpoints
         var tokenHandler = new JwtSecurityTokenHandler();
         var token = tokenHandler.CreateToken(tokenDescriptor);
         var tokenString = tokenHandler.WriteToken(token);
+
+        // Son giriş zaman damgasını güncelle (yalnızca DB kullanıcıları için).
+        if (dbUserId is { } uid)
+        {
+            await users.TouchLastLoginAsync(uid, DateTimeOffset.UtcNow, ct);
+        }
 
         return Results.Ok(new LoginResponse
         {
@@ -900,6 +960,22 @@ public sealed class ExcelImportResponse
 public sealed class ImportTagsRequest
 {
     public List<TagDefinition> Tags { get; set; } = new();
+}
+
+/// <summary>Toplu etiket silme isteği — silinecek veritabanı satır kimlikleri.</summary>
+public sealed class BulkDeleteTagsRequest
+{
+    public List<long> Ids { get; set; } = new();
+}
+
+/// <summary>Toplu silme sonucu.</summary>
+public sealed class BulkDeleteResponse
+{
+    /// <summary>Gerçekten silinen satır sayısı.</summary>
+    public int Deleted { get; set; }
+
+    /// <summary>İstemcinin silinmesini istediği toplam kimlik sayısı.</summary>
+    public int Requested { get; set; }
 }
 
 public sealed class AcknowledgeRequest

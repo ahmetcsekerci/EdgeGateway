@@ -21,6 +21,8 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(List<TagDefinition>))]
 [JsonSerializable(typeof(ImportTagsRequest))]
 [JsonSerializable(typeof(ImportResultResponse))]
+[JsonSerializable(typeof(BulkDeleteTagsRequest))]
+[JsonSerializable(typeof(BulkDeleteResponse))]
 
 // --- Keşif ---
 [JsonSerializable(typeof(DiscoveryRequest))]
@@ -62,6 +64,14 @@ namespace EdgeGateway.Host.Api;
 // --- Kimlik doğrulama ---
 [JsonSerializable(typeof(LoginRequest))]
 [JsonSerializable(typeof(LoginResponse))]
+
+// --- Kullanıcı yönetimi ---
+[JsonSerializable(typeof(UserDto))]
+[JsonSerializable(typeof(List<UserDto>))]
+[JsonSerializable(typeof(CreateUserRequest))]
+[JsonSerializable(typeof(UpdateUserRequest))]
+[JsonSerializable(typeof(ResetPasswordRequest))]
+[JsonSerializable(typeof(MessageResponse))]
 
 // --- Yedekleme / geri yükleme ---
 [JsonSerializable(typeof(RestoreRequest))]

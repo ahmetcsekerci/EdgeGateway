@@ -60,14 +60,13 @@ public sealed class JwtAuthMiddleware
     /// belirler. Prefix eşleşmesiyle çözülemeyen granüler kurallar burada tanımlanır:
     ///
     ///   POST   /api/tags/{id}/write        → en az Operator (denetimli kontrol yazma)
-    ///   POST   /api/layouts                → en az Admin    (SCADA düzen düzenleme)
-    ///   PUT    /api/layouts/{id}           → en az Admin
-    ///   POST   /api/layouts/{id}/default   → en az Admin
-    ///   DELETE /api/layouts/{id}           → en az Admin
-    ///   PUT|POST|DELETE /api/config[...]   → en az Supervisor (sistem yapılandırması)
+    ///   POST|PUT|DELETE /api/tags[...]     → en az Supervisor (etiket yönetimi/tarama)
+    ///   POST|PUT|DELETE /api/layouts[...]  → en az Admin      (SCADA düzen düzenleme)
+    ///   POST|PUT|DELETE /api/config[...]   → en az Supervisor (sistem yapılandırması)
+    ///   *      /api/admin/users[...]       → yalnızca Admin   (kullanıcı yönetimi)
     ///
-    /// GET istekleri (düzen/kiosk görüntüleme) kısıtlanmaz — Viewer rolü ve anonim
-    /// kiosk görüntüleme çalışmaya devam eder.
+    /// GET istekleri (etiket/düzen/kiosk görüntüleme) kısıtlanmaz — Viewer rolü ve
+    /// anonim kiosk görüntüleme çalışmaya devam eder.
     /// </summary>
     private static RbacRoleLevel? RequiredRoleFor(HttpContext context)
     {
@@ -87,14 +86,23 @@ public sealed class JwtAuthMiddleware
             || HttpMethods.IsDelete(method)
             || HttpMethods.IsPatch(method);
 
-        // --- Kontrol yazma: POST /api/tags/{id:long}/write → Operator ---
-        if (HttpMethods.IsPost(method)
-            && segments.Length == 4
-            && resource.Equals("tags", StringComparison.OrdinalIgnoreCase)
-            && segments[3].Equals("write", StringComparison.OrdinalIgnoreCase)
-            && long.TryParse(segments[2], out _))
+        if (resource.Equals("tags", StringComparison.OrdinalIgnoreCase))
         {
-            return RbacRoleLevel.Operator;
+            // --- Denetimli kontrol yazma: POST /api/tags/{id:long}/write → Operator ---
+            if (HttpMethods.IsPost(method)
+                && segments.Length == 4
+                && segments[3].Equals("write", StringComparison.OrdinalIgnoreCase)
+                && long.TryParse(segments[2], out _))
+            {
+                return RbacRoleLevel.Operator;
+            }
+
+            // --- Etiket yönetimi (ekle/güncelle/sil/toplu-sil/içe-aktar/tara/ifade)
+            //     değiştiren tüm yöntemler → Supervisor. GET (görüntüleme) serbest. ---
+            if (isMutation)
+            {
+                return RbacRoleLevel.Supervisor;
+            }
         }
 
         // --- SCADA düzen düzenleme: /api/layouts değiştiren tüm yöntemler → Admin ---
@@ -107,6 +115,15 @@ public sealed class JwtAuthMiddleware
         if (isMutation && resource.Equals("config", StringComparison.OrdinalIgnoreCase))
         {
             return RbacRoleLevel.Supervisor;
+        }
+
+        // --- Kullanıcı yönetimi: /api/admin/users → tüm yöntemler yalnızca Admin ---
+        // (Supervisor 'Ayarlar'ı görür ancak Kullanıcı Yönetimini GÖREMEZ.)
+        if (segments.Length >= 3
+            && resource.Equals("admin", StringComparison.OrdinalIgnoreCase)
+            && segments[2].Equals("users", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Admin;
         }
 
         return null;
