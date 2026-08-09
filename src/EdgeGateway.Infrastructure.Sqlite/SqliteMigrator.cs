@@ -226,6 +226,10 @@ public sealed class SqliteMigrator
             full_name TEXT NOT NULL DEFAULT '',
             role TEXT NOT NULL DEFAULT 'viewer',
             enabled INTEGER NOT NULL DEFAULT 1,
+            email TEXT NOT NULL DEFAULT '',
+            phone TEXT NULL,
+            manager_id INTEGER NULL,
+            receive_alarm_emails INTEGER NOT NULL DEFAULT 1,
             last_login TEXT NULL,
             created_at TEXT NOT NULL
         );
@@ -330,6 +334,19 @@ public sealed class SqliteMigrator
         ("smtp_settings", "allow_self_signed", "INTEGER NOT NULL DEFAULT 0"),
         ("smtp_settings", "require_auth", "INTEGER NOT NULL DEFAULT 1"),
         ("smtp_settings", "timeout_seconds", "INTEGER NOT NULL DEFAULT 10"),
+
+        // --- ISA-18.2: Alarm titreşim bastırma & yaşam döngüsü izleme ---
+        ("alarm_events", "last_occurrence_time", "TEXT NULL"),
+        ("alarm_events", "occurrence_count", "INTEGER NOT NULL DEFAULT 1"),
+
+        // --- ISA-18.2: İş emri kural düzeyinde tekilleştirme ---
+        ("work_orders", "alarm_rule_id", "TEXT NULL"),
+
+        // --- Genişletilmiş kullanıcı profili: iletişim, yönetici hiyerarşisi, bildirim tercihi ---
+        ("users", "email", "TEXT NOT NULL DEFAULT ''"),
+        ("users", "phone", "TEXT NULL"),
+        ("users", "manager_id", "INTEGER NULL"),
+        ("users", "receive_alarm_emails", "INTEGER NOT NULL DEFAULT 1"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>

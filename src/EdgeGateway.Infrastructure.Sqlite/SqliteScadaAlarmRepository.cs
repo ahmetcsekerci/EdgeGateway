@@ -19,7 +19,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
     private const string EventColumns =
         "id, rule_id, tag_id, rule_name, severity, alarm_type, state, " +
         "value_at_trigger, threshold_value, triggered_at, cleared_at, " +
-        "acknowledged_at, acknowledged_by, shelved_until, shelved_by, shelved_reason";
+        "acknowledged_at, acknowledged_by, shelved_until, shelved_by, shelved_reason, " +
+        "last_occurrence_time, occurrence_count";
 
     private readonly ISqliteConnectionFactory _db;
 
@@ -155,6 +156,14 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
     }
 
     /// <inheritdoc />
+    public Task<List<ScadaAlarmEvent>> GetAllUnacknowledgedEventsAsync(CancellationToken ct = default) =>
+        QueryEventsAsync($"""
+            SELECT {EventColumns} FROM alarm_events
+            WHERE state IN ('ActiveUnack', 'ClearedUnack')
+            ORDER BY triggered_at DESC
+            """, ct);
+
+    /// <inheritdoc />
     public async Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
     {
         using var conn = _db.CreateConnection();
@@ -164,11 +173,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             INSERT INTO alarm_events
                 (rule_id, tag_id, rule_name, severity, alarm_type, state,
                  value_at_trigger, threshold_value, triggered_at, cleared_at,
-                 acknowledged_at, acknowledged_by)
+                 acknowledged_at, acknowledged_by, last_occurrence_time, occurrence_count)
             VALUES
                 (@RuleId, @TagId, @RuleName, @Severity, @AlarmType, @State,
                  @ValueAtTrigger, @ThresholdValue, @TriggeredAt, @ClearedAt,
-                 @AcknowledgedAt, @AcknowledgedBy);
+                 @AcknowledgedAt, @AcknowledgedBy, @LastOccurrenceTime, @OccurrenceCount);
             SELECT last_insert_rowid();
             """;
         cmd.Parameters.AddWithValue("@RuleId", evt.RuleId);
@@ -183,6 +192,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.Parameters.AddWithValue("@ClearedAt", (object?)IsoOrNull(evt.ClearedAt) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@AcknowledgedAt", (object?)IsoOrNull(evt.AcknowledgedAt) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@AcknowledgedBy", (object?)evt.AcknowledgedBy ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@LastOccurrenceTime", Iso(evt.LastOccurrenceTime == default ? evt.TriggeredAt : evt.LastOccurrenceTime));
+        cmd.Parameters.AddWithValue("@OccurrenceCount", evt.OccurrenceCount);
 
         var id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
         evt.Id = id;
@@ -204,11 +215,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 INSERT INTO alarm_events
                     (rule_id, tag_id, rule_name, severity, alarm_type, state,
                      value_at_trigger, threshold_value, triggered_at, cleared_at,
-                     acknowledged_at, acknowledged_by)
+                     acknowledged_at, acknowledged_by, last_occurrence_time, occurrence_count)
                 VALUES
                     (@RuleId, @TagId, @RuleName, @Severity, @AlarmType, @State,
                      @ValueAtTrigger, @ThresholdValue, @TriggeredAt, @ClearedAt,
-                     @AcknowledgedAt, @AcknowledgedBy);
+                     @AcknowledgedAt, @AcknowledgedBy, @LastOccurrenceTime, @OccurrenceCount);
                 SELECT last_insert_rowid();
                 """;
 
@@ -224,6 +235,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             var pClearedAt = cmd.Parameters.Add("@ClearedAt", SqliteType.Text);
             var pAcknowledgedAt = cmd.Parameters.Add("@AcknowledgedAt", SqliteType.Text);
             var pAcknowledgedBy = cmd.Parameters.Add("@AcknowledgedBy", SqliteType.Text);
+            var pLastOccurrenceTime = cmd.Parameters.Add("@LastOccurrenceTime", SqliteType.Text);
+            var pOccurrenceCount = cmd.Parameters.Add("@OccurrenceCount", SqliteType.Integer);
 
             foreach (var evt in events)
             {
@@ -239,6 +252,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 pClearedAt.Value = (object?)IsoOrNull(evt.ClearedAt) ?? DBNull.Value;
                 pAcknowledgedAt.Value = (object?)IsoOrNull(evt.AcknowledgedAt) ?? DBNull.Value;
                 pAcknowledgedBy.Value = (object?)evt.AcknowledgedBy ?? DBNull.Value;
+                pLastOccurrenceTime.Value = Iso(evt.LastOccurrenceTime == default ? evt.TriggeredAt : evt.LastOccurrenceTime);
+                pOccurrenceCount.Value = evt.OccurrenceCount;
 
                 var id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
                 evt.Id = id;
@@ -273,6 +288,24 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.Parameters.AddWithValue("@AcknowledgedAt", (object?)IsoOrNull(evt.AcknowledgedAt) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@AcknowledgedBy", (object?)evt.AcknowledgedBy ?? DBNull.Value);
 
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> UpdateOccurrenceAsync(long eventId, DateTimeOffset lastOccurrenceTime, int occurrenceCount, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE alarm_events SET
+                last_occurrence_time = @LastOccurrenceTime,
+                occurrence_count = @OccurrenceCount
+            WHERE id = @Id
+            """;
+        cmd.Parameters.AddWithValue("@Id", eventId);
+        cmd.Parameters.AddWithValue("@LastOccurrenceTime", Iso(lastOccurrenceTime));
+        cmd.Parameters.AddWithValue("@OccurrenceCount", occurrenceCount);
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
     }
 
@@ -500,6 +533,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         ShelvedUntil = ParseTsOrNull(r, 13),
         ShelvedBy = r.IsDBNull(14) ? null : r.GetString(14),
         ShelvedReason = r.IsDBNull(15) ? null : r.GetString(15),
+        LastOccurrenceTime = !r.IsDBNull(16) ? ParseTs(r.GetString(16)) : ParseTs(r.GetString(9)), // Fallback to TriggeredAt
+        OccurrenceCount = r.IsDBNull(17) ? 1 : r.GetInt32(17),
     };
 
     // ==================== Shelving / Suppression ====================

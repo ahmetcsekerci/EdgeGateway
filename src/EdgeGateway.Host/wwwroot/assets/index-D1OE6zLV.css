@@ -1003,6 +1003,9 @@ video {
 .h-\[42px\] {
   height: 42px;
 }
+.h-\[calc\(100vh-3\.5rem\)\] {
+  height: calc(100vh - 3.5rem);
+}
 .h-\[calc\(100vh-8rem\)\] {
   height: calc(100vh - 8rem);
 }
@@ -1931,6 +1934,9 @@ video {
 .bg-gray-950\/60 {
   background-color: rgb(var(--gray-950) / 0.6);
 }
+.bg-gray-950\/70 {
+  background-color: rgb(var(--gray-950) / 0.7);
+}
 .bg-green-100 {
   --tw-bg-opacity: 1;
   background-color: rgb(220 252 231 / var(--tw-bg-opacity, 1));
@@ -2527,6 +2533,9 @@ video {
 .text-amber-500 {
   --tw-text-opacity: 1;
   color: rgb(245 158 11 / var(--tw-text-opacity, 1));
+}
+.text-amber-500\/80 {
+  color: rgb(245 158 11 / 0.8);
 }
 .text-blue-200\/90 {
   color: rgb(191 219 254 / 0.9);

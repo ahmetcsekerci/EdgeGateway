@@ -178,6 +178,20 @@ public sealed class ScadaAlarmEvent
     public int EscalationCount { get; set; }
 
     /// <summary>
+    /// Alarm koşulunun yeniden sağlandığı en son zaman.
+    /// Titreşimli (chattering) sinyallerde yeni olay oluşturmak yerine
+    /// bu alan güncellenir, tekrarlanan e-posta/iş emri önlenir.
+    /// </summary>
+    public DateTimeOffset LastOccurrenceTime { get; set; }
+
+    /// <summary>
+    /// Bu alarm döngüsünde koşulun kaç kez sağlandığı.
+    /// ISA-18.2 titreşim bastırma için kullanılır; yalnızca ilk tetiklemede
+    /// yan etkiler (e-posta, iş emri) üretilir.
+    /// </summary>
+    public int OccurrenceCount { get; set; } = 1;
+
+    /// <summary>
     /// Alarm rafa kaldırılmışsa biteceği UTC zaman (null = rafa kaldırılmamış).
     /// Raf süresince yeni alarm tetiklenmez ve mevcut alarm banner'da gösterilmez.
     /// </summary>

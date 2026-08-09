@@ -23,6 +23,12 @@ public sealed class WorkOrder
     /// <summary>Bu iş emrini doğuran alarm olayının kimliği (varsa).</summary>
     public string? TriggeredByAlarmId { get; set; }
 
+    /// <summary>
+    /// Bu iş emrini doğuran alarm kuralının kimliği.
+    /// ISA-18.2: Aynı kuraldan birden fazla iş emri oluşmasını engellemek için kullanılır.
+    /// </summary>
+    public string? AlarmRuleId { get; set; }
+
     /// <summary>Çözüm/onarım notları (kapanışta doldurulur).</summary>
     public string? ResolutionNotes { get; set; }
 

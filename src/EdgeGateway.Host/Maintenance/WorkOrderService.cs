@@ -133,9 +133,48 @@ public sealed class WorkOrderService
         return created;
     }
 
+    /// <summary>
+    /// Birleşik "aktif bilet" kontrolü: Verilen alarm kuralına bağlı, çözülmemiş
+    /// (<c>status NOT IN ('Resolved','Closed')</c> ⇔ Open/InProgress/PendingApproval)
+    /// bir iş emri varsa döndürür; yoksa <c>null</c>.
+    ///
+    /// Alarm değerlendirici bunu HEM yeni iş emri HEM de bildirim e-postası tetiklemeden
+    /// önce çağırır: açık bir bilet varken ikisi de bastırılır (çift bastırma).
+    /// </summary>
+    public Task<WorkOrder?> FindActiveTicketByRuleAsync(string alarmRuleId, CancellationToken ct = default) =>
+        string.IsNullOrWhiteSpace(alarmRuleId)
+            ? Task.FromResult<WorkOrder?>(null)
+            : _repo.FindActiveByRuleIdAsync(alarmRuleId, ct);
+
     /// <summary>Tetiklenen alarmdan otomatik yüksek öncelikli iş emri (system aktörü).</summary>
     public async Task<WorkOrder> CreateFromAlarmAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
     {
+        // ISA-18.2 titreşim bastırma (KATMAN 1): Bu alarm olayına bağlı hâlâ açık iş emri var mı?
+        var alarmIdStr = evt.Id.ToString();
+        var existingByAlarm = await _repo.FindActiveByAlarmIdAsync(alarmIdStr, ct);
+        if (existingByAlarm is not null)
+        {
+            _logger.LogInformation(
+                "İş emri otomatik oluşturma atlandı: Aktif bilet #{WoId} bu alarm olayına zaten bağlı " +
+                "(kural: '{RuleName}', alarm #{AlarmId}).",
+                existingByAlarm.Id, evt.RuleName, evt.Id);
+            return existingByAlarm;
+        }
+
+        // ISA-18.2 titreşim bastırma (KATMAN 2): Aynı alarm kuralına bağlı açık iş emri var mı?
+        if (!string.IsNullOrWhiteSpace(evt.RuleId))
+        {
+            var existingByRule = await _repo.FindActiveByRuleIdAsync(evt.RuleId, ct);
+            if (existingByRule is not null)
+            {
+                _logger.LogInformation(
+                    "İş emri otomatik oluşturma atlandı: Aktif bilet #{WoId} zaten '{RuleName}' " +
+                    "kuralına bağlı (alarm kuralı: {RuleId}, alarm #{AlarmId}).",
+                    existingByRule.Id, evt.RuleName, evt.RuleId, evt.Id);
+                return existingByRule;
+            }
+        }
+
         var priority = string.Equals(evt.Severity, AlarmSeverities.Critical, StringComparison.OrdinalIgnoreCase)
             ? WorkOrderPriorities.Critical
             : WorkOrderPriorities.High;
@@ -149,12 +188,13 @@ public sealed class WorkOrderService
                 $"({evt.AlarmType}, {evt.Severity}).",
             Priority = priority,
             Status = WorkOrderStatuses.Open,
-            TriggeredByAlarmId = evt.Id.ToString(),
+            TriggeredByAlarmId = alarmIdStr,
+            AlarmRuleId = evt.RuleId,
             CreatedAt = DateTimeOffset.UtcNow,
         }, ct);
 
         await LogAsync(order.Id, ActorContext.System, WorkOrderActions.Created,
-            null, WorkOrderStatuses.Open, $"Auto-created from alarm #{evt.Id}", ct);
+            null, WorkOrderStatuses.Open, $"Auto-created from alarm #{evt.Id} (rule: {evt.RuleId})", ct);
 
         // Bakım personeline (supervisor + admin) bildirim gönder.
         await NotifyRolesAsync(new[] { RbacRoleName.Supervisor, RbacRoleName.Admin },
@@ -164,8 +204,8 @@ public sealed class WorkOrderService
         await BroadcastAsync(order, "created", ActorContext.System, ct);
 
         _logger.LogInformation(
-            "İş emri otomatik oluşturuldu: {Id} ({Priority}) — alarm #{AlarmId}",
-            order.Id, order.Priority, evt.Id);
+            "İş emri otomatik oluşturuldu: {Id} ({Priority}) — alarm #{AlarmId}, kural: {RuleId}",
+            order.Id, order.Priority, evt.Id, evt.RuleId);
         return order;
     }
 

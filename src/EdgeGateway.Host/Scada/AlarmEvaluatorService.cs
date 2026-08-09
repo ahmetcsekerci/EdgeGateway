@@ -7,20 +7,31 @@ using Microsoft.AspNetCore.SignalR;
 namespace EdgeGateway.Host.Scada;
 
 /// <summary>
-/// SCADA alarm değerlendirme motoru.
+/// SCADA alarm değerlendirme motoru — ISA-18.2 uyumlu yaşam döngüsü.
 ///
 /// Veri hattındaki her etiket değeri, o etikete tanımlı etkin kurallara göre
-/// değerlendirilir. Alarm yaşam döngüsü:
+/// değerlendirilir. ISA-18.2 alarm durum makinesi:
 ///
-///   (yok) --tetik--> ActiveUnack --onay--> ActiveAck
-///      |                  |                    |
-///      |               temizlen             temizlen
-///      |                  v                    v
-///      +-------------> ClearedUnack        ClearedAck
-///                          |
-///                        onay
-///                          v
-///                      ClearedAck
+///                    ┌── tetik ──► ActiveUnack ── onay ──► ActiveAck
+///                    │                 │                       │
+///                    │              temizlen                temizlen
+///                    │                 v                       v
+///   ClearedAck ◄── onay ◄── ClearedUnack                 ClearedAck
+///       │                        │
+///       │                     tetik (titreşim)
+///       │                        v
+///       └────── güncelle ──► ActiveUnack (occurrence_count++,
+///                            yeni e-posta/iş emri YOK)
+///
+/// Kritik ISA-18.2 kuralları:
+/// 1. E-posta ve otomatik iş emri YALNIZCA ilk tetikleme kenarında
+///    (Normal / ClearedAck → ActiveUnack) üretilir.
+/// 2. Titreşim (chattering): Alarm koşulu tekrar sağlandığında mevcut
+///    olayın occurrence_count artırılır, yeni olay/iş emri/e-posta
+///    oluşturulmaz.
+/// 3. Yeniden silahlanma (re-arm): Kural ancak ClearedAck durumuna
+///    ulaştığında (operatör onayı + temizlenme) yeni bir döngü için
+///    hazır hale gelir.
 ///
 /// Ölü bant (deadband), alarmın temizlenmesi için değerin eşiği ters yönde
 /// bu kadar aşmasını şart koşar; eşik civarında salınan sinyallerde
@@ -44,7 +55,12 @@ public sealed class AlarmEvaluatorService
     /// </summary>
     private volatile Dictionary<string, List<ScadaAlarmRule>> _rulesByTag = new(StringComparer.Ordinal);
 
-    /// <summary>RuleId → açık olay kimliği. Aynı kural için mükerrer olay açılmasını önler.</summary>
+    /// <summary>
+    /// RuleId → mevcut olay kimliği. ISA-18.2: hem aktif (ActiveUnack/ActiveAck)
+    /// hem de onaylanmamış temizlenmiş (ClearedUnack) olayları içerir.
+    /// Yalnızca ClearedAck durumunda kaldırılır — böylece yeniden tetikleme
+    /// yeni olay değil occurrence güncellemesi üretir.
+    /// </summary>
     private readonly ConcurrentDictionary<string, long> _openEvents = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -92,18 +108,32 @@ public sealed class AlarmEvaluatorService
 
         _rulesByTag = byTag;
 
-        // Yeniden başlatmada açık olayları hatırla (aksi halde mükerrer olay açılır).
+        // Yeniden başlatmada TÜM onaylanmamış olayları hatırla:
+        // Aktif olaylar (ActiveUnack/ActiveAck) + onaylanmamış temizlenmiş (ClearedUnack).
+        // ClearedUnack olaylarını da yüklemezsek, yeniden tetiklemede mükerrer
+        // olay/iş emri/e-posta oluşur (ISA-18.2 ihlali).
         _openEvents.Clear();
         _triggerDebounce.Clear();
         _clearDebounce.Clear();
-        foreach (var active in await _repository.GetActiveEventsAsync(ct))
+
+        var allUnacked = await _repository.GetAllUnacknowledgedEventsAsync(ct);
+        foreach (var evt in allUnacked)
         {
-            _openEvents[active.RuleId] = active.Id;
+            // Aynı kurala ait birden fazla onaylanmamış olay varsa en yenisini tut.
+            // (Normal şartlarda tek olması beklenir; veri bütünlüğü için koruma.)
+            if (!_openEvents.ContainsKey(evt.RuleId))
+            {
+                _openEvents[evt.RuleId] = evt.Id;
+            }
         }
 
+        var activeCount = allUnacked.Count(e => AlarmStates.IsActive(e.State));
+        var clearedCount = allUnacked.Count(e => !AlarmStates.IsActive(e.State));
+
         _logger.LogInformation(
-            "Alarm kuralları yüklendi: {RuleCount} kural / {TagCount} etiket, {OpenCount} açık alarm.",
-            rules.Count, byTag.Count, _openEvents.Count);
+            "Alarm kuralları yüklendi: {RuleCount} kural / {TagCount} etiket, " +
+            "{OpenCount} onaylanmamış olay ({ActiveCount} aktif, {ClearedCount} temizlenmiş-onaysız).",
+            rules.Count, byTag.Count, _openEvents.Count, activeCount, clearedCount);
     }
 
     /// <summary>Tek bir telemetri değerini ilgili kurallara göre değerlendirir.</summary>
@@ -172,7 +202,11 @@ public sealed class AlarmEvaluatorService
 
         if (inAlarm && hasOpen)
         {
-            // Alarm hâlâ aktif; titreşim sayaçlarına dokunmaya gerek yok.
+            // ISA-18.2: Mevcut onaylanmamış olay var — yeni olay oluşturma.
+            // Bunun yerine occurrence_count artır ve durumu ActiveUnack olarak güncelle
+            // (ClearedUnack → ActiveUnack re-aktivasyonu).
+            // E-posta ve iş emri YENIDEN gönderilmez (titreşim bastırma).
+            await ReActivateOrBumpAsync(rule, openId, value, ct);
             return;
         }
 
@@ -188,7 +222,7 @@ public sealed class AlarmEvaluatorService
             if (count >= DefaultDebounceThreshold)
             {
                 _clearDebounce.TryRemove(rule.Id, out _);
-                await ClearAsync(rule, openId, ct);
+                await ClearAsync(rule, openId, value, ct);
             }
             return;
         }
@@ -233,8 +267,13 @@ public sealed class AlarmEvaluatorService
         };
     }
 
+    /// <summary>
+    /// İlk tetikleme kenarı: Normal / ClearedAck → ActiveUnack.
+    /// ISA-18.2: YANLIZCA bu geçişte e-posta ve otomatik iş emri üretilir.
+    /// </summary>
     private async Task RaiseAsync(ScadaAlarmRule rule, TagValue value, CancellationToken ct)
     {
+        var now = DateTimeOffset.UtcNow;
         var evt = new ScadaAlarmEvent
         {
             RuleId = rule.Id,
@@ -245,7 +284,9 @@ public sealed class AlarmEvaluatorService
             State = AlarmStates.ActiveUnack,
             ValueAtTrigger = value.Value,
             ThresholdValue = rule.ThresholdValue,
-            TriggeredAt = DateTimeOffset.UtcNow,
+            TriggeredAt = now,
+            LastOccurrenceTime = now,
+            OccurrenceCount = 1,
         };
 
         var id = await _repository.InsertEventAsync(evt, ct);
@@ -256,50 +297,153 @@ public sealed class AlarmEvaluatorService
             "ALARM: {RuleName} — {TagId} = {Value} ({AlarmType} eşik {Threshold}, {Severity})",
             evt.RuleName, evt.TagId, evt.ValueAtTrigger, evt.AlarmType, evt.ThresholdValue, evt.Severity);
 
-        // Otomatik bakım iş emri tetiği (Phase 5). Hata veri hattını bozmamalı.
-        if (rule.AutoCreateWorkOrder)
+        // Birleşik "aktif bilet" kontrolü (çift bastırma): Yeni bir iş emri VEYA bildirim
+        // e-postası tetiklemeden ÖNCE, bu alarm kuralına bağlı çözülmemiş
+        // (status NOT IN 'Resolved','Closed') bir iş emri olup olmadığına bakılır.
+        // Böyle bir bilet varsa teknisyen zaten üzerinde çalışıyordur; ikisi de bastırılır.
+        if (rule.AutoCreateWorkOrder || rule.NotifyEmail)
         {
-            try
+            var activeTicket = await _workOrders.FindActiveTicketByRuleAsync(rule.Id, ct);
+
+            if (activeTicket is not null)
             {
-                await _workOrders.CreateFromAlarmAsync(evt, ct);
+                _logger.LogInformation(
+                    "Suppressed email and work order auto-creation: Active unresolved ticket " +
+                    "#{TicketId} already exists for AlarmRuleId {RuleId}.",
+                    activeTicket.Id, rule.Id);
             }
-            catch (Exception ex)
+            else
             {
-                _logger.LogError(ex,
-                    "Alarm '{Rule}' için otomatik iş emri oluşturulamadı.", evt.RuleName);
+                // Otomatik bakım iş emri tetiği (yalnızca ilk tetikleme kenarında, açık bilet yokken).
+                if (rule.AutoCreateWorkOrder)
+                {
+                    try
+                    {
+                        await _workOrders.CreateFromAlarmAsync(evt, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex,
+                            "Alarm '{Rule}' için otomatik iş emri oluşturulamadı.", evt.RuleName);
+                    }
+                }
+
+                // E-posta bildirimi (yalnızca ilk tetikleme kenarında, açık bilet yokken).
+                if (rule.NotifyEmail)
+                {
+                    _ = _notifier.SendAlarmEmailAsync(evt);
+                }
             }
         }
 
         await BroadcastAsync(evt, ct);
-
-        if (rule.NotifyEmail)
-        {
-            // E-posta gönderimi veri hattını bloklamamalı.
-            _ = _notifier.SendAlarmEmailAsync(evt);
-        }
     }
 
-    private async Task ClearAsync(ScadaAlarmRule rule, long eventId, CancellationToken ct)
+    /// <summary>
+    /// ISA-18.2 titreşim bastırma: Mevcut onaylanmamış olayı yeniden etkinleştir
+    /// veya occurrence sayacını artır. Yeni olay, e-posta veya iş emri OLUŞTURULMAZ.
+    ///
+    /// Durum akışı:
+    ///   - ClearedUnack → ActiveUnack (yeniden aktif, occurrence_count++)
+    ///   - ActiveUnack / ActiveAck → occurrence_count++ (zaten aktif)
+    /// </summary>
+    private async Task ReActivateOrBumpAsync(
+        ScadaAlarmRule rule, long eventId, TagValue value, CancellationToken ct)
+    {
+        var existing = await _repository.GetEventByIdAsync(eventId, ct);
+        if (existing is null)
+        {
+            // Veri bütünlüğü: önbellekteki olay DB'de yok → temizle ve yeni oluştur.
+            _openEvents.TryRemove(rule.Id, out _);
+            await RaiseAsync(rule, value, ct);
+            return;
+        }
+
+        var wasCleared = !AlarmStates.IsActive(existing.State);
+
+        if (wasCleared)
+        {
+            // ClearedUnack → ActiveUnack: yeniden aktif et.
+            existing.State = AlarmStates.ActiveUnack;
+            existing.ClearedAt = null;
+            existing.LastOccurrenceTime = DateTimeOffset.UtcNow;
+            existing.OccurrenceCount++;
+
+            await _repository.UpdateEventStateAsync(existing, ct);
+
+            _logger.LogInformation(
+                "Titreşim bastırma: {RuleName} yeniden aktif (occurrence #{Count}), " +
+                "yeni e-posta/iş emri bastırıldı.",
+                existing.RuleName, existing.OccurrenceCount);
+        }
+        else
+        {
+            // Zaten ActiveUnack veya ActiveAck → yalnızca sayacı güncelle.
+            existing.LastOccurrenceTime = DateTimeOffset.UtcNow;
+            existing.OccurrenceCount++;
+
+            await _repository.UpdateOccurrenceAsync(
+                existing.Id, existing.LastOccurrenceTime, existing.OccurrenceCount, ct);
+
+            _logger.LogDebug(
+                "Alarm devam ediyor: {RuleName} occurrence #{Count}.",
+                existing.RuleName, existing.OccurrenceCount);
+        }
+
+        // Her iki durumda da olayı yayınla (banner güncellenir).
+        await BroadcastAsync(existing, ct);
+
+        // ISA-18.2: E-posta ve iş emri GÖNDERİLMEZ (titreşim bastırma).
+    }
+
+    /// <summary>
+    /// Alarm temizlenme: Değer eşik + ölü bant altına döndü.
+    ///
+    /// ISA-18.2 durum akışı:
+    ///   - ActiveAck → ClearedAck (tam çözüm, yeniden silahlanmaya hazır)
+    ///   - ActiveUnack → ClearedUnack (operatör onayı bekleniyor)
+    ///
+    /// Kritik: ClearedUnack olayları _openEvents sözlüğünde KALIR.
+    /// Böylece değer tekrar eşiği aşarsa yeni olay değil occurrence güncellemesi
+    /// yapılır (ISA-18.2 titreşim bastırma). Yalnızca ClearedAck durumunda
+    /// sözlükten kaldırılır ve kural yeniden silahlanır.
+    /// </summary>
+    private async Task ClearAsync(ScadaAlarmRule rule, long eventId, TagValue value, CancellationToken ct)
     {
         var evt = await _repository.GetEventByIdAsync(eventId, ct);
-        _openEvents.TryRemove(rule.Id, out _);
 
         if (evt is null)
         {
+            _openEvents.TryRemove(rule.Id, out _);
             return;
         }
 
         // Onaylanmışsa doğrudan kapanır; onaylanmamışsa operatör onayı beklenir.
-        evt.State = evt.State == AlarmStates.ActiveAck
+        var wasAcknowledged = evt.State == AlarmStates.ActiveAck;
+        evt.State = wasAcknowledged
             ? AlarmStates.ClearedAck
             : AlarmStates.ClearedUnack;
         evt.ClearedAt = DateTimeOffset.UtcNow;
 
         await _repository.UpdateEventStateAsync(evt, ct);
 
-        _logger.LogInformation(
-            "Alarm temizlendi: {RuleName} — {TagId} (durum {State})",
-            evt.RuleName, evt.TagId, evt.State);
+        // ISA-18.2: Yalnızca ClearedAck durumunda tam çözüm — _openEvents'ten kaldır,
+        // kural yeniden silahlanmaya hazır. ClearedUnack ise sözlükte KALIR ki
+        // yeniden tetiklemede titreşim bastırma devreye girsin.
+        if (evt.State == AlarmStates.ClearedAck)
+        {
+            _openEvents.TryRemove(rule.Id, out _);
+            _logger.LogInformation(
+                "Alarm tam çözüldü (ClearedAck): {RuleName} — yeniden silahlanmaya hazır.",
+                evt.RuleName);
+        }
+        else
+        {
+            _logger.LogInformation(
+                "Alarm temizlendi (ClearedUnack): {RuleName} — operatör onayı bekleniyor, " +
+                "titreşim bastırma aktif.",
+                evt.RuleName);
+        }
 
         await BroadcastAsync(evt, ct);
     }
