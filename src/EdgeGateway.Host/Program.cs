@@ -363,18 +363,7 @@ try
     // --- Adaptör sağlama & tanılama (bağlantı testi, Kaydet & Uygula, zorla yeniden bağlan) ---
     builder.Services.AddSingleton<AdapterProvisioningService>();
 
-    // --- OPC UA adaptörü: endüstriyel PLC/sunucu aboneliği ---
-    // Uç nokta öncelik sırası: OpcUa:DefaultEndpoint yapılandırması → opc-plc varsayılanı.
-    // Uç nokta artık RuntimeConfig üzerinden yönetilir (UI'dan düzenlenebilir, config.json'a kalıcı).
-    var opcUaEndpoint = runtimeConfig.OpcUaEndpoint;
-    var opcUaPublishingInterval =
-        int.TryParse(builder.Configuration["OpcUa:PublishingIntervalMs"], out var opcInterval) ? opcInterval : 500;
-    // Güvenlik: açık "OpcUa:UseSecurity" bayrağı VEYA RuntimeConfig'deki politika None dışıysa etkin.
-    var opcUaUseSecurity =
-        (bool.TryParse(builder.Configuration["OpcUa:UseSecurity"], out var opcSec) && opcSec)
-        || !string.Equals(runtimeConfig.OpcUaSecurityPolicy, "None", StringComparison.OrdinalIgnoreCase);
-
-    // Üretimde OPC UA sunucu sertifikasını doğrula (MITM koruması).
+    // --- OPC UA sertifika doğrulama politikası (adaptör fabrikasına aktarılır) ---
     // Yapılandırma ANAHTARI TANIMSIZSA: Production'da varsayılan false (güvenli),
     // Development/simülatörde true (kendinden imzalı sertifikalarla çalışma kolaylığı).
     var opcUaAcceptUntrusted =
@@ -382,8 +371,6 @@ try
             ? !builder.Environment.IsProduction()
             : opcAccept;
 
-    // Üretimde güvenilmeyen sertifikaların açıkça açılması ciddi bir MITM riskidir;
-    // gizli kalmasın diye kritik seviyede uyarı bas.
     if (opcUaAcceptUntrusted && builder.Environment.IsProduction())
     {
         Log.Warning(
@@ -398,96 +385,19 @@ try
             "(/data/certificates/opcua/rejected altına yazılır).");
     }
 
-    builder.Services.AddSingleton<IProtocolAdapter>(sp =>
-    {
-        var logger = sp.GetRequiredService<ILogger<OpcUaAdapter>>();
-        var config = new AdapterConfiguration
-        {
-            InstanceName = AdapterTypeKey.Instances.OpcUa,
-            AdapterType = "OpcUa",
-            AutoStart = true,
-            Parameters = new JsonObject
-            {
-                ["EndpointUrl"] = opcUaEndpoint,
-                ["PublishingIntervalMs"] = opcUaPublishingInterval,
-                ["SessionTimeoutMs"] = 30000,
-                ["UseSecurity"] = opcUaUseSecurity,
-                ["AcceptUntrustedCertificates"] = opcUaAcceptUntrusted,
-                ["ReconnectInitialDelayMs"] = 1000,
-                ["ReconnectMaxDelayMs"] = 30000
-            }
-        };
-        return new OpcUaAdapter(config, logger);
-    });
+    // --- Çok-cihazlı adaptör mimarisi ---
+    // Kalıcı adaptör örnekleri (adapter_instances) + fabrika + yaşam döngüsü yöneticisi.
+    // Önceki 3 hardcoded singleton'ın yerini alır; açılışta 3 varsayılan örnekle
+    // tohumlanır ve N dinamik cihaz örneği aynı anda yönetilir.
+    builder.Services.AddSingleton<IAdapterInstanceRepository, SqliteAdapterInstanceRepository>();
+    builder.Services.AddSingleton(sp => new AdapterInstanceFactory(
+        sp.GetRequiredService<ILoggerFactory>(), opcUaAcceptUntrusted));
+    builder.Services.AddSingleton<AdapterManager>();
 
-    // --- MQTT adaptörü (mosquitto'dan veri alır ve hatta iletir) ---
-    builder.Services.AddSingleton<IProtocolAdapter>(sp =>
-    {
-        var logger = sp.GetRequiredService<ILogger<MqttTestAdapter>>();
-        var config = new AdapterConfiguration
-        {
-            InstanceName = AdapterTypeKey.Instances.Mqtt,
-            AdapterType = "MqttTest",
-            AutoStart = true,
-            Parameters = new JsonObject
-            {
-                ["Host"] = runtimeConfig.MqttHost,
-                ["Port"] = runtimeConfig.MqttPort,
-                ["Topic"] = runtimeConfig.MqttTopic,
-                ["ClientId"] = runtimeConfig.MqttClientId,
-                ["Username"] = runtimeConfig.MqttUsername,
-                ["Password"] = runtimeConfig.MqttPassword
-            }
-        };
-        return new MqttTestAdapter(config, logger);
-    });
+    // Otomatik ağ/cihaz keşif motoru (IP aralığı taraması → toplu içe aktarım).
+    builder.Services.AddSingleton<AdapterDiscoveryService>();
 
-    // --- Modbus TCP adaptörü (canlı yayın: modbus-sim'den holding register okur) ---
-    // İçe aktarılan Modbus etiketleri (Protocol=modbus, AdapterInstance=modbus-primary)
-    // AdapterTagSynchronizer tarafından bu örneğe atanır ve periyodik olarak
-    // yoklanır → DeadbandFilter → SignalR → SensorData.
-    builder.Services.AddSingleton<IProtocolAdapter>(sp =>
-    {
-        var logger = sp.GetRequiredService<ILogger<ModbusTcpAdapter>>();
-        var config = new AdapterConfiguration
-        {
-            InstanceName = AdapterTypeKey.Instances.Modbus,
-            AdapterType = "ModbusTcp",
-            AutoStart = runtimeConfig.ModbusEnabled,
-            Parameters = new JsonObject
-            {
-                ["Host"] = runtimeConfig.ModbusHost,
-                ["Port"] = runtimeConfig.ModbusPort,
-                ["UnitIdentifier"] = runtimeConfig.ModbusUnitId,
-                ["PollIntervalMs"] = runtimeConfig.ModbusPollIntervalMs
-            }
-        };
-        return new ModbusTcpAdapter(config, logger);
-    });
-
-    // --- Sparkplug B adaptörü (Eclipse Tahu uyumlu, varsayılan kapalı) ---
-    builder.Services.AddSingleton<IProtocolAdapter>(sp =>
-    {
-        var logger = sp.GetRequiredService<ILogger<SparkplugBAdapter>>();
-        var config = new AdapterConfiguration
-        {
-            InstanceName = AdapterTypeKey.Instances.SparkplugB,
-            AdapterType = "SparkplugB",
-            AutoStart = false,
-            Parameters = new JsonObject
-            {
-                ["BrokerHost"] = "localhost",
-                ["BrokerPort"] = 1883,
-                ["GroupId"] = "EdgeGateway",
-                ["EdgeNodeId"] = "gateway-01",
-                ["KeepAliveSeconds"] = 30,
-                ["PublishIntervalMs"] = 1000
-            }
-        };
-        return new SparkplugBAdapter(config, logger);
-    });
-
-    // Adaptörleri kayıt defterine ekler, etiketleri dağıtır ve başlatır.
+    // Açılışta örnekleri kayıt defterine yükler, etiketleri dağıtır ve başlatır.
     builder.Services.AddHostedService<AdapterHostedService>();
 
     var app = builder.Build();

@@ -90,10 +90,25 @@ export interface ScadaAlarmSummary {
   unacknowledged: number;
 }
 
+export type SmtpEncryptionMode =
+  | "Auto"
+  | "StartTls"
+  | "SslOnConnect"
+  | "StartTlsWhenAvailable"
+  | "None";
+
 export interface SmtpSettingsDto {
   host: string;
   port: number;
   useSsl: boolean;
+  /** Auto · StartTls · SslOnConnect · None. */
+  encryptionMode: SmtpEncryptionMode;
+  /** Kendinden imzalı / güvenilmeyen SSL sertifikalarına izin ver. */
+  allowSelfSignedCerts: boolean;
+  /** Kimlik doğrulama gerektir (kapalıysa kullanıcı adı/parola atlanır). */
+  requireAuth: boolean;
+  /** Bağlan/gönder zaman aşımı (saniye). */
+  timeoutSeconds: number;
   username: string;
   /** Yalnızca yazma; sunucu asla geri döndürmez. */
   password?: string | null;
@@ -102,6 +117,8 @@ export interface SmtpSettingsDto {
   recipients: string;
   enabled: boolean;
   hasPassword: boolean;
+  /** Yalnızca /smtp/test için: tekil test hedefi (kalıcı kaydedilmez). */
+  testRecipientEmail?: string | null;
 }
 
 export interface SmtpSendResult {

@@ -286,7 +286,41 @@ public sealed class MqttTestAdapter : IProtocolAdapter
 
     private static bool TryParseValue(string text, out double value)
     {
+        value = 0;
         var candidate = text.Trim();
+        if (candidate.Length == 0) return false;
+
+        // JSON telemetri yükü (örn. {"value": 12.5, "unit": "bar"}) — sayısal "value"
+        // alanı (yoksa ilk sayısal alan) çıkarılır. Sparkplug B tarzı JSON konuları böyle gelir.
+        if (candidate[0] == '{')
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(candidate);
+                if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+
+                if (doc.RootElement.TryGetProperty("value", out var v)
+                    && v.ValueKind == System.Text.Json.JsonValueKind.Number)
+                {
+                    value = v.GetDouble();
+                    return true;
+                }
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind == System.Text.Json.JsonValueKind.Number)
+                    {
+                        value = prop.Value.GetDouble();
+                        return true;
+                    }
+                }
+                return false;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return false;
+            }
+        }
+
         var eq = candidate.IndexOf('=');
         if (eq >= 0)
         {

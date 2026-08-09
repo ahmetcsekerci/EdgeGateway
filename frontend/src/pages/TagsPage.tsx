@@ -8,6 +8,7 @@ import {
   bulkDeleteTags,
 } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
+import { listAdapters, type AdapterInstanceRecord } from "@/api/adapters";
 import {
   Plus,
   Search,
@@ -48,7 +49,13 @@ const emptyTag: TagDefinition = {
   writable: false,
 };
 
-const PROTOCOL_OPTIONS = ["opcua", "modbus", "mqtt"];
+/** Adaptör örneğinin protokolünü tag'in kanonik protocol alanına çevirir. */
+function protocolFromAdapter(protocol: string): string {
+  const s = (protocol || "").toLowerCase();
+  if (s.includes("opc")) return "opcua";
+  if (s.includes("modbus")) return "modbus";
+  return "mqtt";
+}
 
 const DATA_TYPE_OPTIONS = [
   "float",
@@ -75,6 +82,10 @@ const TEMPLATE_HEADERS = [
   "adapterInstance",
   "scanRateMs",
   "deadband",
+  "rawMin",
+  "rawMax",
+  "scaledMin",
+  "scaledMax",
   "writable",
   "enabled",
 ];
@@ -83,6 +94,7 @@ const TEMPLATE_HEADERS = [
 export default function TagsPage() {
   const navigate = useNavigate();
   const [tags, setTags] = useState<TagDefinition[]>([]);
+  const [adapters, setAdapters] = useState<AdapterInstanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -132,6 +144,12 @@ export default function TagsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    listAdapters()
+      .then((list) => setAdapters(list.map((s) => s.instance)))
+      .catch(() => setAdapters([]));
+  }, []);
 
   // --------- filtered / paginated ---------
   const filtered = useMemo(() => {
@@ -299,6 +317,13 @@ export default function TagsPage() {
               : 0,
           deadband:
             r.deadband !== "" && r.deadband != null ? Number(r.deadband) : 0,
+          // Ölçekleme (raw → engineering) — boş hücreler null olarak içe aktarılır.
+          rawMin: r.rawMin !== "" && r.rawMin != null ? Number(r.rawMin) : null,
+          rawMax: r.rawMax !== "" && r.rawMax != null ? Number(r.rawMax) : null,
+          scaledMin:
+            r.scaledMin !== "" && r.scaledMin != null ? Number(r.scaledMin) : null,
+          scaledMax:
+            r.scaledMax !== "" && r.scaledMax != null ? Number(r.scaledMax) : null,
           enabled: String(r.enabled ?? "true").toLowerCase() !== "false",
           isCalculated: false,
           expression: "",
@@ -346,6 +371,10 @@ export default function TagsPage() {
       adapterInstance: t.adapterInstance,
       scanRateMs: t.scanRateMs,
       deadband: t.deadband,
+      rawMin: t.rawMin ?? "",
+      rawMax: t.rawMax ?? "",
+      scaledMin: t.scaledMin ?? "",
+      scaledMax: t.scaledMax ?? "",
       writable: t.writable,
       enabled: t.enabled,
     }));
@@ -524,7 +553,7 @@ export default function TagsPage() {
                   ) : (
                     <>
                       <th className="px-4 py-2 font-medium">Address</th>
-                      <th className="px-4 py-2 font-medium">Protocol</th>
+                      <th className="px-4 py-2 font-medium">Adapter / Device</th>
                     </>
                   )}
                   <th className="px-4 py-2 font-medium">Type</th>
@@ -582,8 +611,8 @@ export default function TagsPage() {
                         <td className="px-4 py-2 text-gray-400 font-mono text-xs">
                           {t.address || "—"}
                         </td>
-                        <td className="px-4 py-2 text-gray-400 text-xs">
-                          {t.protocol || "—"}
+                        <td className="px-4 py-2 text-gray-300 font-mono text-xs">
+                          {t.adapterInstance || t.protocol || "—"}
                         </td>
                       </>
                     )}
@@ -715,19 +744,40 @@ export default function TagsPage() {
                 onChange={(v) => setEditingTag((t) => ({ ...t, address: v }))}
               />
               <div className="grid grid-cols-2 gap-3">
-                <Select
-                  label="Protocol"
-                  value={editingTag.protocol}
-                  options={PROTOCOL_OPTIONS}
-                  onChange={(v) =>
-                    setEditingTag((t) => ({
-                      ...t,
-                      protocol: v,
-                      // Ornek adi elle degistirilmediyse protokolle birlikte guncelle.
-                      adapterInstance: `${v}-primary`,
-                    }))
-                  }
-                />
+                <label className="block text-sm">
+                  <span className="text-gray-400 text-xs">
+                    Adapter / Device Instance
+                  </span>
+                  <select
+                    value={editingTag.adapterInstance}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      const a = adapters.find((x) => x.id === id);
+                      setEditingTag((t) => ({
+                        ...t,
+                        adapterInstance: id,
+                        protocol: a ? protocolFromAdapter(a.protocol) : t.protocol,
+                      }));
+                    }}
+                    className="mt-1 w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 focus:outline-none focus:border-industrial-600"
+                  >
+                    {/* Var olan bağlama listede yoksa yine de göster (silinmiş cihaz). */}
+                    {editingTag.adapterInstance &&
+                      !adapters.some((a) => a.id === editingTag.adapterInstance) && (
+                        <option value={editingTag.adapterInstance}>
+                          {editingTag.adapterInstance}
+                        </option>
+                      )}
+                    {adapters.length === 0 && !editingTag.adapterInstance && (
+                      <option value="">— No adapters configured —</option>
+                    )}
+                    {adapters.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name ? `${a.name} (${a.id})` : a.id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <Select
                   label="Data Type"
                   value={editingTag.dataType}
@@ -737,16 +787,14 @@ export default function TagsPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <Field
-                  label="Adapter Instance"
-                  value={editingTag.adapterInstance}
-                  onChange={(v) =>
-                    setEditingTag((t) => ({ ...t, adapterInstance: v }))
-                  }
-                />
-                <Field
                   label="Unit"
                   value={editingTag.unit}
                   onChange={(v) => setEditingTag((t) => ({ ...t, unit: v }))}
+                />
+                <Field
+                  label="Protocol (from adapter)"
+                  value={editingTag.protocol}
+                  onChange={() => {}}
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">

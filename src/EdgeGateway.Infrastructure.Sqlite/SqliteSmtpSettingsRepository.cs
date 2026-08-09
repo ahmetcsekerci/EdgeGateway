@@ -10,7 +10,8 @@ namespace EdgeGateway.Infrastructure.Sqlite;
 public sealed class SqliteSmtpSettingsRepository : ISmtpSettingsRepository
 {
     private const string Columns =
-        "host, port, use_ssl, username, password_encrypted, from_email, from_name, recipients, enabled";
+        "host, port, use_ssl, encryption_mode, allow_self_signed, require_auth, timeout_seconds, " +
+        "username, password_encrypted, from_email, from_name, recipients, enabled";
 
     private readonly ISqliteConnectionFactory _db;
 
@@ -35,12 +36,16 @@ public sealed class SqliteSmtpSettingsRepository : ISmtpSettingsRepository
             Host = reader.GetString(0),
             Port = reader.GetInt32(1),
             UseSsl = reader.GetInt32(2) != 0,
-            Username = reader.GetString(3),
-            PasswordEncrypted = reader.GetString(4),
-            FromEmail = reader.GetString(5),
-            FromName = reader.GetString(6),
-            Recipients = reader.GetString(7),
-            Enabled = reader.GetInt32(8) != 0,
+            EncryptionMode = reader.GetString(3),
+            AllowSelfSignedCerts = reader.GetInt32(4) != 0,
+            RequireAuth = reader.GetInt32(5) != 0,
+            TimeoutSeconds = reader.GetInt32(6),
+            Username = reader.GetString(7),
+            PasswordEncrypted = reader.GetString(8),
+            FromEmail = reader.GetString(9),
+            FromName = reader.GetString(10),
+            Recipients = reader.GetString(11),
+            Enabled = reader.GetInt32(12) != 0,
         };
     }
 
@@ -63,6 +68,10 @@ public sealed class SqliteSmtpSettingsRepository : ISmtpSettingsRepository
                 host = @Host,
                 port = @Port,
                 use_ssl = @UseSsl,
+                encryption_mode = @EncryptionMode,
+                allow_self_signed = @AllowSelfSigned,
+                require_auth = @RequireAuth,
+                timeout_seconds = @TimeoutSeconds,
                 username = @Username,
                 password_encrypted = @Password,
                 from_email = @FromEmail,
@@ -74,6 +83,10 @@ public sealed class SqliteSmtpSettingsRepository : ISmtpSettingsRepository
         cmd.Parameters.AddWithValue("@Host", settings.Host);
         cmd.Parameters.AddWithValue("@Port", settings.Port);
         cmd.Parameters.AddWithValue("@UseSsl", settings.UseSsl ? 1 : 0);
+        cmd.Parameters.AddWithValue("@EncryptionMode", settings.EncryptionMode);
+        cmd.Parameters.AddWithValue("@AllowSelfSigned", settings.AllowSelfSignedCerts ? 1 : 0);
+        cmd.Parameters.AddWithValue("@RequireAuth", settings.RequireAuth ? 1 : 0);
+        cmd.Parameters.AddWithValue("@TimeoutSeconds", settings.TimeoutSeconds);
         cmd.Parameters.AddWithValue("@Username", settings.Username);
         cmd.Parameters.AddWithValue("@Password", encrypted);
         cmd.Parameters.AddWithValue("@FromEmail", settings.FromEmail);

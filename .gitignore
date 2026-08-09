@@ -22,6 +22,8 @@
 !appsettings.json
 !appsettings.*.json
 !package.json
+# Modbus keşif takma-ad haritası (gateway imajına kopyalanır, izlenmeli).
+!docs/modbus_register_map.json
 !tsconfig.json
 
 # ==========================================
@@ -71,3 +73,6 @@ cloudflared/credentials.json
 .DS_Store
 Thumbs.db
 *.swp
+# Python bytecode
+__pycache__/
+*.pyc

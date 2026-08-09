@@ -178,17 +178,26 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                         continue;
                     }
 
+                    // Opsiyonel register haritası (docs/modbus_register_map.json) varsa,
+                    // register numarası insan-okunur Tag ID + açıklama + ölçekleme ile eşlenir.
+                    var alias = RegisterMap.GetValueOrDefault(reg);
+
                     discovered.Add(new TagDefinition
                     {
-                        TagId = $"HR{reg}",
-                        Name = $"Holding Register {reg}",
-                        Description = "Modbus TCP holding register (okuma ile doğrulandı)",
+                        TagId = alias?.TagId ?? $"HR{reg}",
+                        Name = alias?.Name ?? $"Holding Register {reg}",
+                        Description = alias?.Description
+                            ?? "Modbus TCP holding register (okuma ile doğrulandı)",
                         Address = $"{reg}",
-                        Unit = "",
+                        Unit = alias?.Unit ?? "",
                         Enabled = true,
-                        DataType = "uint16",
+                        DataType = alias?.DataType ?? "uint16",
                         Protocol = AdapterTypeKey.Modbus,
-                        AdapterInstance = AdapterTypeKey.Instances.Modbus
+                        AdapterInstance = AdapterTypeKey.Instances.Modbus,
+                        RawMin = alias?.RawMin,
+                        RawMax = alias?.RawMax,
+                        ScaledMin = alias?.ScaledMin,
+                        ScaledMax = alias?.ScaledMax,
                     });
 
                     _progress.TagsDiscovered = discovered.Count;
@@ -226,6 +235,60 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
         }
 
         return discovered;
+    }
+
+    /// <summary>
+    /// Register → insan-okunur takma ad eşlemesi (docs/modbus_register_map.json).
+    /// Bir kez tembel yüklenir; dosya yoksa boş sözlük döner (davranış değişmez).
+    /// </summary>
+    private sealed record ModbusRegisterAlias(
+        string TagId, string Name, string Description, string Unit, string DataType,
+        double? RawMin, double? RawMax, double? ScaledMin, double? ScaledMax);
+
+    private static readonly Lazy<Dictionary<int, ModbusRegisterAlias>> _registerMap =
+        new(LoadRegisterMap);
+
+    private static Dictionary<int, ModbusRegisterAlias> RegisterMap => _registerMap.Value;
+
+    private static Dictionary<int, ModbusRegisterAlias> LoadRegisterMap()
+    {
+        var map = new Dictionary<int, ModbusRegisterAlias>();
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "modbus_register_map.json");
+            if (!File.Exists(path))
+            {
+                return map;
+            }
+
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            foreach (var entry in doc.RootElement.EnumerateObject())
+            {
+                if (!int.TryParse(entry.Name, out var reg)) continue;
+                var e = entry.Value;
+
+                static string Str(System.Text.Json.JsonElement el, string prop, string fallback) =>
+                    el.TryGetProperty(prop, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? (v.GetString() ?? fallback) : fallback;
+                static double? Num(System.Text.Json.JsonElement el, string prop) =>
+                    el.TryGetProperty(prop, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number
+                        ? v.GetDouble() : null;
+
+                map[reg] = new ModbusRegisterAlias(
+                    Str(e, "tagId", $"HR{reg}"),
+                    Str(e, "name", $"Holding Register {reg}"),
+                    Str(e, "description", "Modbus TCP holding register"),
+                    Str(e, "unit", ""),
+                    Str(e, "dataType", "uint16"),
+                    Num(e, "rawMin"), Num(e, "rawMax"), Num(e, "scaledMin"), Num(e, "scaledMax"));
+            }
+        }
+        catch
+        {
+            // Bozuk/eksik harita keşfi engellemez — jenerik adlandırmaya düşülür.
+        }
+
+        return map;
     }
 
     /// <summary>"host:port" veya "host:port/başlangıç-bitiş" biçimini çözümler.</summary>

@@ -509,6 +509,10 @@ public static class ScadaEndpoints
             Host = settings.Host,
             Port = settings.Port,
             UseSsl = settings.UseSsl,
+            EncryptionMode = settings.EncryptionMode,
+            AllowSelfSignedCerts = settings.AllowSelfSignedCerts,
+            RequireAuth = settings.RequireAuth,
+            TimeoutSeconds = settings.TimeoutSeconds,
             Username = settings.Username,
             FromEmail = settings.FromEmail,
             FromName = settings.FromName,
@@ -526,11 +530,18 @@ public static class ScadaEndpoints
             return Results.BadRequest(new ErrorResponse { Error = "Port 1-65535 aralığında olmalıdır." });
         }
 
+        var mode = CanonicalEncryptionMode(dto.EncryptionMode);
+
         var settings = new SmtpSettings
         {
             Host = dto.Host.Trim(),
             Port = dto.Port,
-            UseSsl = dto.UseSsl,
+            // Eski bayrak, yeni moddan türetilir (None dışındaki her mod şifrelidir).
+            UseSsl = !string.Equals(mode, "None", StringComparison.OrdinalIgnoreCase),
+            EncryptionMode = mode,
+            AllowSelfSignedCerts = dto.AllowSelfSignedCerts,
+            RequireAuth = dto.RequireAuth,
+            TimeoutSeconds = dto.TimeoutSeconds is < 1 or > 120 ? 10 : dto.TimeoutSeconds,
             Username = dto.Username.Trim(),
             FromEmail = dto.FromEmail.Trim(),
             FromName = dto.FromName.Trim(),
@@ -546,6 +557,10 @@ public static class ScadaEndpoints
             Host = saved.Host,
             Port = saved.Port,
             UseSsl = saved.UseSsl,
+            EncryptionMode = saved.EncryptionMode,
+            AllowSelfSignedCerts = saved.AllowSelfSignedCerts,
+            RequireAuth = saved.RequireAuth,
+            TimeoutSeconds = saved.TimeoutSeconds,
             Username = saved.Username,
             FromEmail = saved.FromEmail,
             FromName = saved.FromName,
@@ -555,6 +570,17 @@ public static class ScadaEndpoints
         });
     }
 
+    /// <summary>DTO'dan gelen şifreleme modunu bilinen bir kanonik değere sabitler.</summary>
+    private static string CanonicalEncryptionMode(string? raw) =>
+        (raw ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "none" => "None",
+            "starttls" => "StartTls",
+            "starttlswhenavailable" => "StartTlsWhenAvailable",
+            "sslonconnect" or "ssl" or "tls" => "SslOnConnect",
+            _ => "Auto",
+        };
+
     private static async Task<IResult> TestSmtp(
         SmtpNotificationService notifier, SmtpSettingsDto? dto, CancellationToken ct)
     {
@@ -562,11 +588,16 @@ public static class ScadaEndpoints
         SmtpSettings? overrideSettings = null;
         if (dto is not null && !string.IsNullOrWhiteSpace(dto.Host))
         {
+            var mode = CanonicalEncryptionMode(dto.EncryptionMode);
             overrideSettings = new SmtpSettings
             {
                 Host = dto.Host.Trim(),
                 Port = dto.Port,
-                UseSsl = dto.UseSsl,
+                UseSsl = !string.Equals(mode, "None", StringComparison.OrdinalIgnoreCase),
+                EncryptionMode = mode,
+                AllowSelfSignedCerts = dto.AllowSelfSignedCerts,
+                RequireAuth = dto.RequireAuth,
+                TimeoutSeconds = dto.TimeoutSeconds is < 1 or > 120 ? 10 : dto.TimeoutSeconds,
                 Username = dto.Username.Trim(),
                 FromEmail = dto.FromEmail.Trim(),
                 FromName = dto.FromName.Trim(),
@@ -575,7 +606,10 @@ public static class ScadaEndpoints
             };
         }
 
-        var result = await notifier.SendTestEmailAsync(overrideSettings, dto?.Password);
+        // Parola boş gelirse SendAsync kayıtlı (şifreli) parolaya düşer; böylece
+        // operatör parolayı yeniden girmeden kayıtlı ayarları test edebilir.
+        var result = await notifier.SendTestEmailAsync(
+            overrideSettings, dto?.Password, dto?.TestRecipientEmail, ct);
         return Results.Ok(result);
     }
 
@@ -735,6 +769,19 @@ public sealed class SmtpSettingsDto
     public string Host { get; set; } = string.Empty;
     public int Port { get; set; } = 587;
     public bool UseSsl { get; set; } = true;
+
+    /// <summary>Şifreleme modu: Auto · StartTls · SslOnConnect · None.</summary>
+    public string EncryptionMode { get; set; } = "Auto";
+
+    /// <summary>Kendinden imzalı / güvenilmeyen SSL sertifikalarına izin ver.</summary>
+    public bool AllowSelfSignedCerts { get; set; }
+
+    /// <summary>Kimlik doğrulama gerektir (kapalıysa kullanıcı adı/parola atlanır).</summary>
+    public bool RequireAuth { get; set; } = true;
+
+    /// <summary>Bağlan/gönder zaman aşımı (saniye).</summary>
+    public int TimeoutSeconds { get; set; } = 10;
+
     public string Username { get; set; } = string.Empty;
 
     /// <summary>Yalnızca yazma. Boş bırakılırsa kayıtlı parola korunur.</summary>
@@ -747,4 +794,10 @@ public sealed class SmtpSettingsDto
 
     /// <summary>Kayıtlı bir parola var mı? (Parolanın kendisi dönmez.)</summary>
     public bool HasPassword { get; set; }
+
+    /// <summary>
+    /// Yalnızca /smtp/test için: verilirse global alıcılar yerine bu tekil
+    /// adrese test gönderilir. Kalıcı yapılandırmaya yazılmaz.
+    /// </summary>
+    public string? TestRecipientEmail { get; set; }
 }
