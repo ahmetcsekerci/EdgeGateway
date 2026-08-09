@@ -32,6 +32,38 @@ export interface AdapterReconnectResult {
   health: string;
 }
 
+/** A persisted adapter instance (device/connection) — C# AdapterInstanceRecord. */
+export interface AdapterInstanceRecord {
+  id: string;
+  name: string;
+  protocol: string; // "ModbusTcp" | "OpcUa" | "Mqtt"
+  host: string;
+  port: number;
+  slaveId: number;
+  pollingIntervalMs: number;
+  enabled: boolean;
+  securityPolicy: string;
+  authMode: string;
+  topicFilter: string;
+  createdAt?: string;
+}
+
+/** Adapter instance + live health — C# AdapterInstanceStatus (GET /api/adapters). */
+export interface AdapterInstanceStatus {
+  instance: AdapterInstanceRecord;
+  health: string; // Healthy | Degraded | Faulted | Stopped
+  subscribedTags: number;
+  successfulReadCount: number;
+  failedReadCount: number;
+  lastSuccessfulRead: string | null;
+}
+
+export const ADAPTER_PROTOCOLS = [
+  { value: "ModbusTcp", label: "Modbus TCP Device" },
+  { value: "OpcUa", label: "OPC UA PLC" },
+  { value: "Mqtt", label: "MQTT Broker" },
+] as const;
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -67,3 +99,27 @@ export const reconnectAdapter = (instance: string) =>
     `/adapters/${encodeURIComponent(instance)}/reconnect`,
     { method: "POST" },
   );
+
+// ----------------------------------------------------- multi-instance CRUD
+
+/** List all configured adapter instances (devices) with live health. */
+export const listAdapters = () =>
+  req<AdapterInstanceStatus[]>("/adapters");
+
+/** Create a new device / adapter instance. */
+export const createAdapter = (record: Partial<AdapterInstanceRecord>) =>
+  req<AdapterInstanceRecord>("/adapters", {
+    method: "POST",
+    body: JSON.stringify(record),
+  });
+
+/** Update an existing adapter instance's IP/Port/settings. */
+export const updateAdapter = (id: string, record: Partial<AdapterInstanceRecord>) =>
+  req<AdapterInstanceRecord>(`/adapters/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(record),
+  });
+
+/** Delete an adapter instance (connection). */
+export const deleteAdapter = (id: string) =>
+  req<void>(`/adapters/${encodeURIComponent(id)}`, { method: "DELETE" });

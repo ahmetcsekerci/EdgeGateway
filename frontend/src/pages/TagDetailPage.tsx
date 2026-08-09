@@ -23,6 +23,7 @@ import {
   ReferenceLine,
 } from "recharts";
 import { getTag, updateTag } from "@/api/client";
+import { listAdapters, type AdapterInstanceRecord } from "@/api/adapters";
 import {
   getTagHistory,
   getAlarmRules,
@@ -544,12 +545,19 @@ function SettingsTab({
   // Etiket yapılandırmasını düzenleme: Supervisor+ (etiket yönetimi).
   const canEdit = useAuth().hasRole("supervisor");
   const [form, setForm] = useState<TagDefinition>({ ...tag });
+  const [adapters, setAdapters] = useState<AdapterInstanceRecord[]>([]);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     setForm({ ...tag });
   }, [tag]);
+
+  useEffect(() => {
+    listAdapters()
+      .then((list) => setAdapters(list.map((s) => s.instance)))
+      .catch(() => setAdapters([]));
+  }, []);
 
   const save = async () => {
     if (form.id == null) {
@@ -612,6 +620,36 @@ function SettingsTab({
           options={DATA_TYPE_OPTIONS}
           onChange={(v) => set("dataType", v)}
         />
+        <label className="block text-sm">
+          <span className="text-gray-400 text-xs">Adapter / Device Instance</span>
+          <select
+            value={form.adapterInstance}
+            onChange={(e) => {
+              const id = e.target.value;
+              const a = adapters.find((x) => x.id === id);
+              const s = (a?.protocol ?? "").toLowerCase();
+              const proto = s.includes("opc")
+                ? "opcua"
+                : s.includes("modbus")
+                  ? "modbus"
+                  : a
+                    ? "mqtt"
+                    : form.protocol;
+              setForm((f) => ({ ...f, adapterInstance: id, protocol: proto }));
+            }}
+            className="mt-1 w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 focus:outline-none focus:border-industrial-600"
+          >
+            {form.adapterInstance &&
+              !adapters.some((a) => a.id === form.adapterInstance) && (
+                <option value={form.adapterInstance}>{form.adapterInstance}</option>
+              )}
+            {adapters.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name ? `${a.name} (${a.id})` : a.id}
+              </option>
+            ))}
+          </select>
+        </label>
         <TextField
           label="Scan Rate (ms, 0 = adapter default)"
           value={String(form.scanRateMs)}

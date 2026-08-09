@@ -52,6 +52,23 @@ public sealed class SqliteMigrator
         CREATE INDEX IF NOT EXISTS IX_Tags_TagId
             ON Tags (TagId);
 
+        -- Çok-cihazlı mimari: kalıcı adaptör örnekleri (PLC/sayaç/broker başına bir kayıt).
+        -- id, etiketlerin AdapterInstance (adapter_id) alanıyla eşleşir.
+        CREATE TABLE IF NOT EXISTS adapter_instances (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL DEFAULT '',
+            protocol TEXT NOT NULL DEFAULT '',
+            host TEXT NOT NULL DEFAULT '',
+            port INTEGER NOT NULL DEFAULT 0,
+            slave_id INTEGER NOT NULL DEFAULT 1,
+            polling_interval_ms INTEGER NOT NULL DEFAULT 1000,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            security_policy TEXT NOT NULL DEFAULT 'None',
+            auth_mode TEXT NOT NULL DEFAULT 'Anonymous',
+            topic_filter TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS AlarmRules (
             Id INTEGER PRIMARY KEY AUTOINCREMENT,
             TagId TEXT NOT NULL,

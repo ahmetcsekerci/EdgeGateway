@@ -43,6 +43,11 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterTestResult))]
 [JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterApplyResult))]
 [JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterReconnectResult))]
+
+// --- Çok-cihazlı adaptör örnekleri (multi-instance) ---
+[JsonSerializable(typeof(AdapterInstanceRecord))]
+[JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterInstanceStatus))]
+[JsonSerializable(typeof(System.Collections.Generic.List<EdgeGateway.Host.Adapters.AdapterInstanceStatus>))]
 [JsonSerializable(typeof(SyncStatusRecord))]
 [JsonSerializable(typeof(SensorRecord))]
 
