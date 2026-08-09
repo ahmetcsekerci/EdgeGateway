@@ -279,6 +279,39 @@ public sealed class SqliteMigrator
 
         CREATE INDEX IF NOT EXISTS IX_notifications_user
             ON notifications (user_id, is_acknowledged, created_at);
+
+        -- ================= SBO (Select-Before-Operate) ISA-101 Denetim İzi =================
+        -- Endüstriyel güvenlik standardı: kritik kontrol komutları iki aşamalı onay gerektirir.
+        -- state: Pending (seçildi) → Approved (onaylandı, yürütülebilir) → Executed (yürütüldü)
+        --        → Cancelled (iptal) → Expired (zaman aşımı)
+        CREATE TABLE IF NOT EXISTS sbo_audit_log (
+            id TEXT PRIMARY KEY,
+            tag_id TEXT NOT NULL,
+            user_id TEXT NOT NULL DEFAULT 'operator',
+            user_name TEXT NOT NULL DEFAULT '',
+            session_id TEXT NOT NULL DEFAULT '',
+            target_value REAL NOT NULL,
+            old_value REAL NULL,
+            state TEXT NOT NULL DEFAULT 'Pending',
+            created_at TEXT NOT NULL,
+            confirmed_at TEXT NULL,
+            executed_at TEXT NULL,
+            cancelled_at TEXT NULL,
+            expires_at TEXT NOT NULL,
+            executed_by TEXT NULL,
+            cancelled_by TEXT NULL,
+            failure_reason TEXT NULL,
+            signature TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE INDEX IF NOT EXISTS IX_sbo_audit_tag
+            ON sbo_audit_log (tag_id, created_at DESC);
+
+        CREATE INDEX IF NOT EXISTS IX_sbo_audit_state
+            ON sbo_audit_log (state, expires_at);
+
+        CREATE INDEX IF NOT EXISTS IX_sbo_audit_session
+            ON sbo_audit_log (session_id);
         """;
 
 
@@ -337,6 +370,13 @@ public sealed class SqliteMigrator
 
         // --- ISA-18.2: İş emri kural düzeyinde tekilleştirme ---
         ("work_orders", "alarm_rule_id", "TEXT NULL"),
+
+        // --- Phase 1: Legacy AlarmInstances shelving & suppression (ISA-18.2) ---
+        ("AlarmInstances", "ShelvedUntil", "TEXT NULL"),
+        ("AlarmInstances", "ShelvedBy", "TEXT NULL"),
+        ("AlarmInstances", "ShelvedReason", "TEXT NULL"),
+        ("AlarmInstances", "SuppressedUntil", "TEXT NULL"),
+        ("AlarmInstances", "SuppressedReason", "TEXT NULL"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>

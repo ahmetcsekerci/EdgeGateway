@@ -41,4 +41,19 @@ public sealed class AlarmInstance
 
     /// <summary>Alarmın temizlendiği (koşulun artık geçerli olmadığı) zaman.</summary>
     public DateTimeOffset? ClearedAt { get; set; }
+
+    /// <summary>ISA-18.2: Alarm geçici olarak askıya alındıysa bitiş zamanı.</summary>
+    public DateTimeOffset? ShelvedUntil { get; set; }
+
+    /// <summary>ISA-18.2: Alarmı askıya alan operatör.</summary>
+    public string? ShelvedBy { get; set; }
+
+    /// <summary>ISA-18.2: Askıya alma gerekçesi.</summary>
+    public string? ShelvedReason { get; set; }
+
+    /// <summary>ISA-18.2: Kural seviyesinde bastırma bitiş zamanı.</summary>
+    public DateTimeOffset? SuppressedUntil { get; set; }
+
+    /// <summary>ISA-18.2: Bastırma gerekçesi.</summary>
+    public string? SuppressedReason { get; set; }
 }

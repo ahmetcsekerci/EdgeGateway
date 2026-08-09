@@ -151,6 +151,15 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
                 """,
                 new { Cutoff = cutoff });
 
+            // SBO denetim kayıtları — yalnızca tamamlanmış olanlar silinir.
+            total += await connection.ExecuteAsync(
+                """
+                DELETE FROM sbo_audit_log
+                WHERE created_at < @Cutoff
+                  AND state IN ('Executed', 'Cancelled', 'Expired');
+                """,
+                new { Cutoff = cutoff });
+
             if (total > 0)
             {
                 _logger.LogInformation(
