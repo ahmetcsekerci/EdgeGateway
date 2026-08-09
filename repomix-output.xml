@@ -306,53 +306,6 @@ README.md
 <files>
 This section contains the contents of the repository's files.
 
-<file path=".repomixignore">
-# Repomix Çıktısı
-repomix-output.xml
-repomix-output.*
-
-# Git & İşletim Sistemi
-.git/
-.DS_Store
-Thumbs.db
-
-# Hassas Bilgiler ve Yerel Ayarlar
-.env
-.env.*
-*.pem
-*.key
-*.pfx
-
-# Veritabanı ve Veri Klasörleri
-data/
-*.db
-*.sqlite
-*.sqlite3
-
-# .NET Derleme ve Geçici Klasörler
-**/bin/
-**/obj/
-.vs/
-*.user
-*.suo
-
-# Frontend Bağımlılıkları ve Derleme Çıktıları
-**/node_modules/
-**/dist/
-**/build/
-**/wwwroot/
-package-lock.json
-yarn.lock
-pnpm-lock.yaml
-
-# Python (Simulator) Sanal Ortam ve Cache
-**/__pycache__/
-**/*.pyc
-**/.venv/
-**/venv/
-**/.pytest_cache/
-</file>
-
 <file path="cloudflared/config.yml.example">
 # Cloudflare Tunnel Configuration
 # Rename to config.yml and fill in your tunnel details.
@@ -6436,27 +6389,6 @@ public interface IWorkOrderHistoryRepository
     /// <summary>Bir iş emrinin tüm geçmiş girişlerini kronolojik (eskiden yeniye) döner.</summary>
     Task<List<WorkOrderHistory>> GetForWorkOrderAsync(string workOrderId, CancellationToken ct = default);
     Task AddAsync(WorkOrderHistory entry, CancellationToken ct = default);
-}
-</file>
-
-<file path="src/EdgeGateway.Core/Abstractions/IWorkOrderRepository.cs">
-using EdgeGateway.Core.Models;
-namespace EdgeGateway.Core.Abstractions;
-/// <summary>Bakım iş emri (work order) deposu.</summary>
-public interface IWorkOrderRepository
-{
-    /// <summary>İsteğe bağlı durum/öncelik/atanan filtreleriyle iş emirlerini listeler.</summary>
-    Task<List<WorkOrder>> GetAllAsync(
-        string? status = null,
-        string? priority = null,
-        string? assignedTo = null,
-        CancellationToken ct = default);
-    Task<WorkOrder?> GetByIdAsync(string id, CancellationToken ct = default);
-    /// <summary>Yeni iş emri ekler (Id boşsa GUID üretilir) ve kaydı döner.</summary>
-    Task<WorkOrder> CreateAsync(WorkOrder order, CancellationToken ct = default);
-    /// <summary>Durum/atama/öncelik/notlar/son tarih alanlarını günceller.</summary>
-    Task<WorkOrder?> UpdateAsync(WorkOrder order, CancellationToken ct = default);
-    Task<bool> DeleteAsync(string id, CancellationToken ct = default);
 }
 </file>
 
@@ -14119,6 +14051,53 @@ docker-compose*.override.yml
 .tmp/
 </file>
 
+<file path=".repomixignore">
+# Repomix Çıktısı
+repomix-output.xml
+repomix-output.*
+
+# Git & İşletim Sistemi
+.git/
+.DS_Store
+Thumbs.db
+
+# Hassas Bilgiler ve Yerel Ayarlar
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+
+# Veritabanı ve Veri Klasörleri
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# .NET Derleme ve Geçici Klasörler
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+
+# Frontend Bağımlılıkları ve Derleme Çıktıları
+**/node_modules/
+**/dist/
+**/build/
+**/wwwroot/
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Python (Simulator) Sanal Ortam ve Cache
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/venv/
+**/.pytest_cache/
+</file>
+
 <file path="docker-compose.override.yml">
 # ---------- Geliştirme (macOS M1/M2/M3) Override ----------
 # Native AOT ve Chiseled görüntü YERINE, aspnet:8.0 runtime kullanır.
@@ -17802,72 +17781,6 @@ public sealed class AdapterStatus
     public long FailedReadCount { get; set; }
     /// <summary>Bu adaptöre atanmış (abone olunan) etiket sayısı.</summary>
     public int SubscribedTags { get; set; }
-}
-</file>
-
-<file path="src/EdgeGateway.Core/Models/WorkOrder.cs">
-namespace EdgeGateway.Core.Models;
-/// <summary>
-/// Bakım iş emri (work order / ticket). Elle veya bir alarm tetiği tarafından
-/// otomatik oluşturulur. <see cref="TriggeredByAlarmId"/> doluysa bağlı alarm
-/// olayına referans verir.
-/// </summary>
-public sealed class WorkOrder
-{
-    public string Id { get; set; } = string.Empty;
-    public string Title { get; set; } = string.Empty;
-    public string Description { get; set; } = string.Empty;
-    /// <summary>Low | Medium | High | Critical.</summary>
-    public string Priority { get; set; } = WorkOrderPriorities.Medium;
-    /// <summary>Open | InProgress | Resolved | Closed.</summary>
-    public string Status { get; set; } = WorkOrderStatuses.Open;
-    /// <summary>Atanan teknisyen (kullanıcı adı). Boşsa atanmamış.</summary>
-    public string? AssignedToUserId { get; set; }
-    /// <summary>Bu iş emrini doğuran alarm olayının kimliği (varsa).</summary>
-    public string? TriggeredByAlarmId { get; set; }
-    /// <summary>Çözüm/onarım notları (kapanışta doldurulur).</summary>
-    public string? ResolutionNotes { get; set; }
-    public DateTimeOffset? DueDate { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-    public DateTimeOffset UpdatedAt { get; set; }
-}
-/// <summary>İş emri öncelik sabitleri.</summary>
-public static class WorkOrderPriorities
-{
-    public const string Low = "Low";
-    public const string Medium = "Medium";
-    public const string High = "High";
-    public const string Critical = "Critical";
-    public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
-    {
-        Low, Medium, High, Critical,
-    };
-    public static bool IsValid(string? value) => value is not null && All.Contains(value);
-}
-/// <summary>İş emri durum sabitleri (Kanban aşamaları).</summary>
-public static class WorkOrderStatuses
-{
-    public const string Open = "Open";
-    public const string InProgress = "InProgress";
-    /// <summary>Onay motoru etkinken Resolved/Closed'a geçiş öncesi ara durum.</summary>
-    public const string PendingApproval = "PendingApproval";
-    public const string Resolved = "Resolved";
-    public const string Closed = "Closed";
-    public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
-    {
-        Open, InProgress, PendingApproval, Resolved, Closed,
-    };
-    public static bool IsValid(string? value) => value is not null && All.Contains(value);
-}
-/// <summary>İş emri geçmişi/olay eylem sabitleri (zaman çizelgesi denetimi).</summary>
-public static class WorkOrderActions
-{
-    public const string Created = "CREATED";
-    public const string Assigned = "ASSIGNED";
-    public const string StatusChange = "STATUS_CHANGE";
-    public const string ApprovalRequested = "STATUS_CHANGE_REQUESTED";
-    public const string Approved = "APPROVED";
-    public const string Rejected = "REJECTED";
 }
 </file>
 
@@ -25063,91 +24976,37 @@ export default defineConfig({
 });
 </file>
 
-<file path="src/EdgeGateway.Core/Abstractions/IScadaRepositories.cs">
+<file path="src/EdgeGateway.Core/Abstractions/IWorkOrderRepository.cs">
 using EdgeGateway.Core.Models;
 namespace EdgeGateway.Core.Abstractions;
-/// <summary>SCADA ekran/pano düzenlerinin kalıcılık sözleşmesi.</summary>
-public interface IScadaLayoutRepository
+/// <summary>Bakım iş emri (work order) deposu.</summary>
+public interface IWorkOrderRepository
 {
-    /// <summary>Tüm düzenleri döndürür; <paramref name="type"/> verilirse filtreler.</summary>
-    Task<List<ScadaLayout>> GetAllAsync(string? type = null, CancellationToken ct = default);
-    Task<ScadaLayout?> GetByIdAsync(string id, CancellationToken ct = default);
-    /// <summary>Belirtilen tipin varsayılan düzenini döndürür (yoksa ilk kayıt).</summary>
-    Task<ScadaLayout?> GetDefaultAsync(string type, CancellationToken ct = default);
-    /// <summary>Düzeni ekler veya günceller (upsert).</summary>
-    Task<ScadaLayout> SaveAsync(ScadaLayout layout, CancellationToken ct = default);
+    /// <summary>İsteğe bağlı durum/öncelik/atanan filtreleriyle iş emirlerini listeler.</summary>
+    Task<List<WorkOrder>> GetAllAsync(
+        string? status = null,
+        string? priority = null,
+        string? assignedTo = null,
+        CancellationToken ct = default);
+    Task<WorkOrder?> GetByIdAsync(string id, CancellationToken ct = default);
+    /// <summary>Yeni iş emri ekler (Id boşsa GUID üretilir) ve kaydı döner.</summary>
+    Task<WorkOrder> CreateAsync(WorkOrder order, CancellationToken ct = default);
+    /// <summary>Durum/atama/öncelik/notlar/son tarih alanlarını günceller.</summary>
+    Task<WorkOrder?> UpdateAsync(WorkOrder order, CancellationToken ct = default);
     Task<bool> DeleteAsync(string id, CancellationToken ct = default);
-    /// <summary>Bir düzeni kendi tipi içinde varsayılan yapar (diğerlerini temizler).</summary>
-    Task<bool> SetDefaultAsync(string id, CancellationToken ct = default);
-}
-/// <summary>SCADA alarm kuralı ve olay kalıcılığı.</summary>
-public interface IScadaAlarmRepository
-{
-    // --- Kurallar ---
-    Task<List<ScadaAlarmRule>> GetRulesAsync(CancellationToken ct = default);
-    Task<List<ScadaAlarmRule>> GetEnabledRulesAsync(CancellationToken ct = default);
-    Task<ScadaAlarmRule?> GetRuleByIdAsync(string id, CancellationToken ct = default);
-    Task<ScadaAlarmRule> SaveRuleAsync(ScadaAlarmRule rule, CancellationToken ct = default);
-    Task<bool> DeleteRuleAsync(string id, CancellationToken ct = default);
-    // --- Olaylar ---
-    /// <summary>Bir kural için hâlâ aktif olan olayı döndürür (yoksa null).</summary>
-    Task<ScadaAlarmEvent?> GetOpenEventAsync(string ruleId, CancellationToken ct = default);
-    Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
     /// <summary>
-    /// Toplu alarm olayı ekleme — tüm olaylar tek bir işlem (transaction)
-    /// içinde yazılır. Yüksek hacimli alarm patlamalarında WAL batching sağlar.
+    /// Belirtilen alarm ID'sine bağlı, hâlâ açık (Open/InProgress/PendingApproval)
+    /// durumda olan en son iş emrini döndürür. Yoksa null.
+    /// ISA-18.2 titreşim bastırma: mükerrer iş emri oluşumunu engeller.
     /// </summary>
-    Task InsertEventsBatchAsync(IReadOnlyList<ScadaAlarmEvent> events, CancellationToken ct = default);
-    Task<bool> UpdateEventStateAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
+    Task<WorkOrder?> FindActiveByAlarmIdAsync(string triggeredByAlarmId, CancellationToken ct = default);
     /// <summary>
-    /// Toplu durum güncellemesi — tek işlem içinde birden çok olayın
-    /// durumunu, silinme ve onay zamanlarını günceller.
+    /// Belirtilen alarm kuralına (AlarmRuleId) bağlı, hâlâ açık
+    /// (Open/InProgress/PendingApproval) durumda olan en son iş emrini döndürür.
+    /// ISA-18.2: kural düzeyinde tekilleştirme — aynı kuraldan gelen tekrarlı
+    /// iş emirlerini engeller.
     /// </summary>
-    Task BulkUpdateEventStatesAsync(IReadOnlyList<ScadaAlarmEvent> events, CancellationToken ct = default);
-    /// <summary>Aktif (devam eden) alarmlar — en kritik ve en yeni önce.</summary>
-    Task<List<ScadaAlarmEvent>> GetActiveEventsAsync(CancellationToken ct = default);
-    /// <summary>Geçmiş dâhil tüm olaylar.</summary>
-    Task<List<ScadaAlarmEvent>> GetEventHistoryAsync(int limit = 200, CancellationToken ct = default);
-    Task<ScadaAlarmEvent?> GetEventByIdAsync(long id, CancellationToken ct = default);
-    /// <summary>Bir olayı onaylar; durum ActiveUnack→ActiveAck / ClearedUnack→ClearedAck.</summary>
-    Task<ScadaAlarmEvent?> AcknowledgeAsync(long id, string? acknowledgedBy, CancellationToken ct = default);
-    /// <summary>Onaylanmamış tüm olayları toplu onaylar; onaylanan sayısını döndürür.</summary>
-    Task<int> AcknowledgeAllAsync(string? acknowledgedBy, CancellationToken ct = default);
-    Task<AlarmSummary> GetSummaryAsync(CancellationToken ct = default);
-    // --- Shelving (Rafa Kaldırma) ---
-    /// <summary>
-    /// Aktif alarmı belirtilen süreyle rafa kaldırır.
-    /// Raf süresince alarm banner'da gösterilmez ve yeni tetikleme yapılmaz.
-    /// Süre dolduğunda alarm tekrar görünür hale gelir.
-    /// </summary>
-    Task<bool> ShelveAsync(long eventId, DateTimeOffset until, string? shelvedBy, string? reason, CancellationToken ct = default);
-    /// <summary>Rafa kaldırmayı manuel olarak kaldırır.</summary>
-    Task<bool> UnshelveAsync(long eventId, CancellationToken ct = default);
-    /// <summary>Süresi dolmuş rafa kaldırmaları temizler, etkilenen olayları döndürür.</summary>
-    Task<List<ScadaAlarmEvent>> ClearExpiredShelvesAsync(CancellationToken ct = default);
-    // --- Suppression (Bastırma) ---
-    /// <summary>
-    /// Bir alarm kuralını belirtilen süreyle bastırır.
-    /// Bastırma süresince kurala ait yeni olay tetiklenmez.
-    /// Bakım çalışmaları sırasında yanlış alarm yağmurunu önler.
-    /// </summary>
-    Task<bool> SuppressRuleAsync(string ruleId, DateTimeOffset until, string? reason, CancellationToken ct = default);
-    /// <summary>Kural bastırmasını manuel olarak kaldırır.</summary>
-    Task<bool> UnsuppressRuleAsync(string ruleId, CancellationToken ct = default);
-    /// <summary>Süresi dolmuş bastırmaları temizler, etkilenen kural ID'lerini döndürür.</summary>
-    Task<List<string>> ClearExpiredSuppressionsAsync(CancellationToken ct = default);
-}
-/// <summary>SMTP ayarlarının kalıcılığı.</summary>
-public interface ISmtpSettingsRepository
-{
-    Task<SmtpSettings> GetAsync(CancellationToken ct = default);
-    /// <summary>
-    /// Ayarları kaydeder. <paramref name="plainPassword"/> null ise mevcut
-    /// şifreli parola korunur (UI parolayı geri göndermez).
-    /// </summary>
-    Task<SmtpSettings> SaveAsync(SmtpSettings settings, string? plainPassword, CancellationToken ct = default);
-    /// <summary>Gönderim için çözülmüş (açık) parolayı döndürür.</summary>
-    Task<string> GetDecryptedPasswordAsync(CancellationToken ct = default);
+    Task<WorkOrder?> FindActiveByRuleIdAsync(string alarmRuleId, CancellationToken ct = default);
 }
 </file>
 
@@ -25212,6 +25071,77 @@ public class TagDefinition
     public DateTimeOffset CreatedAt { get; set; }
     /// <summary>Kaydın son güncellendiği zaman.</summary>
     public DateTimeOffset UpdatedAt { get; set; }
+}
+</file>
+
+<file path="src/EdgeGateway.Core/Models/WorkOrder.cs">
+namespace EdgeGateway.Core.Models;
+/// <summary>
+/// Bakım iş emri (work order / ticket). Elle veya bir alarm tetiği tarafından
+/// otomatik oluşturulur. <see cref="TriggeredByAlarmId"/> doluysa bağlı alarm
+/// olayına referans verir.
+/// </summary>
+public sealed class WorkOrder
+{
+    public string Id { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    /// <summary>Low | Medium | High | Critical.</summary>
+    public string Priority { get; set; } = WorkOrderPriorities.Medium;
+    /// <summary>Open | InProgress | Resolved | Closed.</summary>
+    public string Status { get; set; } = WorkOrderStatuses.Open;
+    /// <summary>Atanan teknisyen (kullanıcı adı). Boşsa atanmamış.</summary>
+    public string? AssignedToUserId { get; set; }
+    /// <summary>Bu iş emrini doğuran alarm olayının kimliği (varsa).</summary>
+    public string? TriggeredByAlarmId { get; set; }
+    /// <summary>
+    /// Bu iş emrini doğuran alarm kuralının kimliği.
+    /// ISA-18.2: Aynı kuraldan birden fazla iş emri oluşmasını engellemek için kullanılır.
+    /// </summary>
+    public string? AlarmRuleId { get; set; }
+    /// <summary>Çözüm/onarım notları (kapanışta doldurulur).</summary>
+    public string? ResolutionNotes { get; set; }
+    public DateTimeOffset? DueDate { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+/// <summary>İş emri öncelik sabitleri.</summary>
+public static class WorkOrderPriorities
+{
+    public const string Low = "Low";
+    public const string Medium = "Medium";
+    public const string High = "High";
+    public const string Critical = "Critical";
+    public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
+    {
+        Low, Medium, High, Critical,
+    };
+    public static bool IsValid(string? value) => value is not null && All.Contains(value);
+}
+/// <summary>İş emri durum sabitleri (Kanban aşamaları).</summary>
+public static class WorkOrderStatuses
+{
+    public const string Open = "Open";
+    public const string InProgress = "InProgress";
+    /// <summary>Onay motoru etkinken Resolved/Closed'a geçiş öncesi ara durum.</summary>
+    public const string PendingApproval = "PendingApproval";
+    public const string Resolved = "Resolved";
+    public const string Closed = "Closed";
+    public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
+    {
+        Open, InProgress, PendingApproval, Resolved, Closed,
+    };
+    public static bool IsValid(string? value) => value is not null && All.Contains(value);
+}
+/// <summary>İş emri geçmişi/olay eylem sabitleri (zaman çizelgesi denetimi).</summary>
+public static class WorkOrderActions
+{
+    public const string Created = "CREATED";
+    public const string Assigned = "ASSIGNED";
+    public const string StatusChange = "STATUS_CHANGE";
+    public const string ApprovalRequested = "STATUS_CHANGE_REQUESTED";
+    public const string Approved = "APPROVED";
+    public const string Rejected = "REJECTED";
 }
 </file>
 
@@ -26323,327 +26253,6 @@ public sealed class AssigneeDto
 {
     public string Username { get; set; } = string.Empty;
     public string FullName { get; set; } = string.Empty;
-}
-</file>
-
-<file path="src/EdgeGateway.Host/Maintenance/WorkOrderService.cs">
-using EdgeGateway.Core.Abstractions;
-using EdgeGateway.Core.Models;
-using EdgeGateway.Host.Api;
-using EdgeGateway.Host.Config;
-using Microsoft.AspNetCore.SignalR;
-namespace EdgeGateway.Host.Maintenance;
-/// <summary>Bir eylemi yapan aktör (denetim/bildirim için).</summary>
-public readonly record struct ActorContext(string UserId, string Name, string Role)
-{
-    public static readonly ActorContext System = new("system", "System", "system");
-}
-/// <summary>Onay motoru ayarlarının salt-okunur görünümü (frontend için).</summary>
-public sealed class ApprovalSettingsDto
-{
-    public bool Enabled { get; set; }
-    public string Structure { get; set; } = "RoleBased";
-    public List<string> ApprovalRoles { get; set; } = new();
-}
-/// <summary>
-/// SignalR ile tüm bağlı oturumlara yayınlanan iş emri değişiklik olayı
-/// ("WorkOrderChanged"). Diğer operatör/supervisor panoları Kanban kartlarını
-/// gerçek zamanlı günceller.
-/// </summary>
-public sealed class WorkOrderChangeEvent
-{
-    public string Id { get; set; } = string.Empty;
-    public string Status { get; set; } = string.Empty;
-    public string Title { get; set; } = string.Empty;
-    public string Priority { get; set; } = string.Empty;
-    public string? AssignedToUserId { get; set; }
-    /// <summary>created | updated | approved | rejected | deleted</summary>
-    public string Action { get; set; } = string.Empty;
-    public string ActorName { get; set; } = string.Empty;
-}
-/// <summary>
-/// Bakım iş emri iş mantığı: CRUD, zaman çizelgesi denetimi, bildirimler ve
-/// yapılandırılabilir onay iş akışı. REST uç noktaları ve alarm değerlendiricisi
-/// bu servisi kullanır.
-/// </summary>
-public sealed class WorkOrderService
-{
-    private readonly IWorkOrderRepository _repo;
-    private readonly IWorkOrderHistoryRepository _history;
-    private readonly INotificationRepository _notifications;
-    private readonly IUserRepository _users;
-    private readonly RuntimeConfig _config;
-    private readonly IHubContext<EdgeHub> _hub;
-    private readonly ILogger<WorkOrderService> _logger;
-    public WorkOrderService(
-        IWorkOrderRepository repo,
-        IWorkOrderHistoryRepository history,
-        INotificationRepository notifications,
-        IUserRepository users,
-        RuntimeConfig config,
-        IHubContext<EdgeHub> hub,
-        ILogger<WorkOrderService> logger)
-    {
-        _repo = repo;
-        _history = history;
-        _notifications = notifications;
-        _users = users;
-        _config = config;
-        _hub = hub;
-        _logger = logger;
-    }
-    // ---- onay ayarları -------------------------------------------------
-    public ApprovalSettingsDto GetApprovalSettings() => new()
-    {
-        Enabled = _config.EnableWorkOrderApproval,
-        Structure = _config.ApprovalStructure,
-        ApprovalRoles = ParseRoles(_config.ApprovalRoles),
-    };
-    /// <summary>Verilen rol onaylamaya yetkili mi?</summary>
-    public bool IsApprover(string? role)
-    {
-        if (!_config.EnableWorkOrderApproval) return false;
-        var r = (role ?? string.Empty).ToLowerInvariant();
-        if (string.Equals(_config.ApprovalStructure, "ManagerBased", StringComparison.OrdinalIgnoreCase))
-        {
-            return r == RbacRoleName.Admin;
-        }
-        return ParseRoles(_config.ApprovalRoles).Contains(r);
-    }
-    private static List<string> ParseRoles(string csv) =>
-        (csv ?? string.Empty)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(s => s.ToLowerInvariant())
-            .ToList();
-    // ---- sorgular ------------------------------------------------------
-    public Task<List<WorkOrder>> ListAsync(
-        string? status, string? priority, string? assignedTo, CancellationToken ct = default) =>
-        _repo.GetAllAsync(status, priority, assignedTo, ct);
-    public Task<WorkOrder?> GetAsync(string id, CancellationToken ct = default) =>
-        _repo.GetByIdAsync(id, ct);
-    public Task<List<WorkOrderHistory>> GetHistoryAsync(string id, CancellationToken ct = default) =>
-        _history.GetForWorkOrderAsync(id, ct);
-    // ---- oluşturma -----------------------------------------------------
-    public async Task<WorkOrder> CreateAsync(WorkOrder order, ActorContext actor, CancellationToken ct = default)
-    {
-        if (!WorkOrderPriorities.IsValid(order.Priority)) order.Priority = WorkOrderPriorities.Medium;
-        order.Status = WorkOrderStatuses.Open;
-        var created = await _repo.CreateAsync(order, ct);
-        await LogAsync(created.Id, actor, WorkOrderActions.Created,
-            null, WorkOrderStatuses.Open, $"Created '{created.Title}'", ct);
-        if (!string.IsNullOrWhiteSpace(created.AssignedToUserId))
-        {
-            await LogAsync(created.Id, actor, WorkOrderActions.Assigned,
-                null, null, $"Assigned to {created.AssignedToUserId}", ct);
-            await NotifyUserAsync(created.AssignedToUserId!, NotificationTypes.Assignment,
-                "Work order assigned", $"You were assigned '{created.Title}'.", ct);
-        }
-        await BroadcastAsync(created, "created", actor, ct);
-        return created;
-    }
-    /// <summary>Tetiklenen alarmdan otomatik yüksek öncelikli iş emri (system aktörü).</summary>
-    public async Task<WorkOrder> CreateFromAlarmAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
-    {
-        var priority = string.Equals(evt.Severity, AlarmSeverities.Critical, StringComparison.OrdinalIgnoreCase)
-            ? WorkOrderPriorities.Critical
-            : WorkOrderPriorities.High;
-        var order = await _repo.CreateAsync(new WorkOrder
-        {
-            Title = $"[ALARM] {evt.RuleName}",
-            Description =
-                $"Otomatik oluşturuldu — '{evt.RuleName}' alarmı tetiklendi. " +
-                $"Etiket: {evt.TagId}, ölçülen değer: {evt.ValueAtTrigger}, eşik: {evt.ThresholdValue} " +
-                $"({evt.AlarmType}, {evt.Severity}).",
-            Priority = priority,
-            Status = WorkOrderStatuses.Open,
-            TriggeredByAlarmId = evt.Id.ToString(),
-            CreatedAt = DateTimeOffset.UtcNow,
-        }, ct);
-        await LogAsync(order.Id, ActorContext.System, WorkOrderActions.Created,
-            null, WorkOrderStatuses.Open, $"Auto-created from alarm #{evt.Id}", ct);
-        // Bakım personeline (supervisor + admin) bildirim gönder.
-        await NotifyRolesAsync(new[] { RbacRoleName.Supervisor, RbacRoleName.Admin },
-            NotificationTypes.Alarm, "Alarm work order created",
-            $"'{order.Title}' ({priority}) was auto-created by an alarm.", ct);
-        await BroadcastAsync(order, "created", ActorContext.System, ct);
-        _logger.LogInformation(
-            "İş emri otomatik oluşturuldu: {Id} ({Priority}) — alarm #{AlarmId}",
-            order.Id, order.Priority, evt.Id);
-        return order;
-    }
-    // ---- güncelleme (onay iş akışı dahil) ------------------------------
-    public async Task<WorkOrder?> UpdateAsync(WorkOrder patch, ActorContext actor, CancellationToken ct = default)
-    {
-        var existing = await _repo.GetByIdAsync(patch.Id, ct);
-        if (existing is null) return null;
-        var fromStatus = existing.Status;
-        var oldAssignee = existing.AssignedToUserId;
-        var requestedStatus = WorkOrderStatuses.IsValid(patch.Status) ? patch.Status : existing.Status;
-        // Onay motoru: Resolved/Closed'a geçiş PendingApproval'a yönlendirilir.
-        var approvalRequested = false;
-        var effectiveStatus = requestedStatus;
-        if (_config.EnableWorkOrderApproval
-            && (requestedStatus == WorkOrderStatuses.Resolved || requestedStatus == WorkOrderStatuses.Closed)
-            && fromStatus != requestedStatus
-            && fromStatus != WorkOrderStatuses.PendingApproval)
-        {
-            effectiveStatus = WorkOrderStatuses.PendingApproval;
-            approvalRequested = true;
-        }
-        existing.Title = patch.Title;
-        existing.Description = patch.Description;
-        if (WorkOrderPriorities.IsValid(patch.Priority)) existing.Priority = patch.Priority;
-        existing.AssignedToUserId = patch.AssignedToUserId;
-        existing.ResolutionNotes = patch.ResolutionNotes;
-        existing.DueDate = patch.DueDate;
-        existing.Status = effectiveStatus;
-        var updated = await _repo.UpdateAsync(existing, ct);
-        if (updated is null) return null;
-        // Atama değişikliği.
-        if (!string.Equals(oldAssignee, updated.AssignedToUserId, StringComparison.OrdinalIgnoreCase))
-        {
-            await LogAsync(updated.Id, actor, WorkOrderActions.Assigned,
-                null, null,
-                string.IsNullOrWhiteSpace(updated.AssignedToUserId)
-                    ? "Unassigned" : $"Assigned to {updated.AssignedToUserId}", ct);
-            if (!string.IsNullOrWhiteSpace(updated.AssignedToUserId))
-            {
-                await NotifyUserAsync(updated.AssignedToUserId!, NotificationTypes.Assignment,
-                    "Work order assigned", $"You were assigned '{updated.Title}'.", ct);
-            }
-        }
-        // Durum değişikliği / onay talebi.
-        if (approvalRequested)
-        {
-            await LogAsync(updated.Id, actor, WorkOrderActions.ApprovalRequested,
-                fromStatus, requestedStatus,
-                $"Requested transition to {requestedStatus}; awaiting approval", ct);
-            await NotifyApproversAsync(NotificationTypes.Approval, "Work order needs approval",
-                $"'{updated.Title}' is pending approval to {requestedStatus}.", ct);
-        }
-        else if (effectiveStatus != fromStatus)
-        {
-            await LogAsync(updated.Id, actor, WorkOrderActions.StatusChange,
-                fromStatus, effectiveStatus, patch.ResolutionNotes, ct);
-        }
-        await BroadcastAsync(updated, approvalRequested ? "approval-requested" : "updated", actor, ct);
-        return updated;
-    }
-    // ---- onay / ret ----------------------------------------------------
-    public async Task<WorkOrder?> ApproveAsync(
-        string id, ActorContext actor, string? notes, CancellationToken ct = default)
-    {
-        var existing = await _repo.GetByIdAsync(id, ct);
-        if (existing is null) return null;
-        if (existing.Status != WorkOrderStatuses.PendingApproval) return existing;
-        // Talep edilen hedef durumu geçmişten çöz (Resolved/Closed); yoksa Resolved.
-        var history = await _history.GetForWorkOrderAsync(id, ct);
-        var target = history.LastOrDefault(h => h.Action == WorkOrderActions.ApprovalRequested)?.ToStatus
-                     ?? WorkOrderStatuses.Resolved;
-        existing.Status = target;
-        if (!string.IsNullOrWhiteSpace(notes)) existing.ResolutionNotes = notes;
-        var updated = await _repo.UpdateAsync(existing, ct);
-        await LogAsync(id, actor, WorkOrderActions.Approved,
-            WorkOrderStatuses.PendingApproval, target, notes, ct);
-        if (!string.IsNullOrWhiteSpace(existing.AssignedToUserId))
-        {
-            await NotifyUserAsync(existing.AssignedToUserId!, NotificationTypes.Approval,
-                "Work order approved", $"'{existing.Title}' was approved by {actor.Name}.", ct);
-        }
-        if (updated is not null) await BroadcastAsync(updated, "approved", actor, ct);
-        return updated;
-    }
-    public async Task<WorkOrder?> RejectAsync(
-        string id, ActorContext actor, string? notes, CancellationToken ct = default)
-    {
-        var existing = await _repo.GetByIdAsync(id, ct);
-        if (existing is null) return null;
-        if (existing.Status != WorkOrderStatuses.PendingApproval) return existing;
-        existing.Status = WorkOrderStatuses.InProgress;
-        var updated = await _repo.UpdateAsync(existing, ct);
-        await LogAsync(id, actor, WorkOrderActions.Rejected,
-            WorkOrderStatuses.PendingApproval, WorkOrderStatuses.InProgress, notes, ct);
-        if (!string.IsNullOrWhiteSpace(existing.AssignedToUserId))
-        {
-            await NotifyUserAsync(existing.AssignedToUserId!, NotificationTypes.Approval,
-                "Work order rejected", $"'{existing.Title}' was rejected by {actor.Name}.", ct);
-        }
-        if (updated is not null) await BroadcastAsync(updated, "rejected", actor, ct);
-        return updated;
-    }
-    public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
-    {
-        var ok = await _repo.DeleteAsync(id, ct);
-        if (ok) await BroadcastDeletedAsync(id, ct);
-        return ok;
-    }
-    // ---- yardımcılar ---------------------------------------------------
-    /// <summary>Tüm bağlı SignalR oturumlarına iş emri değişikliğini yayınlar.</summary>
-    private Task BroadcastAsync(WorkOrder order, string action, ActorContext actor, CancellationToken ct) =>
-        _hub.Clients.All.SendAsync("WorkOrderChanged", new WorkOrderChangeEvent
-        {
-            Id = order.Id,
-            Status = order.Status,
-            Title = order.Title,
-            Priority = order.Priority,
-            AssignedToUserId = order.AssignedToUserId,
-            Action = action,
-            ActorName = string.IsNullOrWhiteSpace(actor.Name) ? actor.UserId : actor.Name,
-        }, ct);
-    /// <summary>Silme yayını (yalnızca kimlik gerekir).</summary>
-    private Task BroadcastDeletedAsync(string id, CancellationToken ct) =>
-        _hub.Clients.All.SendAsync("WorkOrderChanged", new WorkOrderChangeEvent
-        {
-            Id = id,
-            Action = "deleted",
-        }, ct);
-    private Task LogAsync(
-        string woId, ActorContext actor, string action,
-        string? from, string? to, string? comments, CancellationToken ct) =>
-        _history.AddAsync(new WorkOrderHistory
-        {
-            WorkOrderId = woId,
-            ActorUserId = actor.UserId,
-            ActorName = string.IsNullOrWhiteSpace(actor.Name) ? actor.UserId : actor.Name,
-            Action = action,
-            FromStatus = from,
-            ToStatus = to,
-            Comments = comments,
-            CreatedAt = DateTimeOffset.UtcNow,
-        }, ct);
-    private Task NotifyUserAsync(string userId, string type, string title, string message, CancellationToken ct) =>
-        _notifications.AddAsync(new Notification
-        {
-            UserId = userId,
-            Title = title,
-            Message = message,
-            Type = type,
-            CreatedAt = DateTimeOffset.UtcNow,
-        }, ct);
-    private async Task NotifyRolesAsync(
-        IEnumerable<string> roles, string type, string title, string message, CancellationToken ct)
-    {
-        var set = roles.Select(r => r.ToLowerInvariant()).ToHashSet();
-        var users = await _users.GetAllAsync(ct);
-        foreach (var u in users.Where(u => u.Enabled && set.Contains(u.Role.ToLowerInvariant())))
-        {
-            await NotifyUserAsync(u.Username, type, title, message, ct);
-        }
-    }
-    private async Task NotifyApproversAsync(string type, string title, string message, CancellationToken ct)
-    {
-        var users = await _users.GetAllAsync(ct);
-        foreach (var u in users.Where(u => u.Enabled && IsApprover(u.Role)))
-        {
-            await NotifyUserAsync(u.Username, type, title, message, ct);
-        }
-    }
-}
-/// <summary>RBAC rol adı sabitleri (Api katmanına bağımlılık olmadan).</summary>
-internal static class RbacRoleName
-{
-    public const string Admin = "admin";
-    public const string Supervisor = "supervisor";
 }
 </file>
 
@@ -30414,6 +30023,106 @@ function RuleModal({
 }
 </file>
 
+<file path="src/EdgeGateway.Core/Abstractions/IScadaRepositories.cs">
+using EdgeGateway.Core.Models;
+namespace EdgeGateway.Core.Abstractions;
+/// <summary>SCADA ekran/pano düzenlerinin kalıcılık sözleşmesi.</summary>
+public interface IScadaLayoutRepository
+{
+    /// <summary>Tüm düzenleri döndürür; <paramref name="type"/> verilirse filtreler.</summary>
+    Task<List<ScadaLayout>> GetAllAsync(string? type = null, CancellationToken ct = default);
+    Task<ScadaLayout?> GetByIdAsync(string id, CancellationToken ct = default);
+    /// <summary>Belirtilen tipin varsayılan düzenini döndürür (yoksa ilk kayıt).</summary>
+    Task<ScadaLayout?> GetDefaultAsync(string type, CancellationToken ct = default);
+    /// <summary>Düzeni ekler veya günceller (upsert).</summary>
+    Task<ScadaLayout> SaveAsync(ScadaLayout layout, CancellationToken ct = default);
+    Task<bool> DeleteAsync(string id, CancellationToken ct = default);
+    /// <summary>Bir düzeni kendi tipi içinde varsayılan yapar (diğerlerini temizler).</summary>
+    Task<bool> SetDefaultAsync(string id, CancellationToken ct = default);
+}
+/// <summary>SCADA alarm kuralı ve olay kalıcılığı.</summary>
+public interface IScadaAlarmRepository
+{
+    // --- Kurallar ---
+    Task<List<ScadaAlarmRule>> GetRulesAsync(CancellationToken ct = default);
+    Task<List<ScadaAlarmRule>> GetEnabledRulesAsync(CancellationToken ct = default);
+    Task<ScadaAlarmRule?> GetRuleByIdAsync(string id, CancellationToken ct = default);
+    Task<ScadaAlarmRule> SaveRuleAsync(ScadaAlarmRule rule, CancellationToken ct = default);
+    Task<bool> DeleteRuleAsync(string id, CancellationToken ct = default);
+    // --- Olaylar ---
+    /// <summary>Bir kural için hâlâ aktif olan olayı döndürür (yoksa null).</summary>
+    Task<ScadaAlarmEvent?> GetOpenEventAsync(string ruleId, CancellationToken ct = default);
+    /// <summary>
+    /// Onaylanmamış tüm olayları döndürür (ActiveUnack, ClearedUnack).
+    /// ISA-18.2: Yeniden başlatmada tüm açık döngüleri hatırlamak için kullanılır.
+    /// </summary>
+    Task<List<ScadaAlarmEvent>> GetAllUnacknowledgedEventsAsync(CancellationToken ct = default);
+    Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
+    /// <summary>
+    /// Toplu alarm olayı ekleme — tüm olaylar tek bir işlem (transaction)
+    /// içinde yazılır. Yüksek hacimli alarm patlamalarında WAL batching sağlar.
+    /// </summary>
+    Task InsertEventsBatchAsync(IReadOnlyList<ScadaAlarmEvent> events, CancellationToken ct = default);
+    Task<bool> UpdateEventStateAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
+    /// <summary>
+    /// Titreşen (chattering) bir alarm döngüsünde mevcut olayın
+    /// <c>last_occurrence_time</c> ve <c>occurrence_count</c> alanlarını
+    /// günceller. Yeni olay eklemez, yalnızca sayacı ilerletir.
+    /// ISA-18.2 titreşim bastırma için kullanılır.
+    /// </summary>
+    Task<bool> UpdateOccurrenceAsync(long eventId, DateTimeOffset lastOccurrenceTime, int occurrenceCount, CancellationToken ct = default);
+    /// <summary>
+    /// Toplu durum güncellemesi — tek işlem içinde birden çok olayın
+    /// durumunu, silinme ve onay zamanlarını günceller.
+    /// </summary>
+    Task BulkUpdateEventStatesAsync(IReadOnlyList<ScadaAlarmEvent> events, CancellationToken ct = default);
+    /// <summary>Aktif (devam eden) alarmlar — en kritik ve en yeni önce.</summary>
+    Task<List<ScadaAlarmEvent>> GetActiveEventsAsync(CancellationToken ct = default);
+    /// <summary>Geçmiş dâhil tüm olaylar.</summary>
+    Task<List<ScadaAlarmEvent>> GetEventHistoryAsync(int limit = 200, CancellationToken ct = default);
+    Task<ScadaAlarmEvent?> GetEventByIdAsync(long id, CancellationToken ct = default);
+    /// <summary>Bir olayı onaylar; durum ActiveUnack→ActiveAck / ClearedUnack→ClearedAck.</summary>
+    Task<ScadaAlarmEvent?> AcknowledgeAsync(long id, string? acknowledgedBy, CancellationToken ct = default);
+    /// <summary>Onaylanmamış tüm olayları toplu onaylar; onaylanan sayısını döndürür.</summary>
+    Task<int> AcknowledgeAllAsync(string? acknowledgedBy, CancellationToken ct = default);
+    Task<AlarmSummary> GetSummaryAsync(CancellationToken ct = default);
+    // --- Shelving (Rafa Kaldırma) ---
+    /// <summary>
+    /// Aktif alarmı belirtilen süreyle rafa kaldırır.
+    /// Raf süresince alarm banner'da gösterilmez ve yeni tetikleme yapılmaz.
+    /// Süre dolduğunda alarm tekrar görünür hale gelir.
+    /// </summary>
+    Task<bool> ShelveAsync(long eventId, DateTimeOffset until, string? shelvedBy, string? reason, CancellationToken ct = default);
+    /// <summary>Rafa kaldırmayı manuel olarak kaldırır.</summary>
+    Task<bool> UnshelveAsync(long eventId, CancellationToken ct = default);
+    /// <summary>Süresi dolmuş rafa kaldırmaları temizler, etkilenen olayları döndürür.</summary>
+    Task<List<ScadaAlarmEvent>> ClearExpiredShelvesAsync(CancellationToken ct = default);
+    // --- Suppression (Bastırma) ---
+    /// <summary>
+    /// Bir alarm kuralını belirtilen süreyle bastırır.
+    /// Bastırma süresince kurala ait yeni olay tetiklenmez.
+    /// Bakım çalışmaları sırasında yanlış alarm yağmurunu önler.
+    /// </summary>
+    Task<bool> SuppressRuleAsync(string ruleId, DateTimeOffset until, string? reason, CancellationToken ct = default);
+    /// <summary>Kural bastırmasını manuel olarak kaldırır.</summary>
+    Task<bool> UnsuppressRuleAsync(string ruleId, CancellationToken ct = default);
+    /// <summary>Süresi dolmuş bastırmaları temizler, etkilenen kural ID'lerini döndürür.</summary>
+    Task<List<string>> ClearExpiredSuppressionsAsync(CancellationToken ct = default);
+}
+/// <summary>SMTP ayarlarının kalıcılığı.</summary>
+public interface ISmtpSettingsRepository
+{
+    Task<SmtpSettings> GetAsync(CancellationToken ct = default);
+    /// <summary>
+    /// Ayarları kaydeder. <paramref name="plainPassword"/> null ise mevcut
+    /// şifreli parola korunur (UI parolayı geri göndermez).
+    /// </summary>
+    Task<SmtpSettings> SaveAsync(SmtpSettings settings, string? plainPassword, CancellationToken ct = default);
+    /// <summary>Gönderim için çözülmüş (açık) parolayı döndürür.</summary>
+    Task<string> GetDecryptedPasswordAsync(CancellationToken ct = default);
+}
+</file>
+
 <file path="src/EdgeGateway.Host/Adapters/ModbusTcpAdapter.cs">
 using System.Threading.Channels;
 using EdgeGateway.Core.Abstractions;
@@ -30800,327 +30509,6 @@ public sealed class RuntimeConfig
     /// Varsayılan: supervisor, admin.
     /// </summary>
     public string ApprovalRoles { get; set; } = "supervisor,admin";
-}
-</file>
-
-<file path="src/EdgeGateway.Host/Scada/AlarmEvaluatorService.cs">
-using System.Collections.Concurrent;
-using EdgeGateway.Core.Abstractions;
-using EdgeGateway.Core.Models;
-using EdgeGateway.Host.Api;
-using Microsoft.AspNetCore.SignalR;
-namespace EdgeGateway.Host.Scada;
-/// <summary>
-/// SCADA alarm değerlendirme motoru.
-///
-/// Veri hattındaki her etiket değeri, o etikete tanımlı etkin kurallara göre
-/// değerlendirilir. Alarm yaşam döngüsü:
-///
-///   (yok) --tetik--> ActiveUnack --onay--> ActiveAck
-///      |                  |                    |
-///      |               temizlen             temizlen
-///      |                  v                    v
-///      +-------------> ClearedUnack        ClearedAck
-///                          |
-///                        onay
-///                          v
-///                      ClearedAck
-///
-/// Ölü bant (deadband), alarmın temizlenmesi için değerin eşiği ters yönde
-/// bu kadar aşmasını şart koşar; eşik civarında salınan sinyallerde
-/// alarm yağmurunu (chattering) engeller.
-///
-/// Titreşim önleme (debounce): Tetikleme ve temizlenme için art arda
-/// belirli sayıda aynı durumun gözlenmesi gerekir. Bu, gürültülü
-/// sinyallerde anlık sıçramaların yanlış alarm oluşturmasını önler.
-/// </summary>
-public sealed class AlarmEvaluatorService
-{
-    private readonly IScadaAlarmRepository _repository;
-    private readonly IHubContext<EdgeHub> _hub;
-    private readonly SmtpNotificationService _notifier;
-    private readonly EdgeGateway.Host.Maintenance.WorkOrderService _workOrders;
-    private readonly ILogger<AlarmEvaluatorService> _logger;
-    /// <summary>
-    /// Etkin kuralların bellek içi kopyası (TagId → kurallar).
-    /// Her telemetri değerinde veritabanına gitmemek için önbelleklenir.
-    /// </summary>
-    private volatile Dictionary<string, List<ScadaAlarmRule>> _rulesByTag = new(StringComparer.Ordinal);
-    /// <summary>RuleId → açık olay kimliği. Aynı kural için mükerrer olay açılmasını önler.</summary>
-    private readonly ConcurrentDictionary<string, long> _openEvents = new(StringComparer.Ordinal);
-    /// <summary>
-    /// Titreşim önleme (debounce): RuleId → alarm koşulunun art arda kaç kez
-    /// sağlandığı. Eşiğe ulaşmadan tetikleme yapılmaz; gürültülü sinyallerde
-    /// yanlış alarm yağmurunu engeller.
-    /// </summary>
-    private readonly ConcurrentDictionary<string, int> _triggerDebounce = new(StringComparer.Ordinal);
-    /// <summary>RuleId → temizlenme koşulunun art arda kaç kez sağlandığı.</summary>
-    private readonly ConcurrentDictionary<string, int> _clearDebounce = new(StringComparer.Ordinal);
-    /// <summary>Tetikleme için gereken art arda değerlendirme sayısı (varsayılan 2).</summary>
-    private const int DefaultDebounceThreshold = 2;
-    public AlarmEvaluatorService(
-        IScadaAlarmRepository repository,
-        IHubContext<EdgeHub> hub,
-        SmtpNotificationService notifier,
-        EdgeGateway.Host.Maintenance.WorkOrderService workOrders,
-        ILogger<AlarmEvaluatorService> logger)
-    {
-        _repository = repository;
-        _hub = hub;
-        _notifier = notifier;
-        _workOrders = workOrders;
-        _logger = logger;
-    }
-    /// <summary>Kural önbelleğini veritabanından yeniler (açılışta ve kural değişiminde).</summary>
-    public async Task ReloadRulesAsync(CancellationToken ct = default)
-    {
-        var rules = await _repository.GetEnabledRulesAsync(ct);
-        var byTag = new Dictionary<string, List<ScadaAlarmRule>>(StringComparer.Ordinal);
-        foreach (var rule in rules)
-        {
-            if (!byTag.TryGetValue(rule.TagId, out var list))
-            {
-                list = new List<ScadaAlarmRule>();
-                byTag[rule.TagId] = list;
-            }
-            list.Add(rule);
-        }
-        _rulesByTag = byTag;
-        // Yeniden başlatmada açık olayları hatırla (aksi halde mükerrer olay açılır).
-        _openEvents.Clear();
-        _triggerDebounce.Clear();
-        _clearDebounce.Clear();
-        foreach (var active in await _repository.GetActiveEventsAsync(ct))
-        {
-            _openEvents[active.RuleId] = active.Id;
-        }
-        _logger.LogInformation(
-            "Alarm kuralları yüklendi: {RuleCount} kural / {TagCount} etiket, {OpenCount} açık alarm.",
-            rules.Count, byTag.Count, _openEvents.Count);
-    }
-    /// <summary>Tek bir telemetri değerini ilgili kurallara göre değerlendirir.</summary>
-    public async Task EvaluateAsync(TagValue value, CancellationToken ct = default)
-    {
-        // Sıcak yol: bu etikete kural yoksa hiçbir iş yapma.
-        if (!_rulesByTag.TryGetValue(value.TagId, out var rules) || rules.Count == 0)
-        {
-            return;
-        }
-        // Kalitesi kötü veriyle alarm tetiklemek yanıltıcı olur.
-        if (value.Quality != Quality.Good)
-        {
-            return;
-        }
-        foreach (var rule in rules)
-        {
-            try
-            {
-                await EvaluateRuleAsync(rule, value, ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex,
-                    "Alarm kuralı değerlendirilemedi: {RuleName} ({TagId})", rule.Name, rule.TagId);
-            }
-        }
-    }
-    private async Task EvaluateRuleAsync(ScadaAlarmRule rule, TagValue value, CancellationToken ct)
-    {
-        // Bastırma (suppression) kontrolü: kural bastırılmışsa yeni olay tetiklenmez.
-        // Bakım çalışmalarında yanlış alarm yağmurunu engeller.
-        if (rule.SuppressUntil.HasValue && rule.SuppressUntil.Value > DateTimeOffset.UtcNow)
-        {
-            return;
-        }
-        var inAlarm = IsInAlarm(rule, value.Value);
-        var hasOpen = _openEvents.TryGetValue(rule.Id, out var openId);
-        if (inAlarm && !hasOpen)
-        {
-            // Raf kontrolü: mevcut olay rafa kaldırılmışsa yeni tetikleme yapılmaz.
-            if (await IsShelvedAsync(rule.Id, ct))
-            {
-                return;
-            }
-            // Titreşim önleme: alarm koşulu art arda DebounceThreshold kez
-            // sağlanmadan tetikleme yapılmaz (sahte sinyal sıçramalarını filtreler).
-            var count = _triggerDebounce.AddOrUpdate(rule.Id, 1, (_, prev) => prev + 1);
-            // Karşıt sayacı sıfırla (temizlenme eğilimi kırıldı).
-            _clearDebounce.TryRemove(rule.Id, out _);
-            if (count >= DefaultDebounceThreshold)
-            {
-                _triggerDebounce.TryRemove(rule.Id, out _);
-                await RaiseAsync(rule, value, ct);
-            }
-            return;
-        }
-        if (inAlarm && hasOpen)
-        {
-            // Alarm hâlâ aktif; titreşim sayaçlarına dokunmaya gerek yok.
-            return;
-        }
-        if (!inAlarm && hasOpen && ShouldClear(rule, value.Value))
-        {
-            // Titreşim önleme: temizlenme koşulu da art arda DebounceThreshold kez
-            // sağlanmadan kapatılmaz (gürültüde hemen kapanıp tekrar açılmasını önler).
-            var count = _clearDebounce.AddOrUpdate(rule.Id, 1, (_, prev) => prev + 1);
-            // Karşıt sayacı sıfırla.
-            _triggerDebounce.TryRemove(rule.Id, out _);
-            if (count >= DefaultDebounceThreshold)
-            {
-                _clearDebounce.TryRemove(rule.Id, out _);
-                await ClearAsync(rule, openId, ct);
-            }
-            return;
-        }
-        if (!inAlarm)
-        {
-            // Değer normal sınırlarda, alarm yok → tetikleme sayacını sıfırla.
-            _triggerDebounce.TryRemove(rule.Id, out _);
-        }
-        if (!ShouldClear(rule, value.Value))
-        {
-            // Değer hâlâ temizlenme eşiğini aşmamış → temizlenme sayacını sıfırla.
-            _clearDebounce.TryRemove(rule.Id, out _);
-        }
-    }
-    /// <summary>Değer alarm koşulunu sağlıyor mu?</summary>
-    private static bool IsInAlarm(ScadaAlarmRule rule, double value) => rule.AlarmType switch
-    {
-        AlarmTypes.HighHigh or AlarmTypes.High => value > rule.ThresholdValue,
-        AlarmTypes.Low or AlarmTypes.LowLow => value < rule.ThresholdValue,
-        // Dijital eşleşme: kayan nokta toleransıyla karşılaştır.
-        AlarmTypes.DigitalMatch => Math.Abs(value - rule.ThresholdValue) < 0.5,
-        _ => false
-    };
-    /// <summary>
-    /// Ölü bant uygulanmış temizlenme koşulu. Değerin eşiği ters yönde
-    /// <see cref="ScadaAlarmRule.Deadband"/> kadar aşması gerekir.
-    /// </summary>
-    private static bool ShouldClear(ScadaAlarmRule rule, double value)
-    {
-        var db = Math.Abs(rule.Deadband);
-        return rule.AlarmType switch
-        {
-            AlarmTypes.HighHigh or AlarmTypes.High => value <= rule.ThresholdValue - db,
-            AlarmTypes.Low or AlarmTypes.LowLow => value >= rule.ThresholdValue + db,
-            AlarmTypes.DigitalMatch => Math.Abs(value - rule.ThresholdValue) >= 0.5,
-            _ => true
-        };
-    }
-    private async Task RaiseAsync(ScadaAlarmRule rule, TagValue value, CancellationToken ct)
-    {
-        var evt = new ScadaAlarmEvent
-        {
-            RuleId = rule.Id,
-            TagId = rule.TagId,
-            RuleName = string.IsNullOrWhiteSpace(rule.Name) ? $"{rule.TagId} {rule.AlarmType}" : rule.Name,
-            Severity = rule.Severity,
-            AlarmType = rule.AlarmType,
-            State = AlarmStates.ActiveUnack,
-            ValueAtTrigger = value.Value,
-            ThresholdValue = rule.ThresholdValue,
-            TriggeredAt = DateTimeOffset.UtcNow,
-        };
-        var id = await _repository.InsertEventAsync(evt, ct);
-        evt.Id = id;
-        _openEvents[rule.Id] = id;
-        _logger.LogWarning(
-            "ALARM: {RuleName} — {TagId} = {Value} ({AlarmType} eşik {Threshold}, {Severity})",
-            evt.RuleName, evt.TagId, evt.ValueAtTrigger, evt.AlarmType, evt.ThresholdValue, evt.Severity);
-        // Otomatik bakım iş emri tetiği (Phase 5). Hata veri hattını bozmamalı.
-        if (rule.AutoCreateWorkOrder)
-        {
-            try
-            {
-                await _workOrders.CreateFromAlarmAsync(evt, ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex,
-                    "Alarm '{Rule}' için otomatik iş emri oluşturulamadı.", evt.RuleName);
-            }
-        }
-        await BroadcastAsync(evt, ct);
-        if (rule.NotifyEmail)
-        {
-            // E-posta gönderimi veri hattını bloklamamalı.
-            _ = _notifier.SendAlarmEmailAsync(evt);
-        }
-    }
-    private async Task ClearAsync(ScadaAlarmRule rule, long eventId, CancellationToken ct)
-    {
-        var evt = await _repository.GetEventByIdAsync(eventId, ct);
-        _openEvents.TryRemove(rule.Id, out _);
-        if (evt is null)
-        {
-            return;
-        }
-        // Onaylanmışsa doğrudan kapanır; onaylanmamışsa operatör onayı beklenir.
-        evt.State = evt.State == AlarmStates.ActiveAck
-            ? AlarmStates.ClearedAck
-            : AlarmStates.ClearedUnack;
-        evt.ClearedAt = DateTimeOffset.UtcNow;
-        await _repository.UpdateEventStateAsync(evt, ct);
-        _logger.LogInformation(
-            "Alarm temizlendi: {RuleName} — {TagId} (durum {State})",
-            evt.RuleName, evt.TagId, evt.State);
-        await BroadcastAsync(evt, ct);
-    }
-    /// <summary>
-    /// Kural ID'sine ait açık olayın rafa kaldırılıp kaldırılmadığını kontrol eder.
-    /// Raf süresi dolmuşsa kendiliğinden temizlenmiş olabilir.
-    /// </summary>
-    private async Task<bool> IsShelvedAsync(string ruleId, CancellationToken ct)
-    {
-        if (_openEvents.TryGetValue(ruleId, out var openId))
-        {
-            var existing = await _repository.GetEventByIdAsync(openId, ct);
-            if (existing is { ShelvedUntil: not null } && existing.ShelvedUntil.Value > DateTimeOffset.UtcNow)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-    /// <summary>Alarm olayını tüm SignalR istemcilerine yayınlar.</summary>
-    public async Task BroadcastAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
-    {
-        try
-        {
-            await _hub.Clients.All.SendAsync("AlarmEvent", evt, ct);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Alarm olayı yayınlanamadı (SignalR).");
-        }
-    }
-}
-/// <summary>
-/// Açılışta alarm kurallarını yükleyen barındırılan servis.
-/// Veritabanı göçü tamamlandıktan sonra çalışır.
-/// </summary>
-public sealed class AlarmEvaluatorBootstrap : BackgroundService
-{
-    private readonly AlarmEvaluatorService _evaluator;
-    private readonly ILogger<AlarmEvaluatorBootstrap> _logger;
-    public AlarmEvaluatorBootstrap(
-        AlarmEvaluatorService evaluator,
-        ILogger<AlarmEvaluatorBootstrap> logger)
-    {
-        _evaluator = evaluator;
-        _logger = logger;
-    }
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            await _evaluator.ReloadRulesAsync(stoppingToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Alarm kuralları açılışta yüklenemedi.");
-        }
-    }
 }
 </file>
 
@@ -34411,202 +33799,6 @@ function SelectField({
 }
 </file>
 
-<file path="src/EdgeGateway.Core/Models/ScadaModels.cs">
-namespace EdgeGateway.Core.Models;
-/// <summary>Ekran tipleri: operatör süreç ekranı veya yönetici panosu.</summary>
-public static class LayoutTypes
-{
-    public const string ScadaProcess = "scada_process";
-    public const string ExecutiveDashboard = "executive_dashboard";
-    public static bool IsValid(string? value) =>
-        value is ScadaProcess or ExecutiveDashboard;
-}
-/// <summary>Alarm önem dereceleri.</summary>
-public static class AlarmSeverities
-{
-    public const string Info = "Info";
-    public const string Warning = "Warning";
-    public const string Critical = "Critical";
-    public static bool IsValid(string? value) =>
-        value is Info or Warning or Critical;
-    /// <summary>Sıralama için sayısal ağırlık (yüksek = daha kritik).</summary>
-    public static int Rank(string? severity) => severity switch
-    {
-        Critical => 3,
-        Warning => 2,
-        Info => 1,
-        _ => 0
-    };
-}
-/// <summary>Alarm koşul tipleri (ISA-18.2 tarzı seviye alarmları).</summary>
-public static class AlarmTypes
-{
-    public const string HighHigh = "HighHigh";
-    public const string High = "High";
-    public const string Low = "Low";
-    public const string LowLow = "LowLow";
-    public const string DigitalMatch = "DigitalMatch";
-    public static bool IsValid(string? value) =>
-        value is HighHigh or High or Low or LowLow or DigitalMatch;
-}
-/// <summary>
-/// Alarm yaşam döngüsü durumları.
-/// Aktif/temizlenmiş × onaylanmış/onaylanmamış dört durumu kapsar.
-/// </summary>
-public static class AlarmStates
-{
-    public const string ActiveUnack = "ActiveUnack";
-    public const string ActiveAck = "ActiveAck";
-    public const string ClearedUnack = "ClearedUnack";
-    public const string ClearedAck = "ClearedAck";
-    /// <summary>Alarm hâlâ devam ediyor mu?</summary>
-    public static bool IsActive(string? state) =>
-        state is ActiveUnack or ActiveAck;
-    /// <summary>Operatör onayı bekliyor mu? (Alarm bandında gösterilir.)</summary>
-    public static bool IsUnacknowledged(string? state) =>
-        state is ActiveUnack or ClearedUnack;
-}
-/// <summary>
-/// Kaydedilmiş bir SCADA süreç ekranı veya yönetici panosu.
-/// <see cref="LayoutJson"/> tasarımcı tarafından üretilen widget dizisini taşır;
-/// backend içeriği yorumlamaz (şema ön yüzde evrilebilir).
-/// </summary>
-public sealed class ScadaLayout
-{
-    /// <summary>GUID (metin).</summary>
-    public string Id { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    /// <summary><see cref="LayoutTypes"/> değerlerinden biri.</summary>
-    public string Type { get; set; } = LayoutTypes.ScadaProcess;
-    /// <summary>Bu tip için açılışta gösterilecek varsayılan ekran.</summary>
-    public bool IsDefault { get; set; }
-    /// <summary>Widget dizisi (JSON). Ön yüz tasarımcısı üretir/tüketir.</summary>
-    public string LayoutJson { get; set; } = "[]";
-    public DateTimeOffset UpdatedAt { get; set; }
-}
-/// <summary>
-/// SCADA alarm kuralı: bir etiketi belirli bir eşiğe göre izler.
-/// </summary>
-public sealed class ScadaAlarmRule
-{
-    public string Id { get; set; } = string.Empty;
-    /// <summary>İzlenen etiketin TagId'si.</summary>
-    public string TagId { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    /// <summary><see cref="AlarmSeverities"/>.</summary>
-    public string Severity { get; set; } = AlarmSeverities.Warning;
-    /// <summary><see cref="AlarmTypes"/>.</summary>
-    public string AlarmType { get; set; } = AlarmTypes.High;
-    /// <summary>Eşik değeri. DigitalMatch için eşleşecek değer (örn. 1).</summary>
-    public double ThresholdValue { get; set; }
-    /// <summary>
-    /// Ölü bant. Alarmın temizlenmesi için değerin eşiği bu kadar aşması gerekir;
-    /// eşik civarında salınan sinyallerde alarm yağmurunu (chattering) engeller.
-    /// </summary>
-    public double Deadband { get; set; }
-    public bool IsEnabled { get; set; } = true;
-    /// <summary>Tetiklendiğinde e-posta gönderilsin mi?</summary>
-    public bool NotifyEmail { get; set; }
-    /// <summary>
-    /// Tetiklendiğinde otomatik olarak bağlı bir bakım iş emri (work order)
-    /// oluşturulsun mu? (Phase 5 — Bakım Merkezi entegrasyonu.)
-    /// </summary>
-    public bool AutoCreateWorkOrder { get; set; }
-    /// <summary>
-    /// Bastırma (suppression) bitiş zamanı. null ise bastırma yok.
-    /// Bastırma aktifken bu kurala ait alarm olayı tetiklenmez.
-    /// Bakım çalışmaları sırasında yanlış alarm yağmurunu önler.
-    /// </summary>
-    public DateTimeOffset? SuppressUntil { get; set; }
-    /// <summary>Bastırma sebebi (denetim izi için).</summary>
-    public string? SuppressReason { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-    public DateTimeOffset UpdatedAt { get; set; }
-}
-/// <summary>
-/// Tetiklenmiş bir alarm olayı ve yaşam döngüsü durumu.
-/// Kural bilgileri (ad, önem, tip) olay anında kopyalanır; kural sonradan
-/// değişse veya silinse bile geçmiş kayıt anlamlı kalır.
-/// </summary>
-public sealed class ScadaAlarmEvent
-{
-    public long Id { get; set; }
-    public string RuleId { get; set; } = string.Empty;
-    public string TagId { get; set; } = string.Empty;
-    /// <summary>Olay anındaki kural adı (denormalize).</summary>
-    public string RuleName { get; set; } = string.Empty;
-    public string Severity { get; set; } = AlarmSeverities.Warning;
-    public string AlarmType { get; set; } = AlarmTypes.High;
-    /// <summary><see cref="AlarmStates"/>.</summary>
-    public string State { get; set; } = AlarmStates.ActiveUnack;
-    public double ValueAtTrigger { get; set; }
-    public double ThresholdValue { get; set; }
-    public DateTimeOffset TriggeredAt { get; set; }
-    public DateTimeOffset? ClearedAt { get; set; }
-    public DateTimeOffset? AcknowledgedAt { get; set; }
-    public string? AcknowledgedBy { get; set; }
-    /// <summary>Zamana bağlı eskalasyon uygulanmış mı?</summary>
-    public bool Escalated { get; set; }
-    /// <summary>Son eskalasyon tetiklenme zamanı.</summary>
-    public DateTimeOffset? EscalatedAt { get; set; }
-    /// <summary>Kaç kez eskalasyon tetiklendi (Critical alarm tekrar bildirim).</summary>
-    public int EscalationCount { get; set; }
-    /// <summary>
-    /// Alarm rafa kaldırılmışsa biteceği UTC zaman (null = rafa kaldırılmamış).
-    /// Raf süresince yeni alarm tetiklenmez ve mevcut alarm banner'da gösterilmez.
-    /// </summary>
-    public DateTimeOffset? ShelvedUntil { get; set; }
-    /// <summary>Rafa kaldıran kullanıcı / operatör kimliği.</summary>
-    public string? ShelvedBy { get; set; }
-    /// <summary>Rafa kaldırma sebebi (denetim için).</summary>
-    public string? ShelvedReason { get; set; }
-}
-/// <summary>
-/// SMTP sunucu ayarları (tek satır, Id = 1).
-/// Parola diskte şifreli tutulur ve API yanıtlarında ASLA döndürülmez.
-/// </summary>
-public sealed class SmtpSettings
-{
-    public string Host { get; set; } = string.Empty;
-    public int Port { get; set; } = 587;
-    /// <summary>
-    /// Eski "SSL kullan" bayrağı. Artık şifreleme davranışı <see cref="EncryptionMode"/>
-    /// tarafından belirlenir; bu alan geriye dönük uyumluluk için korunur.
-    /// </summary>
-    public bool UseSsl { get; set; } = true;
-    /// <summary>
-    /// Bağlantı şifreleme modu (MailKit <c>SecureSocketOptions</c> eşlemesi):
-    /// <c>Auto</c> · <c>StartTls</c> · <c>StartTlsWhenAvailable</c> ·
-    /// <c>SslOnConnect</c> · <c>None</c>.
-    /// </summary>
-    public string EncryptionMode { get; set; } = "Auto";
-    /// <summary>
-    /// Açıkken sunucu sertifikası doğrulaması atlanır. Kendinden imzalı sertifika
-    /// kullanan kurumsal/endüstriyel SMTP relay'leri için gereklidir.
-    /// </summary>
-    public bool AllowSelfSignedCerts { get; set; }
-    /// <summary>
-    /// Kimlik doğrulama gereksin mi? Kapalıysa <c>AuthenticateAsync</c> atlanır
-    /// (IP beyaz listeli, kimlik doğrulaması reddeden dahili relay'ler için).
-    /// </summary>
-    public bool RequireAuth { get; set; } = true;
-    /// <summary>Bağlan/gönder zaman aşımı (saniye).</summary>
-    public int TimeoutSeconds { get; set; } = 10;
-    public string Username { get; set; } = string.Empty;
-    /// <summary>AES-GCM ile şifrelenmiş parola (base64). API'ye çıkmaz.</summary>
-    public string PasswordEncrypted { get; set; } = string.Empty;
-    public string FromEmail { get; set; } = string.Empty;
-    public string FromName { get; set; } = "EdgeGateway";
-    /// <summary>
-    /// Alarm e-postalarının gideceği adresler (virgülle ayrılmış).
-    /// NOT: Şartnamedeki tabloda yoktu; alıcı olmadan bildirim gönderilemediği
-    /// için eklendi.
-    /// </summary>
-    public string Recipients { get; set; } = string.Empty;
-    public bool Enabled { get; set; }
-}
-</file>
-
 <file path="src/EdgeGateway.Host/Adapters/DiscoveryScanner.cs">
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -35463,6 +34655,787 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
 }
 </file>
 
+<file path="src/EdgeGateway.Host/Maintenance/WorkOrderService.cs">
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Api;
+using EdgeGateway.Host.Config;
+using Microsoft.AspNetCore.SignalR;
+namespace EdgeGateway.Host.Maintenance;
+/// <summary>Bir eylemi yapan aktör (denetim/bildirim için).</summary>
+public readonly record struct ActorContext(string UserId, string Name, string Role)
+{
+    public static readonly ActorContext System = new("system", "System", "system");
+}
+/// <summary>Onay motoru ayarlarının salt-okunur görünümü (frontend için).</summary>
+public sealed class ApprovalSettingsDto
+{
+    public bool Enabled { get; set; }
+    public string Structure { get; set; } = "RoleBased";
+    public List<string> ApprovalRoles { get; set; } = new();
+}
+/// <summary>
+/// SignalR ile tüm bağlı oturumlara yayınlanan iş emri değişiklik olayı
+/// ("WorkOrderChanged"). Diğer operatör/supervisor panoları Kanban kartlarını
+/// gerçek zamanlı günceller.
+/// </summary>
+public sealed class WorkOrderChangeEvent
+{
+    public string Id { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Priority { get; set; } = string.Empty;
+    public string? AssignedToUserId { get; set; }
+    /// <summary>created | updated | approved | rejected | deleted</summary>
+    public string Action { get; set; } = string.Empty;
+    public string ActorName { get; set; } = string.Empty;
+}
+/// <summary>
+/// Bakım iş emri iş mantığı: CRUD, zaman çizelgesi denetimi, bildirimler ve
+/// yapılandırılabilir onay iş akışı. REST uç noktaları ve alarm değerlendiricisi
+/// bu servisi kullanır.
+/// </summary>
+public sealed class WorkOrderService
+{
+    private readonly IWorkOrderRepository _repo;
+    private readonly IWorkOrderHistoryRepository _history;
+    private readonly INotificationRepository _notifications;
+    private readonly IUserRepository _users;
+    private readonly RuntimeConfig _config;
+    private readonly IHubContext<EdgeHub> _hub;
+    private readonly ILogger<WorkOrderService> _logger;
+    public WorkOrderService(
+        IWorkOrderRepository repo,
+        IWorkOrderHistoryRepository history,
+        INotificationRepository notifications,
+        IUserRepository users,
+        RuntimeConfig config,
+        IHubContext<EdgeHub> hub,
+        ILogger<WorkOrderService> logger)
+    {
+        _repo = repo;
+        _history = history;
+        _notifications = notifications;
+        _users = users;
+        _config = config;
+        _hub = hub;
+        _logger = logger;
+    }
+    // ---- onay ayarları -------------------------------------------------
+    public ApprovalSettingsDto GetApprovalSettings() => new()
+    {
+        Enabled = _config.EnableWorkOrderApproval,
+        Structure = _config.ApprovalStructure,
+        ApprovalRoles = ParseRoles(_config.ApprovalRoles),
+    };
+    /// <summary>Verilen rol onaylamaya yetkili mi?</summary>
+    public bool IsApprover(string? role)
+    {
+        if (!_config.EnableWorkOrderApproval) return false;
+        var r = (role ?? string.Empty).ToLowerInvariant();
+        if (string.Equals(_config.ApprovalStructure, "ManagerBased", StringComparison.OrdinalIgnoreCase))
+        {
+            return r == RbacRoleName.Admin;
+        }
+        return ParseRoles(_config.ApprovalRoles).Contains(r);
+    }
+    private static List<string> ParseRoles(string csv) =>
+        (csv ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => s.ToLowerInvariant())
+            .ToList();
+    // ---- sorgular ------------------------------------------------------
+    public Task<List<WorkOrder>> ListAsync(
+        string? status, string? priority, string? assignedTo, CancellationToken ct = default) =>
+        _repo.GetAllAsync(status, priority, assignedTo, ct);
+    public Task<WorkOrder?> GetAsync(string id, CancellationToken ct = default) =>
+        _repo.GetByIdAsync(id, ct);
+    public Task<List<WorkOrderHistory>> GetHistoryAsync(string id, CancellationToken ct = default) =>
+        _history.GetForWorkOrderAsync(id, ct);
+    // ---- oluşturma -----------------------------------------------------
+    public async Task<WorkOrder> CreateAsync(WorkOrder order, ActorContext actor, CancellationToken ct = default)
+    {
+        if (!WorkOrderPriorities.IsValid(order.Priority)) order.Priority = WorkOrderPriorities.Medium;
+        order.Status = WorkOrderStatuses.Open;
+        var created = await _repo.CreateAsync(order, ct);
+        await LogAsync(created.Id, actor, WorkOrderActions.Created,
+            null, WorkOrderStatuses.Open, $"Created '{created.Title}'", ct);
+        if (!string.IsNullOrWhiteSpace(created.AssignedToUserId))
+        {
+            await LogAsync(created.Id, actor, WorkOrderActions.Assigned,
+                null, null, $"Assigned to {created.AssignedToUserId}", ct);
+            await NotifyUserAsync(created.AssignedToUserId!, NotificationTypes.Assignment,
+                "Work order assigned", $"You were assigned '{created.Title}'.", ct);
+        }
+        await BroadcastAsync(created, "created", actor, ct);
+        return created;
+    }
+    /// <summary>Tetiklenen alarmdan otomatik yüksek öncelikli iş emri (system aktörü).</summary>
+    public async Task<WorkOrder> CreateFromAlarmAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
+    {
+        // ISA-18.2 titreşim bastırma (KATMAN 1): Bu alarm olayına bağlı hâlâ açık iş emri var mı?
+        var alarmIdStr = evt.Id.ToString();
+        var existingByAlarm = await _repo.FindActiveByAlarmIdAsync(alarmIdStr, ct);
+        if (existingByAlarm is not null)
+        {
+            _logger.LogInformation(
+                "İş emri otomatik oluşturma atlandı: Aktif bilet #{WoId} bu alarm olayına zaten bağlı " +
+                "(kural: '{RuleName}', alarm #{AlarmId}).",
+                existingByAlarm.Id, evt.RuleName, evt.Id);
+            return existingByAlarm;
+        }
+        // ISA-18.2 titreşim bastırma (KATMAN 2): Aynı alarm kuralına bağlı açık iş emri var mı?
+        if (!string.IsNullOrWhiteSpace(evt.RuleId))
+        {
+            var existingByRule = await _repo.FindActiveByRuleIdAsync(evt.RuleId, ct);
+            if (existingByRule is not null)
+            {
+                _logger.LogInformation(
+                    "İş emri otomatik oluşturma atlandı: Aktif bilet #{WoId} zaten '{RuleName}' " +
+                    "kuralına bağlı (alarm kuralı: {RuleId}, alarm #{AlarmId}).",
+                    existingByRule.Id, evt.RuleName, evt.RuleId, evt.Id);
+                return existingByRule;
+            }
+        }
+        var priority = string.Equals(evt.Severity, AlarmSeverities.Critical, StringComparison.OrdinalIgnoreCase)
+            ? WorkOrderPriorities.Critical
+            : WorkOrderPriorities.High;
+        var order = await _repo.CreateAsync(new WorkOrder
+        {
+            Title = $"[ALARM] {evt.RuleName}",
+            Description =
+                $"Otomatik oluşturuldu — '{evt.RuleName}' alarmı tetiklendi. " +
+                $"Etiket: {evt.TagId}, ölçülen değer: {evt.ValueAtTrigger}, eşik: {evt.ThresholdValue} " +
+                $"({evt.AlarmType}, {evt.Severity}).",
+            Priority = priority,
+            Status = WorkOrderStatuses.Open,
+            TriggeredByAlarmId = alarmIdStr,
+            AlarmRuleId = evt.RuleId,
+            CreatedAt = DateTimeOffset.UtcNow,
+        }, ct);
+        await LogAsync(order.Id, ActorContext.System, WorkOrderActions.Created,
+            null, WorkOrderStatuses.Open, $"Auto-created from alarm #{evt.Id} (rule: {evt.RuleId})", ct);
+        // Bakım personeline (supervisor + admin) bildirim gönder.
+        await NotifyRolesAsync(new[] { RbacRoleName.Supervisor, RbacRoleName.Admin },
+            NotificationTypes.Alarm, "Alarm work order created",
+            $"'{order.Title}' ({priority}) was auto-created by an alarm.", ct);
+        await BroadcastAsync(order, "created", ActorContext.System, ct);
+        _logger.LogInformation(
+            "İş emri otomatik oluşturuldu: {Id} ({Priority}) — alarm #{AlarmId}, kural: {RuleId}",
+            order.Id, order.Priority, evt.Id, evt.RuleId);
+        return order;
+    }
+    // ---- güncelleme (onay iş akışı dahil) ------------------------------
+    public async Task<WorkOrder?> UpdateAsync(WorkOrder patch, ActorContext actor, CancellationToken ct = default)
+    {
+        var existing = await _repo.GetByIdAsync(patch.Id, ct);
+        if (existing is null) return null;
+        var fromStatus = existing.Status;
+        var oldAssignee = existing.AssignedToUserId;
+        var requestedStatus = WorkOrderStatuses.IsValid(patch.Status) ? patch.Status : existing.Status;
+        // Onay motoru: Resolved/Closed'a geçiş PendingApproval'a yönlendirilir.
+        var approvalRequested = false;
+        var effectiveStatus = requestedStatus;
+        if (_config.EnableWorkOrderApproval
+            && (requestedStatus == WorkOrderStatuses.Resolved || requestedStatus == WorkOrderStatuses.Closed)
+            && fromStatus != requestedStatus
+            && fromStatus != WorkOrderStatuses.PendingApproval)
+        {
+            effectiveStatus = WorkOrderStatuses.PendingApproval;
+            approvalRequested = true;
+        }
+        existing.Title = patch.Title;
+        existing.Description = patch.Description;
+        if (WorkOrderPriorities.IsValid(patch.Priority)) existing.Priority = patch.Priority;
+        existing.AssignedToUserId = patch.AssignedToUserId;
+        existing.ResolutionNotes = patch.ResolutionNotes;
+        existing.DueDate = patch.DueDate;
+        existing.Status = effectiveStatus;
+        var updated = await _repo.UpdateAsync(existing, ct);
+        if (updated is null) return null;
+        // Atama değişikliği.
+        if (!string.Equals(oldAssignee, updated.AssignedToUserId, StringComparison.OrdinalIgnoreCase))
+        {
+            await LogAsync(updated.Id, actor, WorkOrderActions.Assigned,
+                null, null,
+                string.IsNullOrWhiteSpace(updated.AssignedToUserId)
+                    ? "Unassigned" : $"Assigned to {updated.AssignedToUserId}", ct);
+            if (!string.IsNullOrWhiteSpace(updated.AssignedToUserId))
+            {
+                await NotifyUserAsync(updated.AssignedToUserId!, NotificationTypes.Assignment,
+                    "Work order assigned", $"You were assigned '{updated.Title}'.", ct);
+            }
+        }
+        // Durum değişikliği / onay talebi.
+        if (approvalRequested)
+        {
+            await LogAsync(updated.Id, actor, WorkOrderActions.ApprovalRequested,
+                fromStatus, requestedStatus,
+                $"Requested transition to {requestedStatus}; awaiting approval", ct);
+            await NotifyApproversAsync(NotificationTypes.Approval, "Work order needs approval",
+                $"'{updated.Title}' is pending approval to {requestedStatus}.", ct);
+        }
+        else if (effectiveStatus != fromStatus)
+        {
+            await LogAsync(updated.Id, actor, WorkOrderActions.StatusChange,
+                fromStatus, effectiveStatus, patch.ResolutionNotes, ct);
+        }
+        await BroadcastAsync(updated, approvalRequested ? "approval-requested" : "updated", actor, ct);
+        return updated;
+    }
+    // ---- onay / ret ----------------------------------------------------
+    public async Task<WorkOrder?> ApproveAsync(
+        string id, ActorContext actor, string? notes, CancellationToken ct = default)
+    {
+        var existing = await _repo.GetByIdAsync(id, ct);
+        if (existing is null) return null;
+        if (existing.Status != WorkOrderStatuses.PendingApproval) return existing;
+        // Talep edilen hedef durumu geçmişten çöz (Resolved/Closed); yoksa Resolved.
+        var history = await _history.GetForWorkOrderAsync(id, ct);
+        var target = history.LastOrDefault(h => h.Action == WorkOrderActions.ApprovalRequested)?.ToStatus
+                     ?? WorkOrderStatuses.Resolved;
+        existing.Status = target;
+        if (!string.IsNullOrWhiteSpace(notes)) existing.ResolutionNotes = notes;
+        var updated = await _repo.UpdateAsync(existing, ct);
+        await LogAsync(id, actor, WorkOrderActions.Approved,
+            WorkOrderStatuses.PendingApproval, target, notes, ct);
+        if (!string.IsNullOrWhiteSpace(existing.AssignedToUserId))
+        {
+            await NotifyUserAsync(existing.AssignedToUserId!, NotificationTypes.Approval,
+                "Work order approved", $"'{existing.Title}' was approved by {actor.Name}.", ct);
+        }
+        if (updated is not null) await BroadcastAsync(updated, "approved", actor, ct);
+        return updated;
+    }
+    public async Task<WorkOrder?> RejectAsync(
+        string id, ActorContext actor, string? notes, CancellationToken ct = default)
+    {
+        var existing = await _repo.GetByIdAsync(id, ct);
+        if (existing is null) return null;
+        if (existing.Status != WorkOrderStatuses.PendingApproval) return existing;
+        existing.Status = WorkOrderStatuses.InProgress;
+        var updated = await _repo.UpdateAsync(existing, ct);
+        await LogAsync(id, actor, WorkOrderActions.Rejected,
+            WorkOrderStatuses.PendingApproval, WorkOrderStatuses.InProgress, notes, ct);
+        if (!string.IsNullOrWhiteSpace(existing.AssignedToUserId))
+        {
+            await NotifyUserAsync(existing.AssignedToUserId!, NotificationTypes.Approval,
+                "Work order rejected", $"'{existing.Title}' was rejected by {actor.Name}.", ct);
+        }
+        if (updated is not null) await BroadcastAsync(updated, "rejected", actor, ct);
+        return updated;
+    }
+    public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
+    {
+        var ok = await _repo.DeleteAsync(id, ct);
+        if (ok) await BroadcastDeletedAsync(id, ct);
+        return ok;
+    }
+    // ---- yardımcılar ---------------------------------------------------
+    /// <summary>Tüm bağlı SignalR oturumlarına iş emri değişikliğini yayınlar.</summary>
+    private Task BroadcastAsync(WorkOrder order, string action, ActorContext actor, CancellationToken ct) =>
+        _hub.Clients.All.SendAsync("WorkOrderChanged", new WorkOrderChangeEvent
+        {
+            Id = order.Id,
+            Status = order.Status,
+            Title = order.Title,
+            Priority = order.Priority,
+            AssignedToUserId = order.AssignedToUserId,
+            Action = action,
+            ActorName = string.IsNullOrWhiteSpace(actor.Name) ? actor.UserId : actor.Name,
+        }, ct);
+    /// <summary>Silme yayını (yalnızca kimlik gerekir).</summary>
+    private Task BroadcastDeletedAsync(string id, CancellationToken ct) =>
+        _hub.Clients.All.SendAsync("WorkOrderChanged", new WorkOrderChangeEvent
+        {
+            Id = id,
+            Action = "deleted",
+        }, ct);
+    private Task LogAsync(
+        string woId, ActorContext actor, string action,
+        string? from, string? to, string? comments, CancellationToken ct) =>
+        _history.AddAsync(new WorkOrderHistory
+        {
+            WorkOrderId = woId,
+            ActorUserId = actor.UserId,
+            ActorName = string.IsNullOrWhiteSpace(actor.Name) ? actor.UserId : actor.Name,
+            Action = action,
+            FromStatus = from,
+            ToStatus = to,
+            Comments = comments,
+            CreatedAt = DateTimeOffset.UtcNow,
+        }, ct);
+    private Task NotifyUserAsync(string userId, string type, string title, string message, CancellationToken ct) =>
+        _notifications.AddAsync(new Notification
+        {
+            UserId = userId,
+            Title = title,
+            Message = message,
+            Type = type,
+            CreatedAt = DateTimeOffset.UtcNow,
+        }, ct);
+    private async Task NotifyRolesAsync(
+        IEnumerable<string> roles, string type, string title, string message, CancellationToken ct)
+    {
+        var set = roles.Select(r => r.ToLowerInvariant()).ToHashSet();
+        var users = await _users.GetAllAsync(ct);
+        foreach (var u in users.Where(u => u.Enabled && set.Contains(u.Role.ToLowerInvariant())))
+        {
+            await NotifyUserAsync(u.Username, type, title, message, ct);
+        }
+    }
+    private async Task NotifyApproversAsync(string type, string title, string message, CancellationToken ct)
+    {
+        var users = await _users.GetAllAsync(ct);
+        foreach (var u in users.Where(u => u.Enabled && IsApprover(u.Role)))
+        {
+            await NotifyUserAsync(u.Username, type, title, message, ct);
+        }
+    }
+}
+/// <summary>RBAC rol adı sabitleri (Api katmanına bağımlılık olmadan).</summary>
+internal static class RbacRoleName
+{
+    public const string Admin = "admin";
+    public const string Supervisor = "supervisor";
+}
+</file>
+
+<file path="src/EdgeGateway.Host/Scada/AlarmEvaluatorService.cs">
+using System.Collections.Concurrent;
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Api;
+using Microsoft.AspNetCore.SignalR;
+namespace EdgeGateway.Host.Scada;
+/// <summary>
+/// SCADA alarm değerlendirme motoru — ISA-18.2 uyumlu yaşam döngüsü.
+///
+/// Veri hattındaki her etiket değeri, o etikete tanımlı etkin kurallara göre
+/// değerlendirilir. ISA-18.2 alarm durum makinesi:
+///
+///                    ┌── tetik ──► ActiveUnack ── onay ──► ActiveAck
+///                    │                 │                       │
+///                    │              temizlen                temizlen
+///                    │                 v                       v
+///   ClearedAck ◄── onay ◄── ClearedUnack                 ClearedAck
+///       │                        │
+///       │                     tetik (titreşim)
+///       │                        v
+///       └────── güncelle ──► ActiveUnack (occurrence_count++,
+///                            yeni e-posta/iş emri YOK)
+///
+/// Kritik ISA-18.2 kuralları:
+/// 1. E-posta ve otomatik iş emri YALNIZCA ilk tetikleme kenarında
+///    (Normal / ClearedAck → ActiveUnack) üretilir.
+/// 2. Titreşim (chattering): Alarm koşulu tekrar sağlandığında mevcut
+///    olayın occurrence_count artırılır, yeni olay/iş emri/e-posta
+///    oluşturulmaz.
+/// 3. Yeniden silahlanma (re-arm): Kural ancak ClearedAck durumuna
+///    ulaştığında (operatör onayı + temizlenme) yeni bir döngü için
+///    hazır hale gelir.
+///
+/// Ölü bant (deadband), alarmın temizlenmesi için değerin eşiği ters yönde
+/// bu kadar aşmasını şart koşar; eşik civarında salınan sinyallerde
+/// alarm yağmurunu (chattering) engeller.
+///
+/// Titreşim önleme (debounce): Tetikleme ve temizlenme için art arda
+/// belirli sayıda aynı durumun gözlenmesi gerekir. Bu, gürültülü
+/// sinyallerde anlık sıçramaların yanlış alarm oluşturmasını önler.
+/// </summary>
+public sealed class AlarmEvaluatorService
+{
+    private readonly IScadaAlarmRepository _repository;
+    private readonly IHubContext<EdgeHub> _hub;
+    private readonly SmtpNotificationService _notifier;
+    private readonly EdgeGateway.Host.Maintenance.WorkOrderService _workOrders;
+    private readonly ILogger<AlarmEvaluatorService> _logger;
+    /// <summary>
+    /// Etkin kuralların bellek içi kopyası (TagId → kurallar).
+    /// Her telemetri değerinde veritabanına gitmemek için önbelleklenir.
+    /// </summary>
+    private volatile Dictionary<string, List<ScadaAlarmRule>> _rulesByTag = new(StringComparer.Ordinal);
+    /// <summary>
+    /// RuleId → mevcut olay kimliği. ISA-18.2: hem aktif (ActiveUnack/ActiveAck)
+    /// hem de onaylanmamış temizlenmiş (ClearedUnack) olayları içerir.
+    /// Yalnızca ClearedAck durumunda kaldırılır — böylece yeniden tetikleme
+    /// yeni olay değil occurrence güncellemesi üretir.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, long> _openEvents = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Titreşim önleme (debounce): RuleId → alarm koşulunun art arda kaç kez
+    /// sağlandığı. Eşiğe ulaşmadan tetikleme yapılmaz; gürültülü sinyallerde
+    /// yanlış alarm yağmurunu engeller.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, int> _triggerDebounce = new(StringComparer.Ordinal);
+    /// <summary>RuleId → temizlenme koşulunun art arda kaç kez sağlandığı.</summary>
+    private readonly ConcurrentDictionary<string, int> _clearDebounce = new(StringComparer.Ordinal);
+    /// <summary>Tetikleme için gereken art arda değerlendirme sayısı (varsayılan 2).</summary>
+    private const int DefaultDebounceThreshold = 2;
+    public AlarmEvaluatorService(
+        IScadaAlarmRepository repository,
+        IHubContext<EdgeHub> hub,
+        SmtpNotificationService notifier,
+        EdgeGateway.Host.Maintenance.WorkOrderService workOrders,
+        ILogger<AlarmEvaluatorService> logger)
+    {
+        _repository = repository;
+        _hub = hub;
+        _notifier = notifier;
+        _workOrders = workOrders;
+        _logger = logger;
+    }
+    /// <summary>Kural önbelleğini veritabanından yeniler (açılışta ve kural değişiminde).</summary>
+    public async Task ReloadRulesAsync(CancellationToken ct = default)
+    {
+        var rules = await _repository.GetEnabledRulesAsync(ct);
+        var byTag = new Dictionary<string, List<ScadaAlarmRule>>(StringComparer.Ordinal);
+        foreach (var rule in rules)
+        {
+            if (!byTag.TryGetValue(rule.TagId, out var list))
+            {
+                list = new List<ScadaAlarmRule>();
+                byTag[rule.TagId] = list;
+            }
+            list.Add(rule);
+        }
+        _rulesByTag = byTag;
+        // Yeniden başlatmada TÜM onaylanmamış olayları hatırla:
+        // Aktif olaylar (ActiveUnack/ActiveAck) + onaylanmamış temizlenmiş (ClearedUnack).
+        // ClearedUnack olaylarını da yüklemezsek, yeniden tetiklemede mükerrer
+        // olay/iş emri/e-posta oluşur (ISA-18.2 ihlali).
+        _openEvents.Clear();
+        _triggerDebounce.Clear();
+        _clearDebounce.Clear();
+        var allUnacked = await _repository.GetAllUnacknowledgedEventsAsync(ct);
+        foreach (var evt in allUnacked)
+        {
+            // Aynı kurala ait birden fazla onaylanmamış olay varsa en yenisini tut.
+            // (Normal şartlarda tek olması beklenir; veri bütünlüğü için koruma.)
+            if (!_openEvents.ContainsKey(evt.RuleId))
+            {
+                _openEvents[evt.RuleId] = evt.Id;
+            }
+        }
+        var activeCount = allUnacked.Count(e => AlarmStates.IsActive(e.State));
+        var clearedCount = allUnacked.Count(e => !AlarmStates.IsActive(e.State));
+        _logger.LogInformation(
+            "Alarm kuralları yüklendi: {RuleCount} kural / {TagCount} etiket, " +
+            "{OpenCount} onaylanmamış olay ({ActiveCount} aktif, {ClearedCount} temizlenmiş-onaysız).",
+            rules.Count, byTag.Count, _openEvents.Count, activeCount, clearedCount);
+    }
+    /// <summary>Tek bir telemetri değerini ilgili kurallara göre değerlendirir.</summary>
+    public async Task EvaluateAsync(TagValue value, CancellationToken ct = default)
+    {
+        // Sıcak yol: bu etikete kural yoksa hiçbir iş yapma.
+        if (!_rulesByTag.TryGetValue(value.TagId, out var rules) || rules.Count == 0)
+        {
+            return;
+        }
+        // Kalitesi kötü veriyle alarm tetiklemek yanıltıcı olur.
+        if (value.Quality != Quality.Good)
+        {
+            return;
+        }
+        foreach (var rule in rules)
+        {
+            try
+            {
+                await EvaluateRuleAsync(rule, value, ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Alarm kuralı değerlendirilemedi: {RuleName} ({TagId})", rule.Name, rule.TagId);
+            }
+        }
+    }
+    private async Task EvaluateRuleAsync(ScadaAlarmRule rule, TagValue value, CancellationToken ct)
+    {
+        // Bastırma (suppression) kontrolü: kural bastırılmışsa yeni olay tetiklenmez.
+        // Bakım çalışmalarında yanlış alarm yağmurunu engeller.
+        if (rule.SuppressUntil.HasValue && rule.SuppressUntil.Value > DateTimeOffset.UtcNow)
+        {
+            return;
+        }
+        var inAlarm = IsInAlarm(rule, value.Value);
+        var hasOpen = _openEvents.TryGetValue(rule.Id, out var openId);
+        if (inAlarm && !hasOpen)
+        {
+            // Raf kontrolü: mevcut olay rafa kaldırılmışsa yeni tetikleme yapılmaz.
+            if (await IsShelvedAsync(rule.Id, ct))
+            {
+                return;
+            }
+            // Titreşim önleme: alarm koşulu art arda DebounceThreshold kez
+            // sağlanmadan tetikleme yapılmaz (sahte sinyal sıçramalarını filtreler).
+            var count = _triggerDebounce.AddOrUpdate(rule.Id, 1, (_, prev) => prev + 1);
+            // Karşıt sayacı sıfırla (temizlenme eğilimi kırıldı).
+            _clearDebounce.TryRemove(rule.Id, out _);
+            if (count >= DefaultDebounceThreshold)
+            {
+                _triggerDebounce.TryRemove(rule.Id, out _);
+                await RaiseAsync(rule, value, ct);
+            }
+            return;
+        }
+        if (inAlarm && hasOpen)
+        {
+            // ISA-18.2: Mevcut onaylanmamış olay var — yeni olay oluşturma.
+            // Bunun yerine occurrence_count artır ve durumu ActiveUnack olarak güncelle
+            // (ClearedUnack → ActiveUnack re-aktivasyonu).
+            // E-posta ve iş emri YENIDEN gönderilmez (titreşim bastırma).
+            await ReActivateOrBumpAsync(rule, openId, value, ct);
+            return;
+        }
+        if (!inAlarm && hasOpen && ShouldClear(rule, value.Value))
+        {
+            // Titreşim önleme: temizlenme koşulu da art arda DebounceThreshold kez
+            // sağlanmadan kapatılmaz (gürültüde hemen kapanıp tekrar açılmasını önler).
+            var count = _clearDebounce.AddOrUpdate(rule.Id, 1, (_, prev) => prev + 1);
+            // Karşıt sayacı sıfırla.
+            _triggerDebounce.TryRemove(rule.Id, out _);
+            if (count >= DefaultDebounceThreshold)
+            {
+                _clearDebounce.TryRemove(rule.Id, out _);
+                await ClearAsync(rule, openId, value, ct);
+            }
+            return;
+        }
+        if (!inAlarm)
+        {
+            // Değer normal sınırlarda, alarm yok → tetikleme sayacını sıfırla.
+            _triggerDebounce.TryRemove(rule.Id, out _);
+        }
+        if (!ShouldClear(rule, value.Value))
+        {
+            // Değer hâlâ temizlenme eşiğini aşmamış → temizlenme sayacını sıfırla.
+            _clearDebounce.TryRemove(rule.Id, out _);
+        }
+    }
+    /// <summary>Değer alarm koşulunu sağlıyor mu?</summary>
+    private static bool IsInAlarm(ScadaAlarmRule rule, double value) => rule.AlarmType switch
+    {
+        AlarmTypes.HighHigh or AlarmTypes.High => value > rule.ThresholdValue,
+        AlarmTypes.Low or AlarmTypes.LowLow => value < rule.ThresholdValue,
+        // Dijital eşleşme: kayan nokta toleransıyla karşılaştır.
+        AlarmTypes.DigitalMatch => Math.Abs(value - rule.ThresholdValue) < 0.5,
+        _ => false
+    };
+    /// <summary>
+    /// Ölü bant uygulanmış temizlenme koşulu. Değerin eşiği ters yönde
+    /// <see cref="ScadaAlarmRule.Deadband"/> kadar aşması gerekir.
+    /// </summary>
+    private static bool ShouldClear(ScadaAlarmRule rule, double value)
+    {
+        var db = Math.Abs(rule.Deadband);
+        return rule.AlarmType switch
+        {
+            AlarmTypes.HighHigh or AlarmTypes.High => value <= rule.ThresholdValue - db,
+            AlarmTypes.Low or AlarmTypes.LowLow => value >= rule.ThresholdValue + db,
+            AlarmTypes.DigitalMatch => Math.Abs(value - rule.ThresholdValue) >= 0.5,
+            _ => true
+        };
+    }
+    /// <summary>
+    /// İlk tetikleme kenarı: Normal / ClearedAck → ActiveUnack.
+    /// ISA-18.2: YANLIZCA bu geçişte e-posta ve otomatik iş emri üretilir.
+    /// </summary>
+    private async Task RaiseAsync(ScadaAlarmRule rule, TagValue value, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var evt = new ScadaAlarmEvent
+        {
+            RuleId = rule.Id,
+            TagId = rule.TagId,
+            RuleName = string.IsNullOrWhiteSpace(rule.Name) ? $"{rule.TagId} {rule.AlarmType}" : rule.Name,
+            Severity = rule.Severity,
+            AlarmType = rule.AlarmType,
+            State = AlarmStates.ActiveUnack,
+            ValueAtTrigger = value.Value,
+            ThresholdValue = rule.ThresholdValue,
+            TriggeredAt = now,
+            LastOccurrenceTime = now,
+            OccurrenceCount = 1,
+        };
+        var id = await _repository.InsertEventAsync(evt, ct);
+        evt.Id = id;
+        _openEvents[rule.Id] = id;
+        _logger.LogWarning(
+            "ALARM: {RuleName} — {TagId} = {Value} ({AlarmType} eşik {Threshold}, {Severity})",
+            evt.RuleName, evt.TagId, evt.ValueAtTrigger, evt.AlarmType, evt.ThresholdValue, evt.Severity);
+        // Otomatik bakım iş emri tetiği (ISA-18.2: yalnızca ilk tetikleme kenarında).
+        if (rule.AutoCreateWorkOrder)
+        {
+            try
+            {
+                await _workOrders.CreateFromAlarmAsync(evt, ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Alarm '{Rule}' için otomatik iş emri oluşturulamadı.", evt.RuleName);
+            }
+        }
+        await BroadcastAsync(evt, ct);
+        // E-posta bildirimi (ISA-18.2: yalnızca ilk tetikleme kenarında).
+        if (rule.NotifyEmail)
+        {
+            _ = _notifier.SendAlarmEmailAsync(evt);
+        }
+    }
+    /// <summary>
+    /// ISA-18.2 titreşim bastırma: Mevcut onaylanmamış olayı yeniden etkinleştir
+    /// veya occurrence sayacını artır. Yeni olay, e-posta veya iş emri OLUŞTURULMAZ.
+    ///
+    /// Durum akışı:
+    ///   - ClearedUnack → ActiveUnack (yeniden aktif, occurrence_count++)
+    ///   - ActiveUnack / ActiveAck → occurrence_count++ (zaten aktif)
+    /// </summary>
+    private async Task ReActivateOrBumpAsync(
+        ScadaAlarmRule rule, long eventId, TagValue value, CancellationToken ct)
+    {
+        var existing = await _repository.GetEventByIdAsync(eventId, ct);
+        if (existing is null)
+        {
+            // Veri bütünlüğü: önbellekteki olay DB'de yok → temizle ve yeni oluştur.
+            _openEvents.TryRemove(rule.Id, out _);
+            await RaiseAsync(rule, value, ct);
+            return;
+        }
+        var wasCleared = !AlarmStates.IsActive(existing.State);
+        if (wasCleared)
+        {
+            // ClearedUnack → ActiveUnack: yeniden aktif et.
+            existing.State = AlarmStates.ActiveUnack;
+            existing.ClearedAt = null;
+            existing.LastOccurrenceTime = DateTimeOffset.UtcNow;
+            existing.OccurrenceCount++;
+            await _repository.UpdateEventStateAsync(existing, ct);
+            _logger.LogInformation(
+                "Titreşim bastırma: {RuleName} yeniden aktif (occurrence #{Count}), " +
+                "yeni e-posta/iş emri bastırıldı.",
+                existing.RuleName, existing.OccurrenceCount);
+        }
+        else
+        {
+            // Zaten ActiveUnack veya ActiveAck → yalnızca sayacı güncelle.
+            existing.LastOccurrenceTime = DateTimeOffset.UtcNow;
+            existing.OccurrenceCount++;
+            await _repository.UpdateOccurrenceAsync(
+                existing.Id, existing.LastOccurrenceTime, existing.OccurrenceCount, ct);
+            _logger.LogDebug(
+                "Alarm devam ediyor: {RuleName} occurrence #{Count}.",
+                existing.RuleName, existing.OccurrenceCount);
+        }
+        // Her iki durumda da olayı yayınla (banner güncellenir).
+        await BroadcastAsync(existing, ct);
+        // ISA-18.2: E-posta ve iş emri GÖNDERİLMEZ (titreşim bastırma).
+    }
+    /// <summary>
+    /// Alarm temizlenme: Değer eşik + ölü bant altına döndü.
+    ///
+    /// ISA-18.2 durum akışı:
+    ///   - ActiveAck → ClearedAck (tam çözüm, yeniden silahlanmaya hazır)
+    ///   - ActiveUnack → ClearedUnack (operatör onayı bekleniyor)
+    ///
+    /// Kritik: ClearedUnack olayları _openEvents sözlüğünde KALIR.
+    /// Böylece değer tekrar eşiği aşarsa yeni olay değil occurrence güncellemesi
+    /// yapılır (ISA-18.2 titreşim bastırma). Yalnızca ClearedAck durumunda
+    /// sözlükten kaldırılır ve kural yeniden silahlanır.
+    /// </summary>
+    private async Task ClearAsync(ScadaAlarmRule rule, long eventId, TagValue value, CancellationToken ct)
+    {
+        var evt = await _repository.GetEventByIdAsync(eventId, ct);
+        if (evt is null)
+        {
+            _openEvents.TryRemove(rule.Id, out _);
+            return;
+        }
+        // Onaylanmışsa doğrudan kapanır; onaylanmamışsa operatör onayı beklenir.
+        var wasAcknowledged = evt.State == AlarmStates.ActiveAck;
+        evt.State = wasAcknowledged
+            ? AlarmStates.ClearedAck
+            : AlarmStates.ClearedUnack;
+        evt.ClearedAt = DateTimeOffset.UtcNow;
+        await _repository.UpdateEventStateAsync(evt, ct);
+        // ISA-18.2: Yalnızca ClearedAck durumunda tam çözüm — _openEvents'ten kaldır,
+        // kural yeniden silahlanmaya hazır. ClearedUnack ise sözlükte KALIR ki
+        // yeniden tetiklemede titreşim bastırma devreye girsin.
+        if (evt.State == AlarmStates.ClearedAck)
+        {
+            _openEvents.TryRemove(rule.Id, out _);
+            _logger.LogInformation(
+                "Alarm tam çözüldü (ClearedAck): {RuleName} — yeniden silahlanmaya hazır.",
+                evt.RuleName);
+        }
+        else
+        {
+            _logger.LogInformation(
+                "Alarm temizlendi (ClearedUnack): {RuleName} — operatör onayı bekleniyor, " +
+                "titreşim bastırma aktif.",
+                evt.RuleName);
+        }
+        await BroadcastAsync(evt, ct);
+    }
+    /// <summary>
+    /// Kural ID'sine ait açık olayın rafa kaldırılıp kaldırılmadığını kontrol eder.
+    /// Raf süresi dolmuşsa kendiliğinden temizlenmiş olabilir.
+    /// </summary>
+    private async Task<bool> IsShelvedAsync(string ruleId, CancellationToken ct)
+    {
+        if (_openEvents.TryGetValue(ruleId, out var openId))
+        {
+            var existing = await _repository.GetEventByIdAsync(openId, ct);
+            if (existing is { ShelvedUntil: not null } && existing.ShelvedUntil.Value > DateTimeOffset.UtcNow)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    /// <summary>Alarm olayını tüm SignalR istemcilerine yayınlar.</summary>
+    public async Task BroadcastAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
+    {
+        try
+        {
+            await _hub.Clients.All.SendAsync("AlarmEvent", evt, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Alarm olayı yayınlanamadı (SignalR).");
+        }
+    }
+}
+/// <summary>
+/// Açılışta alarm kurallarını yükleyen barındırılan servis.
+/// Veritabanı göçü tamamlandıktan sonra çalışır.
+/// </summary>
+public sealed class AlarmEvaluatorBootstrap : BackgroundService
+{
+    private readonly AlarmEvaluatorService _evaluator;
+    private readonly ILogger<AlarmEvaluatorBootstrap> _logger;
+    public AlarmEvaluatorBootstrap(
+        AlarmEvaluatorService evaluator,
+        ILogger<AlarmEvaluatorBootstrap> logger)
+    {
+        _evaluator = evaluator;
+        _logger = logger;
+    }
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await _evaluator.ReloadRulesAsync(stoppingToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Alarm kuralları açılışta yüklenemedi.");
+        }
+    }
+}
+</file>
+
 <file path="src/EdgeGateway.Host/Workers/IngestionWorker.cs">
 using System.Threading.Channels;
 using EdgeGateway.Core.Abstractions;
@@ -35762,6 +35735,214 @@ public sealed class IngestionWorker : BackgroundService
             throw;
         }
     }
+}
+</file>
+
+<file path="src/EdgeGateway.Core/Models/ScadaModels.cs">
+namespace EdgeGateway.Core.Models;
+/// <summary>Ekran tipleri: operatör süreç ekranı veya yönetici panosu.</summary>
+public static class LayoutTypes
+{
+    public const string ScadaProcess = "scada_process";
+    public const string ExecutiveDashboard = "executive_dashboard";
+    public static bool IsValid(string? value) =>
+        value is ScadaProcess or ExecutiveDashboard;
+}
+/// <summary>Alarm önem dereceleri.</summary>
+public static class AlarmSeverities
+{
+    public const string Info = "Info";
+    public const string Warning = "Warning";
+    public const string Critical = "Critical";
+    public static bool IsValid(string? value) =>
+        value is Info or Warning or Critical;
+    /// <summary>Sıralama için sayısal ağırlık (yüksek = daha kritik).</summary>
+    public static int Rank(string? severity) => severity switch
+    {
+        Critical => 3,
+        Warning => 2,
+        Info => 1,
+        _ => 0
+    };
+}
+/// <summary>Alarm koşul tipleri (ISA-18.2 tarzı seviye alarmları).</summary>
+public static class AlarmTypes
+{
+    public const string HighHigh = "HighHigh";
+    public const string High = "High";
+    public const string Low = "Low";
+    public const string LowLow = "LowLow";
+    public const string DigitalMatch = "DigitalMatch";
+    public static bool IsValid(string? value) =>
+        value is HighHigh or High or Low or LowLow or DigitalMatch;
+}
+/// <summary>
+/// Alarm yaşam döngüsü durumları.
+/// Aktif/temizlenmiş × onaylanmış/onaylanmamış dört durumu kapsar.
+/// </summary>
+public static class AlarmStates
+{
+    public const string ActiveUnack = "ActiveUnack";
+    public const string ActiveAck = "ActiveAck";
+    public const string ClearedUnack = "ClearedUnack";
+    public const string ClearedAck = "ClearedAck";
+    /// <summary>Alarm hâlâ devam ediyor mu?</summary>
+    public static bool IsActive(string? state) =>
+        state is ActiveUnack or ActiveAck;
+    /// <summary>Operatör onayı bekliyor mu? (Alarm bandında gösterilir.)</summary>
+    public static bool IsUnacknowledged(string? state) =>
+        state is ActiveUnack or ClearedUnack;
+}
+/// <summary>
+/// Kaydedilmiş bir SCADA süreç ekranı veya yönetici panosu.
+/// <see cref="LayoutJson"/> tasarımcı tarafından üretilen widget dizisini taşır;
+/// backend içeriği yorumlamaz (şema ön yüzde evrilebilir).
+/// </summary>
+public sealed class ScadaLayout
+{
+    /// <summary>GUID (metin).</summary>
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    /// <summary><see cref="LayoutTypes"/> değerlerinden biri.</summary>
+    public string Type { get; set; } = LayoutTypes.ScadaProcess;
+    /// <summary>Bu tip için açılışta gösterilecek varsayılan ekran.</summary>
+    public bool IsDefault { get; set; }
+    /// <summary>Widget dizisi (JSON). Ön yüz tasarımcısı üretir/tüketir.</summary>
+    public string LayoutJson { get; set; } = "[]";
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+/// <summary>
+/// SCADA alarm kuralı: bir etiketi belirli bir eşiğe göre izler.
+/// </summary>
+public sealed class ScadaAlarmRule
+{
+    public string Id { get; set; } = string.Empty;
+    /// <summary>İzlenen etiketin TagId'si.</summary>
+    public string TagId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    /// <summary><see cref="AlarmSeverities"/>.</summary>
+    public string Severity { get; set; } = AlarmSeverities.Warning;
+    /// <summary><see cref="AlarmTypes"/>.</summary>
+    public string AlarmType { get; set; } = AlarmTypes.High;
+    /// <summary>Eşik değeri. DigitalMatch için eşleşecek değer (örn. 1).</summary>
+    public double ThresholdValue { get; set; }
+    /// <summary>
+    /// Ölü bant. Alarmın temizlenmesi için değerin eşiği bu kadar aşması gerekir;
+    /// eşik civarında salınan sinyallerde alarm yağmurunu (chattering) engeller.
+    /// </summary>
+    public double Deadband { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    /// <summary>Tetiklendiğinde e-posta gönderilsin mi?</summary>
+    public bool NotifyEmail { get; set; }
+    /// <summary>
+    /// Tetiklendiğinde otomatik olarak bağlı bir bakım iş emri (work order)
+    /// oluşturulsun mu? (Phase 5 — Bakım Merkezi entegrasyonu.)
+    /// </summary>
+    public bool AutoCreateWorkOrder { get; set; }
+    /// <summary>
+    /// Bastırma (suppression) bitiş zamanı. null ise bastırma yok.
+    /// Bastırma aktifken bu kurala ait alarm olayı tetiklenmez.
+    /// Bakım çalışmaları sırasında yanlış alarm yağmurunu önler.
+    /// </summary>
+    public DateTimeOffset? SuppressUntil { get; set; }
+    /// <summary>Bastırma sebebi (denetim izi için).</summary>
+    public string? SuppressReason { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+/// <summary>
+/// Tetiklenmiş bir alarm olayı ve yaşam döngüsü durumu.
+/// Kural bilgileri (ad, önem, tip) olay anında kopyalanır; kural sonradan
+/// değişse veya silinse bile geçmiş kayıt anlamlı kalır.
+/// </summary>
+public sealed class ScadaAlarmEvent
+{
+    public long Id { get; set; }
+    public string RuleId { get; set; } = string.Empty;
+    public string TagId { get; set; } = string.Empty;
+    /// <summary>Olay anındaki kural adı (denormalize).</summary>
+    public string RuleName { get; set; } = string.Empty;
+    public string Severity { get; set; } = AlarmSeverities.Warning;
+    public string AlarmType { get; set; } = AlarmTypes.High;
+    /// <summary><see cref="AlarmStates"/>.</summary>
+    public string State { get; set; } = AlarmStates.ActiveUnack;
+    public double ValueAtTrigger { get; set; }
+    public double ThresholdValue { get; set; }
+    public DateTimeOffset TriggeredAt { get; set; }
+    public DateTimeOffset? ClearedAt { get; set; }
+    public DateTimeOffset? AcknowledgedAt { get; set; }
+    public string? AcknowledgedBy { get; set; }
+    /// <summary>Zamana bağlı eskalasyon uygulanmış mı?</summary>
+    public bool Escalated { get; set; }
+    /// <summary>Son eskalasyon tetiklenme zamanı.</summary>
+    public DateTimeOffset? EscalatedAt { get; set; }
+    /// <summary>Kaç kez eskalasyon tetiklendi (Critical alarm tekrar bildirim).</summary>
+    public int EscalationCount { get; set; }
+    /// <summary>
+    /// Alarm koşulunun yeniden sağlandığı en son zaman.
+    /// Titreşimli (chattering) sinyallerde yeni olay oluşturmak yerine
+    /// bu alan güncellenir, tekrarlanan e-posta/iş emri önlenir.
+    /// </summary>
+    public DateTimeOffset LastOccurrenceTime { get; set; }
+    /// <summary>
+    /// Bu alarm döngüsünde koşulun kaç kez sağlandığı.
+    /// ISA-18.2 titreşim bastırma için kullanılır; yalnızca ilk tetiklemede
+    /// yan etkiler (e-posta, iş emri) üretilir.
+    /// </summary>
+    public int OccurrenceCount { get; set; } = 1;
+    /// <summary>
+    /// Alarm rafa kaldırılmışsa biteceği UTC zaman (null = rafa kaldırılmamış).
+    /// Raf süresince yeni alarm tetiklenmez ve mevcut alarm banner'da gösterilmez.
+    /// </summary>
+    public DateTimeOffset? ShelvedUntil { get; set; }
+    /// <summary>Rafa kaldıran kullanıcı / operatör kimliği.</summary>
+    public string? ShelvedBy { get; set; }
+    /// <summary>Rafa kaldırma sebebi (denetim için).</summary>
+    public string? ShelvedReason { get; set; }
+}
+/// <summary>
+/// SMTP sunucu ayarları (tek satır, Id = 1).
+/// Parola diskte şifreli tutulur ve API yanıtlarında ASLA döndürülmez.
+/// </summary>
+public sealed class SmtpSettings
+{
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; } = 587;
+    /// <summary>
+    /// Eski "SSL kullan" bayrağı. Artık şifreleme davranışı <see cref="EncryptionMode"/>
+    /// tarafından belirlenir; bu alan geriye dönük uyumluluk için korunur.
+    /// </summary>
+    public bool UseSsl { get; set; } = true;
+    /// <summary>
+    /// Bağlantı şifreleme modu (MailKit <c>SecureSocketOptions</c> eşlemesi):
+    /// <c>Auto</c> · <c>StartTls</c> · <c>StartTlsWhenAvailable</c> ·
+    /// <c>SslOnConnect</c> · <c>None</c>.
+    /// </summary>
+    public string EncryptionMode { get; set; } = "Auto";
+    /// <summary>
+    /// Açıkken sunucu sertifikası doğrulaması atlanır. Kendinden imzalı sertifika
+    /// kullanan kurumsal/endüstriyel SMTP relay'leri için gereklidir.
+    /// </summary>
+    public bool AllowSelfSignedCerts { get; set; }
+    /// <summary>
+    /// Kimlik doğrulama gereksin mi? Kapalıysa <c>AuthenticateAsync</c> atlanır
+    /// (IP beyaz listeli, kimlik doğrulaması reddeden dahili relay'ler için).
+    /// </summary>
+    public bool RequireAuth { get; set; } = true;
+    /// <summary>Bağlan/gönder zaman aşımı (saniye).</summary>
+    public int TimeoutSeconds { get; set; } = 10;
+    public string Username { get; set; } = string.Empty;
+    /// <summary>AES-GCM ile şifrelenmiş parola (base64). API'ye çıkmaz.</summary>
+    public string PasswordEncrypted { get; set; } = string.Empty;
+    public string FromEmail { get; set; } = string.Empty;
+    public string FromName { get; set; } = "EdgeGateway";
+    /// <summary>
+    /// Alarm e-postalarının gideceği adresler (virgülle ayrılmış).
+    /// NOT: Şartnamedeki tabloda yoktu; alıcı olmadan bildirim gönderilemediği
+    /// için eklendi.
+    /// </summary>
+    public string Recipients { get; set; } = string.Empty;
+    public bool Enabled { get; set; }
 }
 </file>
 
