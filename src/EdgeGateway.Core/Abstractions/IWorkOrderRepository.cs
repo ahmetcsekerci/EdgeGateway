@@ -28,4 +28,12 @@ public interface IWorkOrderRepository
     /// ISA-18.2 titreşim bastırma: mükerrer iş emri oluşumunu engeller.
     /// </summary>
     Task<WorkOrder?> FindActiveByAlarmIdAsync(string triggeredByAlarmId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Belirtilen alarm kuralına (AlarmRuleId) bağlı, hâlâ açık
+    /// (Open/InProgress/PendingApproval) durumda olan en son iş emrini döndürür.
+    /// ISA-18.2: kural düzeyinde tekilleştirme — aynı kuraldan gelen tekrarlı
+    /// iş emirlerini engeller.
+    /// </summary>
+    Task<WorkOrder?> FindActiveByRuleIdAsync(string alarmRuleId, CancellationToken ct = default);
 }

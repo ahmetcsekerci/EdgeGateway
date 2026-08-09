@@ -14,7 +14,7 @@ public sealed class SqliteWorkOrderRepository : IWorkOrderRepository
 {
     private const string Columns =
         "id, title, description, priority, status, assigned_to_user_id, " +
-        "triggered_by_alarm_id, resolution_notes, due_date, created_at, updated_at";
+        "triggered_by_alarm_id, alarm_rule_id, resolution_notes, due_date, created_at, updated_at";
 
     private readonly ISqliteConnectionFactory _db;
 
@@ -83,10 +83,10 @@ public sealed class SqliteWorkOrderRepository : IWorkOrderRepository
         cmd.CommandText = """
             INSERT INTO work_orders
                 (id, title, description, priority, status, assigned_to_user_id,
-                 triggered_by_alarm_id, resolution_notes, due_date, created_at, updated_at)
+                 triggered_by_alarm_id, alarm_rule_id, resolution_notes, due_date, created_at, updated_at)
             VALUES
                 (@id, @title, @desc, @priority, @status, @assigned,
-                 @alarm, @notes, @due, @created, @updated)
+                 @alarm, @alarm_rule, @notes, @due, @created, @updated)
             """;
         Bind(cmd, o);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -135,6 +135,24 @@ public sealed class SqliteWorkOrderRepository : IWorkOrderRepository
         return await reader.ReadAsync(ct) ? Map(reader) : null;
     }
 
+    /// <inheritdoc />
+    public async Task<WorkOrder?> FindActiveByRuleIdAsync(string alarmRuleId, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {Columns} FROM work_orders
+            WHERE alarm_rule_id = @RuleId
+              AND status IN ('Open', 'InProgress', 'PendingApproval')
+            ORDER BY created_at DESC LIMIT 1
+            """;
+        cmd.Parameters.AddWithValue("@RuleId", alarmRuleId);
+
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? Map(reader) : null;
+    }
+
     public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
     {
         using var conn = _db.CreateConnection();
@@ -154,6 +172,7 @@ public sealed class SqliteWorkOrderRepository : IWorkOrderRepository
         cmd.Parameters.AddWithValue("@status", o.Status);
         cmd.Parameters.AddWithValue("@assigned", (object?)o.AssignedToUserId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@alarm", (object?)o.TriggeredByAlarmId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@alarm_rule", (object?)o.AlarmRuleId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@notes", (object?)o.ResolutionNotes ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@due", (object?)Iso(o.DueDate) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@created", Iso(o.CreatedAt)!);
@@ -172,10 +191,11 @@ public sealed class SqliteWorkOrderRepository : IWorkOrderRepository
         Status = r.GetString(4),
         AssignedToUserId = r.IsDBNull(5) ? null : r.GetString(5),
         TriggeredByAlarmId = r.IsDBNull(6) ? null : r.GetString(6),
-        ResolutionNotes = r.IsDBNull(7) ? null : r.GetString(7),
-        DueDate = r.IsDBNull(8) ? null : Parse(r.GetString(8)),
-        CreatedAt = Parse(r.GetString(9)),
-        UpdatedAt = Parse(r.GetString(10)),
+        AlarmRuleId = r.IsDBNull(7) ? null : r.GetString(7),
+        ResolutionNotes = r.IsDBNull(8) ? null : r.GetString(8),
+        DueDate = r.IsDBNull(9) ? null : Parse(r.GetString(9)),
+        CreatedAt = Parse(r.GetString(10)),
+        UpdatedAt = Parse(r.GetString(11)),
     };
 
     private static DateTimeOffset Parse(string s) =>

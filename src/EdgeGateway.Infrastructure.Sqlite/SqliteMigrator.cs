@@ -334,6 +334,9 @@ public sealed class SqliteMigrator
         // --- ISA-18.2: Alarm titreşim bastırma & yaşam döngüsü izleme ---
         ("alarm_events", "last_occurrence_time", "TEXT NULL"),
         ("alarm_events", "occurrence_count", "INTEGER NOT NULL DEFAULT 1"),
+
+        // --- ISA-18.2: İş emri kural düzeyinde tekilleştirme ---
+        ("work_orders", "alarm_rule_id", "TEXT NULL"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>
