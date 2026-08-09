@@ -36,6 +36,12 @@ public interface IScadaAlarmRepository
     /// <summary>Bir kural için hâlâ aktif olan olayı döndürür (yoksa null).</summary>
     Task<ScadaAlarmEvent?> GetOpenEventAsync(string ruleId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Onaylanmamış tüm olayları döndürür (ActiveUnack, ClearedUnack).
+    /// ISA-18.2: Yeniden başlatmada tüm açık döngüleri hatırlamak için kullanılır.
+    /// </summary>
+    Task<List<ScadaAlarmEvent>> GetAllUnacknowledgedEventsAsync(CancellationToken ct = default);
+
     Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
 
     /// <summary>
@@ -45,6 +51,14 @@ public interface IScadaAlarmRepository
     Task InsertEventsBatchAsync(IReadOnlyList<ScadaAlarmEvent> events, CancellationToken ct = default);
 
     Task<bool> UpdateEventStateAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
+
+    /// <summary>
+    /// Titreşen (chattering) bir alarm döngüsünde mevcut olayın
+    /// <c>last_occurrence_time</c> ve <c>occurrence_count</c> alanlarını
+    /// günceller. Yeni olay eklemez, yalnızca sayacı ilerletir.
+    /// ISA-18.2 titreşim bastırma için kullanılır.
+    /// </summary>
+    Task<bool> UpdateOccurrenceAsync(long eventId, DateTimeOffset lastOccurrenceTime, int occurrenceCount, CancellationToken ct = default);
 
     /// <summary>
     /// Toplu durum güncellemesi — tek işlem içinde birden çok olayın

@@ -136,6 +136,18 @@ public sealed class WorkOrderService
     /// <summary>Tetiklenen alarmdan otomatik yüksek öncelikli iş emri (system aktörü).</summary>
     public async Task<WorkOrder> CreateFromAlarmAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
     {
+        // ISA-18.2 titreşim bastırma: Bu alarm olayına bağlı hâlâ açık iş emri var mı?
+        var alarmIdStr = evt.Id.ToString();
+        var existing = await _repo.FindActiveByAlarmIdAsync(alarmIdStr, ct);
+        if (existing is not null)
+        {
+            _logger.LogInformation(
+                "İş emri otomatik oluşturma atlandı: Aktif bilet #{WoId} zaten mevcut " +
+                "(alarm kuralı: '{RuleName}', alarm olayı #{AlarmId}).",
+                existing.Id, evt.RuleName, evt.Id);
+            return existing;
+        }
+
         var priority = string.Equals(evt.Severity, AlarmSeverities.Critical, StringComparison.OrdinalIgnoreCase)
             ? WorkOrderPriorities.Critical
             : WorkOrderPriorities.High;
@@ -149,7 +161,7 @@ public sealed class WorkOrderService
                 $"({evt.AlarmType}, {evt.Severity}).",
             Priority = priority,
             Status = WorkOrderStatuses.Open,
-            TriggeredByAlarmId = evt.Id.ToString(),
+            TriggeredByAlarmId = alarmIdStr,
             CreatedAt = DateTimeOffset.UtcNow,
         }, ct);
 

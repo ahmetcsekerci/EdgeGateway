@@ -117,6 +117,24 @@ public sealed class SqliteWorkOrderRepository : IWorkOrderRepository
         return rows > 0 ? await GetByIdAsync(o.Id, ct) : null;
     }
 
+    /// <inheritdoc />
+    public async Task<WorkOrder?> FindActiveByAlarmIdAsync(string triggeredByAlarmId, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT {Columns} FROM work_orders
+            WHERE triggered_by_alarm_id = @AlarmId
+              AND status IN ('Open', 'InProgress', 'PendingApproval')
+            ORDER BY created_at DESC LIMIT 1
+            """;
+        cmd.Parameters.AddWithValue("@AlarmId", triggeredByAlarmId);
+
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? Map(reader) : null;
+    }
+
     public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
     {
         using var conn = _db.CreateConnection();
