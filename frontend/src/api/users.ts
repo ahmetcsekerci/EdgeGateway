@@ -14,6 +14,10 @@ export interface UserDto {
   fullName: string;
   role: RbacRole;
   enabled: boolean;
+  email: string;
+  phone: string | null;
+  managerId: number | null;
+  receiveAlarmEmails: boolean;
   lastLogin: string | null;
   createdAt: string;
 }
@@ -23,12 +27,32 @@ export interface CreateUserRequest {
   password: string;
   fullName: string;
   role: RbacRole;
+  email: string;
+  phone?: string | null;
+  managerId?: number | null;
+  receiveAlarmEmails: boolean;
 }
 
 export interface UpdateUserRequest {
   fullName: string;
   role: RbacRole;
   enabled: boolean;
+  email: string;
+  phone?: string | null;
+  managerId?: number | null;
+  receiveAlarmEmails: boolean;
+}
+
+/** Organizasyon şeması düğümü — düz üst/alt yapı (GET /api/users/org-chart). */
+export interface OrgChartNode {
+  id: number;
+  name: string;
+  username: string;
+  role: RbacRole;
+  email: string;
+  phone: string | null;
+  managerId: number | null;
+  directReportsCount: number;
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -72,3 +96,6 @@ export const resetUserPassword = (id: number, password: string) =>
 
 export const deleteUser = (id: number) =>
   req<void>(`/admin/users/${id}`, { method: "DELETE" });
+
+/** Organizasyon şeması — tüm roller (Viewer+) erişebilir. */
+export const getOrgChart = () => req<OrgChartNode[]>("/users/org-chart");

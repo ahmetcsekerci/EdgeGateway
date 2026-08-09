@@ -147,6 +147,13 @@ public sealed class JwtAuthMiddleware
             return RbacRoleLevel.Viewer;
         }
 
+        // --- Kullanıcı dizini / organizasyon şeması: /api/users/* → her rol (geçerli token) ---
+        // NOT: Kullanıcı YÖNETİMİ /api/admin/users altındadır (yalnızca Admin).
+        if (resource.Equals("users", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Viewer;
+        }
+
         return null;
     }
 

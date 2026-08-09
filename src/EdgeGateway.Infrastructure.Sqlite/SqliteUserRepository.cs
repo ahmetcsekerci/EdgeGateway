@@ -13,7 +13,8 @@ namespace EdgeGateway.Infrastructure.Sqlite;
 public sealed class SqliteUserRepository : IUserRepository
 {
     private const string Columns =
-        "id, username, password_hash, full_name, role, enabled, last_login, created_at";
+        "id, username, password_hash, full_name, role, enabled, " +
+        "email, phone, manager_id, receive_alarm_emails, last_login, created_at";
 
     private readonly ISqliteConnectionFactory _db;
 
@@ -75,8 +76,12 @@ public sealed class SqliteUserRepository : IUserRepository
         conn.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO users (username, password_hash, full_name, role, enabled, last_login, created_at)
-            VALUES (@username, @hash, @full, @role, @enabled, @last, @created);
+            INSERT INTO users
+                (username, password_hash, full_name, role, enabled,
+                 email, phone, manager_id, receive_alarm_emails, last_login, created_at)
+            VALUES
+                (@username, @hash, @full, @role, @enabled,
+                 @email, @phone, @manager, @recv, @last, @created);
             SELECT last_insert_rowid();
             """;
         cmd.Parameters.AddWithValue("@username", user.Username);
@@ -84,6 +89,10 @@ public sealed class SqliteUserRepository : IUserRepository
         cmd.Parameters.AddWithValue("@full", user.FullName ?? string.Empty);
         cmd.Parameters.AddWithValue("@role", user.Role);
         cmd.Parameters.AddWithValue("@enabled", user.Enabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("@email", user.Email ?? string.Empty);
+        cmd.Parameters.AddWithValue("@phone", (object?)user.Phone ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@manager", (object?)user.ManagerId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@recv", user.ReceiveAlarmEmails ? 1 : 0);
         cmd.Parameters.AddWithValue("@last",
             user.LastLogin.HasValue ? user.LastLogin.Value.ToString("O", CultureInfo.InvariantCulture) : DBNull.Value);
         cmd.Parameters.AddWithValue("@created",
@@ -94,16 +103,31 @@ public sealed class SqliteUserRepository : IUserRepository
     }
 
     public async Task<bool> UpdateAsync(
-        long id, string fullName, string role, bool enabled, CancellationToken ct = default)
+        long id, string fullName, string role, bool enabled,
+        string email, string? phone, long? managerId, bool receiveAlarmEmails,
+        CancellationToken ct = default)
     {
         using var conn = _db.CreateConnection();
         conn.Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText =
-            "UPDATE users SET full_name = @full, role = @role, enabled = @enabled WHERE id = @id";
+        cmd.CommandText = """
+            UPDATE users SET
+                full_name = @full,
+                role = @role,
+                enabled = @enabled,
+                email = @email,
+                phone = @phone,
+                manager_id = @manager,
+                receive_alarm_emails = @recv
+            WHERE id = @id
+            """;
         cmd.Parameters.AddWithValue("@full", fullName ?? string.Empty);
         cmd.Parameters.AddWithValue("@role", role);
         cmd.Parameters.AddWithValue("@enabled", enabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("@email", email ?? string.Empty);
+        cmd.Parameters.AddWithValue("@phone", (object?)phone ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@manager", (object?)managerId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@recv", receiveAlarmEmails ? 1 : 0);
         cmd.Parameters.AddWithValue("@id", id);
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
     }
@@ -148,9 +172,41 @@ public sealed class SqliteUserRepository : IUserRepository
         FullName = r.IsDBNull(3) ? string.Empty : r.GetString(3),
         Role = r.GetString(4),
         Enabled = r.GetInt64(5) != 0,
-        LastLogin = r.IsDBNull(6)
+        Email = r.IsDBNull(6) ? string.Empty : r.GetString(6),
+        Phone = r.IsDBNull(7) ? null : r.GetString(7),
+        ManagerId = r.IsDBNull(8) ? null : r.GetInt64(8),
+        ReceiveAlarmEmails = r.IsDBNull(9) || r.GetInt64(9) != 0,
+        LastLogin = r.IsDBNull(10)
             ? null
-            : DateTimeOffset.Parse(r.GetString(6), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-        CreatedAt = DateTimeOffset.Parse(r.GetString(7), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            : DateTimeOffset.Parse(r.GetString(10), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+        CreatedAt = DateTimeOffset.Parse(r.GetString(11), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
     };
+
+    /// <inheritdoc />
+    public async Task<List<string>> GetNotificationRecipientsAsync(CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT email FROM users
+            WHERE enabled = 1 AND receive_alarm_emails = 1
+              AND email IS NOT NULL AND TRIM(email) <> ''
+            """;
+
+        var list = new List<string>();
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            if (!reader.IsDBNull(0))
+            {
+                var email = reader.GetString(0).Trim();
+                if (email.Length > 0)
+                {
+                    list.Add(email);
+                }
+            }
+        }
+        return list;
+    }
 }

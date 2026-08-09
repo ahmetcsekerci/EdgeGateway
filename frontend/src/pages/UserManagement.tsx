@@ -67,7 +67,15 @@ export default function UserManagement() {
     setBusyId(u.id);
     setError(null);
     try {
-      await updateUser(u.id, { fullName: u.fullName, role: u.role, enabled: !u.enabled });
+      await updateUser(u.id, {
+        fullName: u.fullName,
+        role: u.role,
+        enabled: !u.enabled,
+        email: u.email,
+        phone: u.phone,
+        managerId: u.managerId,
+        receiveAlarmEmails: u.receiveAlarmEmails,
+      });
       await load();
       setNotice(`${u.username} ${!u.enabled ? "enabled" : "disabled"}.`);
     } catch (e) {
@@ -141,6 +149,7 @@ export default function UserManagement() {
                 <tr>
                   <th className="px-4 py-2 font-medium">Username</th>
                   <th className="px-4 py-2 font-medium">Full Name</th>
+                  <th className="px-4 py-2 font-medium">Email</th>
                   <th className="px-4 py-2 font-medium">Role</th>
                   <th className="px-4 py-2 font-medium">Status</th>
                   <th className="px-4 py-2 font-medium">Last Login</th>
@@ -159,6 +168,14 @@ export default function UserManagement() {
                         )}
                       </td>
                       <td className="px-4 py-2 text-gray-300">{u.fullName || "—"}</td>
+                      <td className="px-4 py-2 text-gray-400 text-xs">
+                        {u.email || <span className="text-gray-600">—</span>}
+                        {!u.receiveAlarmEmails && u.email && (
+                          <span className="ml-1.5 text-[10px] text-amber-500/80" title="Alarm emails muted">
+                            (muted)
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-2">
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs border ${badge.className}`}
@@ -220,6 +237,7 @@ export default function UserManagement() {
 
       {createOpen && (
         <CreateUserModal
+          users={users}
           onClose={() => setCreateOpen(false)}
           onSaved={async () => {
             setCreateOpen(false);
@@ -231,6 +249,7 @@ export default function UserManagement() {
 
       {editTarget && (
         <EditUserModal
+          users={users}
           target={editTarget}
           onClose={() => setEditTarget(null)}
           onSaved={async () => {
@@ -272,9 +291,11 @@ export default function UserManagement() {
 // ─────────────────────────────────────────── modals
 
 function CreateUserModal({
+  users,
   onClose,
   onSaved,
 }: {
+  users: UserDto[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -282,6 +303,10 @@ function CreateUserModal({
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState<RbacRole>("viewer");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [managerId, setManagerId] = useState<number | null>(null);
+  const [receiveAlarmEmails, setReceiveAlarmEmails] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -289,7 +314,16 @@ function CreateUserModal({
     setSaving(true);
     setError(null);
     try {
-      await createUser({ username: username.trim(), password, fullName: fullName.trim(), role });
+      await createUser({
+        username: username.trim(),
+        password,
+        fullName: fullName.trim(),
+        role,
+        email: email.trim(),
+        phone: phone.trim() || null,
+        managerId,
+        receiveAlarmEmails,
+      });
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Create failed");
@@ -316,24 +350,35 @@ function CreateUserModal({
       <Field label="Full Name">
         <input className={inputCls} value={fullName} onChange={(e) => setFullName(e.target.value)} />
       </Field>
+      <EmailField value={email} onChange={setEmail} />
+      <Field label="Phone (optional)">
+        <input className={inputCls} value={phone} placeholder="+90 5xx xxx xx xx"
+          onChange={(e) => setPhone(e.target.value)} />
+      </Field>
       <Field label="Role">
         <RoleSelect value={role} onChange={setRole} />
       </Field>
+      <Field label="Manager (optional)">
+        <ManagerSelect users={users} value={managerId} onChange={setManagerId} />
+      </Field>
+      <NotifyToggle checked={receiveAlarmEmails} onChange={setReceiveAlarmEmails} />
       <ModalActions
         onClose={onClose}
         onSave={save}
         saving={saving}
-        disabled={!username.trim() || password.length < 4}
+        disabled={!username.trim() || password.length < 4 || !isValidEmail(email)}
       />
     </ModalShell>
   );
 }
 
 function EditUserModal({
+  users,
   target,
   onClose,
   onSaved,
 }: {
+  users: UserDto[];
   target: UserDto;
   onClose: () => void;
   onSaved: () => void;
@@ -341,6 +386,10 @@ function EditUserModal({
   const [fullName, setFullName] = useState(target.fullName);
   const [role, setRole] = useState<RbacRole>(target.role);
   const [enabled, setEnabled] = useState(target.enabled);
+  const [email, setEmail] = useState(target.email ?? "");
+  const [phone, setPhone] = useState(target.phone ?? "");
+  const [managerId, setManagerId] = useState<number | null>(target.managerId);
+  const [receiveAlarmEmails, setReceiveAlarmEmails] = useState(target.receiveAlarmEmails);
   const [newPassword, setNewPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -349,7 +398,15 @@ function EditUserModal({
     setSaving(true);
     setError(null);
     try {
-      await updateUser(target.id, { fullName: fullName.trim(), role, enabled });
+      await updateUser(target.id, {
+        fullName: fullName.trim(),
+        role,
+        enabled,
+        email: email.trim(),
+        phone: phone.trim() || null,
+        managerId,
+        receiveAlarmEmails,
+      });
       if (newPassword) {
         await resetUserPassword(target.id, newPassword);
       }
@@ -367,9 +424,18 @@ function EditUserModal({
       <Field label="Full Name">
         <input className={inputCls} value={fullName} onChange={(e) => setFullName(e.target.value)} />
       </Field>
+      <EmailField value={email} onChange={setEmail} />
+      <Field label="Phone (optional)">
+        <input className={inputCls} value={phone} placeholder="+90 5xx xxx xx xx"
+          onChange={(e) => setPhone(e.target.value)} />
+      </Field>
       <Field label="Role">
         <RoleSelect value={role} onChange={setRole} />
       </Field>
+      <Field label="Manager (optional)">
+        <ManagerSelect users={users} value={managerId} onChange={setManagerId} excludeId={target.id} />
+      </Field>
+      <NotifyToggle checked={receiveAlarmEmails} onChange={setReceiveAlarmEmails} />
       <label className="flex items-center gap-2 text-sm text-gray-300">
         <input
           type="checkbox"
@@ -393,7 +459,7 @@ function EditUserModal({
         onClose={onClose}
         onSave={save}
         saving={saving}
-        disabled={newPassword.length > 0 && newPassword.length < 4}
+        disabled={!isValidEmail(email) || (newPassword.length > 0 && newPassword.length < 4)}
       />
     </ModalShell>
   );
@@ -403,6 +469,75 @@ function EditUserModal({
 
 const inputCls =
   "w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 focus:outline-none focus:border-industrial-600";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function isValidEmail(v: string): boolean {
+  return EMAIL_RE.test(v.trim());
+}
+
+function EmailField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const invalid = value.length > 0 && !isValidEmail(value);
+  return (
+    <label className="block text-sm">
+      <span className="text-gray-400 text-xs">
+        Email <span className="text-red-400">*</span>
+      </span>
+      <div className="mt-1">
+        <input
+          type="email"
+          className={`${inputCls} ${invalid ? "border-red-700" : ""}`}
+          value={value}
+          placeholder="user@company.com"
+          onChange={(e) => onChange(e.target.value)}
+        />
+        {invalid && <p className="text-[10px] text-red-400 mt-1">Enter a valid email address.</p>}
+      </div>
+    </label>
+  );
+}
+
+function ManagerSelect({
+  users,
+  value,
+  onChange,
+  excludeId,
+}: {
+  users: UserDto[];
+  value: number | null;
+  onChange: (v: number | null) => void;
+  excludeId?: number;
+}) {
+  // Kendini yönetici seçme döngüsünü önlemek için mevcut kullanıcı hariç tutulur.
+  const options = users.filter((u) => u.enabled && u.id !== excludeId);
+  return (
+    <select
+      value={value ?? ""}
+      onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}
+      className={inputCls}
+    >
+      <option value="">— None (top level) —</option>
+      {options.map((u) => (
+        <option key={u.id} value={u.id}>
+          {u.fullName || u.username} ({roleBadge(u.role).label})
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function NotifyToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 text-sm text-gray-300">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="rounded bg-gray-800 border-gray-600 accent-industrial-500"
+      />
+      Receive Alarm &amp; Work Order Emails
+    </label>
+  );
+}
 
 function RoleSelect({ value, onChange }: { value: RbacRole; onChange: (r: RbacRole) => void }) {
   return (

@@ -30,13 +30,16 @@ public sealed class SmtpSendResult
 public sealed class SmtpNotificationService
 {
     private readonly ISmtpSettingsRepository _settings;
+    private readonly IUserRepository _users;
     private readonly ILogger<SmtpNotificationService> _logger;
 
     public SmtpNotificationService(
         ISmtpSettingsRepository settings,
+        IUserRepository users,
         ILogger<SmtpNotificationService> logger)
     {
         _settings = settings;
+        _users = users;
         _logger = logger;
     }
 
@@ -52,6 +55,11 @@ public sealed class SmtpNotificationService
         {
             return new SmtpSendResult { Success = false, Message = "SMTP bildirimleri kapalı." };
         }
+
+        // Bildirim filtreleme: statik alıcı listesi + "alarm e-postası al" tercihi açık,
+        // etkin ve e-postası dolu kullanıcılar birleştirilir. Tercihi kapalı kullanıcılar
+        // hiçbir zaman eklenmez → otomatik alarm/iş emri e-postalarından hariç tutulur.
+        cfg.Recipients = await ResolveNotificationRecipientsAsync(cfg.Recipients);
 
         var subject = $"[{evt.Severity.ToUpperInvariant()}] {evt.RuleName} — {evt.TagId}";
         var body = BuildAlarmHtml(evt);
@@ -91,6 +99,14 @@ public sealed class SmtpNotificationService
         if (!string.IsNullOrWhiteSpace(testRecipient))
         {
             cfg.Recipients = testRecipient.Trim();
+        }
+
+        // Alıcı belirtilmemiş ve yapılandırmada da alıcı yoksa, test e-postası
+        // gönderenin kendi adresine (FromEmail) gönderilir. Böylece "Test Gönder"
+        // düğmesi yalnızca "alıcı tanımlı değil" yüzünden hataya düşmez.
+        if (string.IsNullOrWhiteSpace(cfg.Recipients))
+        {
+            cfg.Recipients = cfg.FromEmail;
         }
 
         var subject = "EdgeGateway — SMTP test mesajı";
@@ -276,6 +292,32 @@ public sealed class SmtpNotificationService
             .Where(x => x.Length > 0 && x.Contains('@', StringComparison.Ordinal))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    /// <summary>
+    /// Otomatik alarm/iş emri e-postalarının nihai alıcı listesini üretir:
+    /// statik yapılandırma alıcıları ∪ bildirim tercihi açık, etkin ve e-postası
+    /// dolu kullanıcılar. Tercihi kapalı kullanıcılar hiçbir zaman eklenmez.
+    /// </summary>
+    private async Task<string> ResolveNotificationRecipientsAsync(string? staticRecipients)
+    {
+        var merged = ParseRecipients(staticRecipients);
+
+        try
+        {
+            var userEmails = await _users.GetNotificationRecipientsAsync();
+            merged.AddRange(userEmails);
+        }
+        catch (Exception ex)
+        {
+            // Kullanıcı deposu okunamazsa statik listeyle devam et (bildirim engellenmemeli).
+            _logger.LogWarning(ex, "Bildirim alıcıları kullanıcı deposundan çözülemedi; statik liste kullanılıyor.");
+        }
+
+        return string.Join(", ", merged
+            .Where(x => !string.IsNullOrWhiteSpace(x) && x.Contains('@', StringComparison.Ordinal))
+            .Select(x => x.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase));
     }
 
     // ------------------------------------------------------------------ şablonlar

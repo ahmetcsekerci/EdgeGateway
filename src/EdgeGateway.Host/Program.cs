@@ -425,6 +425,7 @@ try
     app.MapAiApi();
     app.MapBackupEndpoints();
     app.MapUserAdminApi();
+    app.MapUserDirectoryApi();
     app.MapWorkOrderApi();
     app.MapNotificationApi();
     app.MapAdapterApi();

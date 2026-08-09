@@ -84,6 +84,8 @@ namespace EdgeGateway.Host.Api;
 // --- Kullanıcı yönetimi ---
 [JsonSerializable(typeof(UserDto))]
 [JsonSerializable(typeof(List<UserDto>))]
+[JsonSerializable(typeof(OrgChartNode))]
+[JsonSerializable(typeof(List<OrgChartNode>))]
 [JsonSerializable(typeof(CreateUserRequest))]
 [JsonSerializable(typeof(UpdateUserRequest))]
 [JsonSerializable(typeof(ResetPasswordRequest))]
