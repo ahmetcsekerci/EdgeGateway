@@ -170,7 +170,13 @@ public sealed class SmtpNotificationService
             return Fail($"Geçersiz e-posta adresi: {ex.Message}");
         }
 
-        var password = overridePassword ?? await _settings.GetDecryptedPasswordAsync(ct);
+        // Override parola YALNIZCA dolu ise kullanılır. UI parolayı yeniden göndermez
+        // (alan boş bırakılır → ""), bu yüzden boş/yalnızca-boşluk override, kayıtlı
+        // (şifreli) parolaya düşmelidir — aksi hâlde "Test Gönder" boş parolayla
+        // kimlik doğrulamaya çalışır ve otomatik e-postalar çalışırken test 535 verir.
+        var password = string.IsNullOrWhiteSpace(overridePassword)
+            ? await _settings.GetDecryptedPasswordAsync(ct)
+            : overridePassword;
         var secureOptions = ResolveSocketOptions(cfg.EncryptionMode, cfg.UseSsl);
         var timeoutMs = Math.Clamp(cfg.TimeoutSeconds <= 0 ? 10 : cfg.TimeoutSeconds, 1, 120) * 1000;
 
