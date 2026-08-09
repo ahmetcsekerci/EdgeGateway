@@ -330,6 +330,10 @@ public sealed class SqliteMigrator
         ("smtp_settings", "allow_self_signed", "INTEGER NOT NULL DEFAULT 0"),
         ("smtp_settings", "require_auth", "INTEGER NOT NULL DEFAULT 1"),
         ("smtp_settings", "timeout_seconds", "INTEGER NOT NULL DEFAULT 10"),
+
+        // --- ISA-18.2: Alarm titreşim bastırma & yaşam döngüsü izleme ---
+        ("alarm_events", "last_occurrence_time", "TEXT NULL"),
+        ("alarm_events", "occurrence_count", "INTEGER NOT NULL DEFAULT 1"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>

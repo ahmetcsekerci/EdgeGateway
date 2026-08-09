@@ -215,11 +215,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 INSERT INTO alarm_events
                     (rule_id, tag_id, rule_name, severity, alarm_type, state,
                      value_at_trigger, threshold_value, triggered_at, cleared_at,
-                     acknowledged_at, acknowledged_by)
+                     acknowledged_at, acknowledged_by, last_occurrence_time, occurrence_count)
                 VALUES
                     (@RuleId, @TagId, @RuleName, @Severity, @AlarmType, @State,
                      @ValueAtTrigger, @ThresholdValue, @TriggeredAt, @ClearedAt,
-                     @AcknowledgedAt, @AcknowledgedBy);
+                     @AcknowledgedAt, @AcknowledgedBy, @LastOccurrenceTime, @OccurrenceCount);
                 SELECT last_insert_rowid();
                 """;
 
@@ -235,6 +235,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             var pClearedAt = cmd.Parameters.Add("@ClearedAt", SqliteType.Text);
             var pAcknowledgedAt = cmd.Parameters.Add("@AcknowledgedAt", SqliteType.Text);
             var pAcknowledgedBy = cmd.Parameters.Add("@AcknowledgedBy", SqliteType.Text);
+            var pLastOccurrenceTime = cmd.Parameters.Add("@LastOccurrenceTime", SqliteType.Text);
+            var pOccurrenceCount = cmd.Parameters.Add("@OccurrenceCount", SqliteType.Integer);
 
             foreach (var evt in events)
             {
@@ -250,6 +252,8 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 pClearedAt.Value = (object?)IsoOrNull(evt.ClearedAt) ?? DBNull.Value;
                 pAcknowledgedAt.Value = (object?)IsoOrNull(evt.AcknowledgedAt) ?? DBNull.Value;
                 pAcknowledgedBy.Value = (object?)evt.AcknowledgedBy ?? DBNull.Value;
+                pLastOccurrenceTime.Value = Iso(evt.LastOccurrenceTime == default ? evt.TriggeredAt : evt.LastOccurrenceTime);
+                pOccurrenceCount.Value = evt.OccurrenceCount;
 
                 var id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
                 evt.Id = id;
