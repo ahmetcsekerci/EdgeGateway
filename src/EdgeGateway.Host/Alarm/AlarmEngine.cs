@@ -439,65 +439,6 @@ public sealed class AlarmEngine : IAlarmEngine
         };
     }
 
-    /// <inheritdoc />
-    public async Task<bool> ShelveAlarmAsync(long alarmInstanceId, string shelvedBy, TimeSpan duration, string? comment, CancellationToken ct = default)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var until = now + duration;
-
-        using var conn = _db.CreateConnection();
-        conn.Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            UPDATE AlarmInstances
-            SET ShelvedUntil = @ShelvedUntil, ShelvedBy = @ShelvedBy, ShelvedComment = @ShelvedComment
-            WHERE Id = @Id AND State IN ('Active', 'Acknowledged')
-            """;
-        AddParameter(cmd, "@Id", alarmInstanceId);
-        AddParameter(cmd, "@ShelvedUntil", until.ToString("O"));
-        AddParameter(cmd, "@ShelvedBy", shelvedBy);
-        AddParameter(cmd, "@ShelvedComment", (object?)comment ?? DBNull.Value);
-        var rows = await cmd.ExecuteNonQueryAsync(ct);
-
-        if (rows > 0)
-        {
-            _logger.LogInformation("Alarm {AlarmId} shelved by {User} until {Until}", alarmInstanceId, shelvedBy, until);
-            await _hub.Clients.All.SendAsync("AlarmShelved", new { Id = alarmInstanceId, ShelvedUntil = until, ShelvedBy = shelvedBy }, ct);
-            return true;
-        }
-
-        return false;
-    }
-
-    /// <inheritdoc />
-    public async Task<bool> SuppressAlarmRuleAsync(long ruleId, TimeSpan duration, string? suppressedBy, CancellationToken ct = default)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var until = now + duration;
-
-        using var conn = _db.CreateConnection();
-        conn.Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            UPDATE AlarmRules
-            SET SuppressedUntil = @SuppressedUntil, SuppressedBy = @SuppressedBy
-            WHERE Id = @Id
-            """;
-        AddParameter(cmd, "@Id", ruleId);
-        AddParameter(cmd, "@SuppressedUntil", until.ToString("O"));
-        AddParameter(cmd, "@SuppressedBy", (object?)suppressedBy ?? DBNull.Value);
-        var rows = await cmd.ExecuteNonQueryAsync(ct);
-
-        if (rows > 0)
-        {
-            _logger.LogInformation("Alarm rule {RuleId} suppressed by {User} until {Until}", ruleId, suppressedBy, until);
-            await _hub.Clients.All.SendAsync("AlarmRuleSuppressed", new { RuleId = ruleId, SuppressedUntil = until, SuppressedBy = suppressedBy }, ct);
-            return true;
-        }
-
-        return false;
-    }
-
     private static void AddParameter(Microsoft.Data.Sqlite.SqliteCommand cmd, string name, object? value)
     {
         var p = cmd.CreateParameter();

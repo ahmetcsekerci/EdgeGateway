@@ -13,7 +13,6 @@ using EdgeGateway.Host.Maintenance;
 using EdgeGateway.Host.Notifications;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Config;
-using EdgeGateway.Host.Sbo;
 using EdgeGateway.Host.Workers;
 using EdgeGateway.Infrastructure.Retention;
 using EdgeGateway.Infrastructure.Sqlite;
@@ -265,10 +264,6 @@ try
     builder.Services.AddSingleton<IRetentionEngine>(sp => sp.GetRequiredService<PurgeBackgroundService>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<PurgeBackgroundService>());
 
-    // --- SBO (Select-Before-Operate) iki aşamalı kontrol denetimi ---
-    builder.Services.AddSingleton<SboAuditService>();
-    builder.Services.AddHostedService<SboExpiryService>();
-
     // --- Alarm motoru (SignalR broadcast destekli) ---
     builder.Services.AddSingleton<IAlarmEngine, AlarmEngine>();
 
@@ -433,7 +428,6 @@ try
     app.MapWorkOrderApi();
     app.MapNotificationApi();
     app.MapAdapterApi();
-    app.MapSboApi();
 
     // --- Prometheus metrik endpoint'i ---
     app.MapMetricsEndpoints();

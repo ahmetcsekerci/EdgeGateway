@@ -24,10 +24,6 @@ public interface IAlarmEngine
     Task<AlarmInstance?> GetAlarmByIdAsync(long id, CancellationToken ct = default);
     Task<bool> AcknowledgeAlarmAsync(long id, string? acknowledgedBy, CancellationToken ct = default);
 
-    // -- Alarm shelving / suppression (ISA-18.2 Phase 1) ---
-    Task<bool> ShelveAlarmAsync(long alarmId, string shelvedBy, TimeSpan duration, string? reason, CancellationToken ct = default);
-    Task<bool> SuppressAlarmRuleAsync(long ruleId, TimeSpan duration, string? reason, CancellationToken ct = default);
-
     // -- Alarm summary ---
     Task<AlarmSummary> GetAlarmSummaryAsync(CancellationToken ct = default);
 }
