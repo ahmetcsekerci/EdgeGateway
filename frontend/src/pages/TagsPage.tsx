@@ -75,6 +75,10 @@ const TEMPLATE_HEADERS = [
   "adapterInstance",
   "scanRateMs",
   "deadband",
+  "rawMin",
+  "rawMax",
+  "scaledMin",
+  "scaledMax",
   "writable",
   "enabled",
 ];
@@ -299,6 +303,13 @@ export default function TagsPage() {
               : 0,
           deadband:
             r.deadband !== "" && r.deadband != null ? Number(r.deadband) : 0,
+          // Ölçekleme (raw → engineering) — boş hücreler null olarak içe aktarılır.
+          rawMin: r.rawMin !== "" && r.rawMin != null ? Number(r.rawMin) : null,
+          rawMax: r.rawMax !== "" && r.rawMax != null ? Number(r.rawMax) : null,
+          scaledMin:
+            r.scaledMin !== "" && r.scaledMin != null ? Number(r.scaledMin) : null,
+          scaledMax:
+            r.scaledMax !== "" && r.scaledMax != null ? Number(r.scaledMax) : null,
           enabled: String(r.enabled ?? "true").toLowerCase() !== "false",
           isCalculated: false,
           expression: "",
@@ -346,6 +357,10 @@ export default function TagsPage() {
       adapterInstance: t.adapterInstance,
       scanRateMs: t.scanRateMs,
       deadband: t.deadband,
+      rawMin: t.rawMin ?? "",
+      rawMax: t.rawMax ?? "",
+      scaledMin: t.scaledMin ?? "",
+      scaledMax: t.scaledMax ?? "",
       writable: t.writable,
       enabled: t.enabled,
     }));

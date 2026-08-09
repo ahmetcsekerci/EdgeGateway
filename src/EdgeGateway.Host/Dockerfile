@@ -67,6 +67,8 @@ ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
     EDGE_DATA_PATH=/data
 
 COPY --from=build /app/publish/ .
+# Modbus keşif takma-ad haritası (register → insan-okunur Tag ID).
+COPY docs/modbus_register_map.json ./
 # /data dizinini non-root çalışma zamanı kullanıcısının sahipliğinde kopyala.
 COPY --from=build --chown=$APP_UID:$APP_UID /data /data
 

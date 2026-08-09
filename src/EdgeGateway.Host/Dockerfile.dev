@@ -56,6 +56,8 @@ RUN apt-get update \
     && chown -R $APP_UID:$APP_UID /data
 
 COPY --from=build /app/publish/ .
+# Modbus keşif takma-ad haritası (register → insan-okunur Tag ID).
+COPY docs/modbus_register_map.json ./
 
 # Üretim imajıyla aynı güvenlik duruşu: root olarak çalışma.
 USER $APP_UID
