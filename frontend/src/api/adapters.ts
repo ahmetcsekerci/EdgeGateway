@@ -64,6 +64,34 @@ export const ADAPTER_PROTOCOLS = [
   { value: "Mqtt", label: "MQTT Broker" },
 ] as const;
 
+/** POST /api/adapters/discover-devices request. */
+export interface DeviceDiscoveryRequest {
+  protocol: string;
+  startIp: string;
+  endIp?: string;
+  port: number;
+  slaveIdStart?: number;
+  slaveIdEnd?: number;
+  timeoutMs?: number;
+}
+
+/** A device found by the network scanner. */
+export interface DiscoveredDevice {
+  ip: string;
+  port: number;
+  slaveId: number;
+  protocol: string;
+  serverName: string;
+  responseTimeMs: number;
+}
+
+export interface DeviceDiscoveryResult {
+  devices: DiscoveredDevice[];
+  scannedHosts: number;
+  durationMs: number;
+  error?: string | null;
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -123,3 +151,10 @@ export const updateAdapter = (id: string, record: Partial<AdapterInstanceRecord>
 /** Delete an adapter instance (connection). */
 export const deleteAdapter = (id: string) =>
   req<void>(`/adapters/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+/** Scan an IP range for online devices of the given protocol. */
+export const discoverDevices = (payload: DeviceDiscoveryRequest) =>
+  req<DeviceDiscoveryResult>("/adapters/discover-devices", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });

@@ -21,6 +21,7 @@ public static class AdapterEndpoints
         a.MapGet("/", ListInstances);          // Tüm adaptör örnekleri + canlı sağlık
         a.MapPost("/", CreateInstance);        // Yeni cihaz/adaptör örneği oluştur
         a.MapPost("/test", TestConnection);    // TCP/protokol probe (herhangi hedef)
+        a.MapPost("/discover-devices", DiscoverDevices); // IP aralığı ağ/cihaz taraması
         a.MapPost("/apply", Apply);            // Varsayılan örnekleri RuntimeConfig'den yenile (legacy)
         a.MapPut("/{id}", UpdateInstance);     // Örnek IP/Port/ayarlarını güncelle
         a.MapDelete("/{id}", DeleteInstance);  // Örneği sil
@@ -85,6 +86,18 @@ public static class AdapterEndpoints
 
     private static async Task<IResult> Apply(AdapterProvisioningService provisioning, CancellationToken ct)
         => Results.Ok(await provisioning.ApplyAsync(ct));
+
+    private static async Task<IResult> DiscoverDevices(
+        AdapterDiscoveryService discovery,
+        [FromBody] DeviceDiscoveryRequest request,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.StartIp))
+            return Results.BadRequest(new ErrorResponse { Error = "StartIp zorunludur." });
+
+        var result = await discovery.DiscoverDevicesAsync(request, ct);
+        return Results.Ok(result);
+    }
 
     private static async Task<IResult> Reconnect(AdapterManager manager, string id, CancellationToken ct)
     {

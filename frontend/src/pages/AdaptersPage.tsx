@@ -21,6 +21,8 @@ import {
   type AdapterInstanceRecord,
 } from "@/api/adapters";
 import { useToast } from "@/toast/ToastContext";
+import AdapterTableView from "@/components/AdapterTableView";
+import DiscoveryWizardModal from "@/components/DiscoveryWizardModal";
 import {
   Cable,
   Loader2,
@@ -35,7 +37,13 @@ import {
   Pencil,
   Trash2,
   X,
+  LayoutGrid,
+  List,
+  Search,
 } from "lucide-react";
+
+type ViewMode = "grid" | "table";
+const VIEW_KEY = "edgegateway_adapter_view";
 
 const SECURITY_POLICIES = ["None", "Basic256Sha256", "Aes128Sha256RsaOaep", "Aes256Sha256RsaPss"];
 const AUTH_MODES = ["Anonymous", "User", "Certificate"];
@@ -87,7 +95,15 @@ export default function AdaptersPage() {
   const [reconnecting, setReconnecting] = useState<string | null>(null);
   const [editing, setEditing] = useState<AdapterInstanceRecord | null>(null);
   const [creating, setCreating] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdapterInstanceRecord | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    () => (localStorage.getItem(VIEW_KEY) as ViewMode) || "grid",
+  );
+  const setView = (v: ViewMode) => {
+    setViewMode(v);
+    localStorage.setItem(VIEW_KEY, v);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -159,12 +175,36 @@ export default function AdaptersPage() {
           <Cable size={20} className="text-industrial-500" />
           Protocol Adapters &amp; Devices
         </h2>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap items-center">
+          {tab === "devices" && (
+            <div className="flex rounded-md overflow-hidden border border-gray-700" title="View mode">
+              <button
+                onClick={() => setView("grid")}
+                className={`p-1.5 ${viewMode === "grid" ? "bg-industrial-600 text-white" : "bg-gray-900 text-gray-400 hover:text-gray-200"}`}
+                title="Grid view"
+              >
+                <LayoutGrid size={14} />
+              </button>
+              <button
+                onClick={() => setView("table")}
+                className={`p-1.5 ${viewMode === "table" ? "bg-industrial-600 text-white" : "bg-gray-900 text-gray-400 hover:text-gray-200"}`}
+                title="Table view"
+              >
+                <List size={14} />
+              </button>
+            </div>
+          )}
           <button
             onClick={load}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 border border-gray-700"
           >
             <RefreshCw size={14} /> Refresh
+          </button>
+          <button
+            onClick={() => setDiscoverOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-industrial-600/20 text-industrial-200 hover:bg-industrial-600/30 border border-industrial-700"
+          >
+            <Search size={14} /> Discover Devices
           </button>
           <button
             onClick={() => setCreating(true)}
@@ -200,16 +240,28 @@ export default function AdaptersPage() {
           <Loader2 size={16} className="animate-spin" /> Loading adapters…
         </div>
       ) : tab === "devices" ? (
-        <DevicesTab
-          items={items}
-          testing={testing}
-          reconnecting={reconnecting}
-          onTest={test}
-          onReconnect={reconnect}
-          onEdit={setEditing}
-          onDelete={setDeleteTarget}
-          onAdd={() => setCreating(true)}
-        />
+        viewMode === "table" ? (
+          <AdapterTableView
+            items={items}
+            testing={testing}
+            reconnecting={reconnecting}
+            onTest={test}
+            onReconnect={reconnect}
+            onEdit={setEditing}
+            onDelete={setDeleteTarget}
+          />
+        ) : (
+          <DevicesTab
+            items={items}
+            testing={testing}
+            reconnecting={reconnecting}
+            onTest={test}
+            onReconnect={reconnect}
+            onEdit={setEditing}
+            onDelete={setDeleteTarget}
+            onAdd={() => setCreating(true)}
+          />
+        )
       ) : (
         <HealthTab items={items} reconnecting={reconnecting} onReconnect={reconnect} />
       )}
@@ -224,6 +276,16 @@ export default function AdaptersPage() {
           onSaved={async () => {
             setCreating(false);
             setEditing(null);
+            await load();
+          }}
+        />
+      )}
+
+      {discoverOpen && (
+        <DiscoveryWizardModal
+          onClose={() => setDiscoverOpen(false)}
+          onProvisioned={async () => {
+            setDiscoverOpen(false);
             await load();
           }}
         />

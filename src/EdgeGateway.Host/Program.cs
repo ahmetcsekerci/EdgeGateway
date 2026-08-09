@@ -394,6 +394,9 @@ try
         sp.GetRequiredService<ILoggerFactory>(), opcUaAcceptUntrusted));
     builder.Services.AddSingleton<AdapterManager>();
 
+    // Otomatik ağ/cihaz keşif motoru (IP aralığı taraması → toplu içe aktarım).
+    builder.Services.AddSingleton<AdapterDiscoveryService>();
+
     // Açılışta örnekleri kayıt defterine yükler, etiketleri dağıtır ve başlatır.
     builder.Services.AddHostedService<AdapterHostedService>();
 
