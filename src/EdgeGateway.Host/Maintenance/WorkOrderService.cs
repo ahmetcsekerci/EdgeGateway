@@ -133,6 +133,19 @@ public sealed class WorkOrderService
         return created;
     }
 
+    /// <summary>
+    /// Birleşik "aktif bilet" kontrolü: Verilen alarm kuralına bağlı, çözülmemiş
+    /// (<c>status NOT IN ('Resolved','Closed')</c> ⇔ Open/InProgress/PendingApproval)
+    /// bir iş emri varsa döndürür; yoksa <c>null</c>.
+    ///
+    /// Alarm değerlendirici bunu HEM yeni iş emri HEM de bildirim e-postası tetiklemeden
+    /// önce çağırır: açık bir bilet varken ikisi de bastırılır (çift bastırma).
+    /// </summary>
+    public Task<WorkOrder?> FindActiveTicketByRuleAsync(string alarmRuleId, CancellationToken ct = default) =>
+        string.IsNullOrWhiteSpace(alarmRuleId)
+            ? Task.FromResult<WorkOrder?>(null)
+            : _repo.FindActiveByRuleIdAsync(alarmRuleId, ct);
+
     /// <summary>Tetiklenen alarmdan otomatik yüksek öncelikli iş emri (system aktörü).</summary>
     public async Task<WorkOrder> CreateFromAlarmAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
     {

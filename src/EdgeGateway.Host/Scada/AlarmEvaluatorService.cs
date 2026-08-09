@@ -297,27 +297,46 @@ public sealed class AlarmEvaluatorService
             "ALARM: {RuleName} — {TagId} = {Value} ({AlarmType} eşik {Threshold}, {Severity})",
             evt.RuleName, evt.TagId, evt.ValueAtTrigger, evt.AlarmType, evt.ThresholdValue, evt.Severity);
 
-        // Otomatik bakım iş emri tetiği (ISA-18.2: yalnızca ilk tetikleme kenarında).
-        if (rule.AutoCreateWorkOrder)
+        // Birleşik "aktif bilet" kontrolü (çift bastırma): Yeni bir iş emri VEYA bildirim
+        // e-postası tetiklemeden ÖNCE, bu alarm kuralına bağlı çözülmemiş
+        // (status NOT IN 'Resolved','Closed') bir iş emri olup olmadığına bakılır.
+        // Böyle bir bilet varsa teknisyen zaten üzerinde çalışıyordur; ikisi de bastırılır.
+        if (rule.AutoCreateWorkOrder || rule.NotifyEmail)
         {
-            try
+            var activeTicket = await _workOrders.FindActiveTicketByRuleAsync(rule.Id, ct);
+
+            if (activeTicket is not null)
             {
-                await _workOrders.CreateFromAlarmAsync(evt, ct);
+                _logger.LogInformation(
+                    "Suppressed email and work order auto-creation: Active unresolved ticket " +
+                    "#{TicketId} already exists for AlarmRuleId {RuleId}.",
+                    activeTicket.Id, rule.Id);
             }
-            catch (Exception ex)
+            else
             {
-                _logger.LogError(ex,
-                    "Alarm '{Rule}' için otomatik iş emri oluşturulamadı.", evt.RuleName);
+                // Otomatik bakım iş emri tetiği (yalnızca ilk tetikleme kenarında, açık bilet yokken).
+                if (rule.AutoCreateWorkOrder)
+                {
+                    try
+                    {
+                        await _workOrders.CreateFromAlarmAsync(evt, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex,
+                            "Alarm '{Rule}' için otomatik iş emri oluşturulamadı.", evt.RuleName);
+                    }
+                }
+
+                // E-posta bildirimi (yalnızca ilk tetikleme kenarında, açık bilet yokken).
+                if (rule.NotifyEmail)
+                {
+                    _ = _notifier.SendAlarmEmailAsync(evt);
+                }
             }
         }
 
         await BroadcastAsync(evt, ct);
-
-        // E-posta bildirimi (ISA-18.2: yalnızca ilk tetikleme kenarında).
-        if (rule.NotifyEmail)
-        {
-            _ = _notifier.SendAlarmEmailAsync(evt);
-        }
     }
 
     /// <summary>
