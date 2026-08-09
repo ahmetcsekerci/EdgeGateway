@@ -172,7 +172,7 @@ public sealed class SmtpNotificationService
 
             if (cfg.RequireAuth && !string.IsNullOrWhiteSpace(cfg.Username))
             {
-                await client.AuthenticateAsync(cfg.Username, password, ct);
+                await client.AuthenticateAsync(cfg.Username, NormalizePassword(cfg.Host, password), ct);
             }
 
             await client.SendAsync(message, ct);
@@ -223,6 +223,28 @@ public sealed class SmtpNotificationService
         {
             return Fail(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Kimlik doğrulamadan hemen önce parolayı normalleştirir. Google App Password'leri
+    /// görsel olarak dört bloğa ayrılmış üretilir ("abcd efgh ijkl mnop") ancak Gmail
+    /// bitişik 16 karakter bekler; bu yüzden Gmail sunucusuna bağlanırken parolanın
+    /// içindeki tüm boşluklar temizlenir. Diğer sunucularda parola aynen bırakılır
+    /// (bazı kurumsal sistemlerde boşluk anlamlı olabilir).
+    /// </summary>
+    private static string NormalizePassword(string? host, string password)
+    {
+        if (string.IsNullOrEmpty(password))
+        {
+            return password;
+        }
+
+        if ((host ?? string.Empty).Contains("gmail.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return new string(password.Where(c => !char.IsWhiteSpace(c)).ToArray());
+        }
+
+        return password;
     }
 
     /// <summary>

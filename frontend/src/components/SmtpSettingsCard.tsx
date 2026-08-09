@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Mail, Send, Loader2, CheckCircle2, AlertTriangle, ShieldCheck,
-  ShieldAlert, Lock, Info,
+  ShieldAlert, Lock, Info, Eye, EyeOff,
 } from "lucide-react";
 import {
   getSmtpSettings, saveSmtpSettings, testSmtp,
@@ -59,6 +59,7 @@ export default function SmtpSettingsCard() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<SmtpSendResult | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -207,10 +208,30 @@ export default function SmtpSettingsCard() {
                       <span className="text-green-500">· saved (leave blank to keep)</span>
                     )}
                   </span>
-                  <input type="password" className={`${input} mt-1`} value={form.password ?? ""}
-                    autoComplete="new-password"
-                    placeholder={form.hasPassword ? "••••••••" : ""}
-                    onChange={(e) => patch({ password: e.target.value })} />
+                  <div className="relative mt-1">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      className={`${input} pr-9`}
+                      value={form.password ?? ""}
+                      autoComplete="new-password"
+                      placeholder={form.hasPassword ? "••••••••" : "Gmail App Password (spaces OK)"}
+                      onChange={(e) => patch({ password: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => setShowPassword((v) => !v)}
+                      title={showPassword ? "Parolayı gizle" : "Parolayı göster"}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
+                    >
+                      {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+                  <span className="text-[10px] text-gray-500">
+                    Gmail App Password’ları boşluklu yapıştırabilirsiniz — Gmail’e
+                    gönderilirken boşluklar otomatik temizlenir.
+                  </span>
                 </label>
               </>
             )}

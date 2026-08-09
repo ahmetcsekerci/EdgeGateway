@@ -759,6 +759,9 @@ video {
 .right-0 {
   right: 0px;
 }
+.right-2 {
+  right: 0.5rem;
+}
 .right-4 {
   right: 1rem;
 }
@@ -2388,6 +2391,9 @@ video {
 }
 .pr-4 {
   padding-right: 1rem;
+}
+.pr-9 {
+  padding-right: 2.25rem;
 }
 .pt-1 {
   padding-top: 0.25rem;
