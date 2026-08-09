@@ -1,9 +1,11 @@
 using System.Globalization;
-using System.Net;
-using System.Net.Mail;
 using System.Text;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
+using MailKit.Net.Smtp;
+using MailKit.Security;
+using MimeKit;
+using AuthenticationException = MailKit.Security.AuthenticationException;
 
 namespace EdgeGateway.Host.Scada;
 
@@ -19,9 +21,11 @@ public sealed class SmtpSendResult
 /// <summary>
 /// Alarm bildirimlerini SMTP üzerinden gönderen servis.
 ///
-/// <see cref="System.Net.Mail.SmtpClient"/> kullanılır: .NET tabanındadır,
-/// ek paket gerektirmez ve Native AOT ile uyumludur. Modern OAuth2 akışları
-/// gerekiyorsa MailKit'e geçilmelidir (yol haritasına bakınız).
+/// <b>MailKit</b> (<see cref="MailKit.Net.Smtp.SmtpClient"/>) kullanılır: STARTTLS,
+/// implicit SSL/TLS, kimlik doğrulamasız relay ve kendinden imzalı sertifika gibi
+/// tüm kurumsal senaryoları güvenilir biçimde destekler. Eski
+/// <c>System.Net.Mail.SmtpClient</c> Gmail 587 üzerinde STARTTLS'i doğru
+/// yürütmediğinden (<c>MustIssueStartTlsFirst</c>) buraya taşındı.
 /// </summary>
 public sealed class SmtpNotificationService
 {
@@ -72,18 +76,28 @@ public sealed class SmtpNotificationService
     /// <summary>
     /// Test e-postası gönderir. <paramref name="overridePassword"/> verilirse
     /// kayıtlı parola yerine kullanılır (kaydetmeden doğrulama yapılabilsin diye).
+    /// <paramref name="testRecipient"/> verilirse global alıcı listesi yerine
+    /// yalnızca o adrese gönderilir (operatör tekil hedefe test edebilsin diye).
     /// </summary>
     public async Task<SmtpSendResult> SendTestEmailAsync(
         SmtpSettings? overrideSettings = null,
-        string? overridePassword = null)
+        string? overridePassword = null,
+        string? testRecipient = null,
+        CancellationToken ct = default)
     {
-        var cfg = overrideSettings ?? await _settings.GetAsync();
+        var cfg = overrideSettings ?? await _settings.GetAsync(ct);
+
+        // Tekil test hedefi verilirse global alıcıların yerine geçer.
+        if (!string.IsNullOrWhiteSpace(testRecipient))
+        {
+            cfg.Recipients = testRecipient.Trim();
+        }
 
         var subject = "EdgeGateway — SMTP test mesajı";
         var body = BuildTestHtml(cfg);
 
         // Test her zaman denenmelidir (Enabled=false olsa bile).
-        return await SendAsync(cfg, subject, body, overridePassword, ignoreEnabled: true);
+        return await SendAsync(cfg, subject, body, overridePassword, ignoreEnabled: true, ct);
     }
 
     // ------------------------------------------------------------------ gönderim
@@ -93,92 +107,139 @@ public sealed class SmtpNotificationService
         string subject,
         string htmlBody,
         string? overridePassword = null,
-        bool ignoreEnabled = false)
+        bool ignoreEnabled = false,
+        CancellationToken ct = default)
     {
         var started = DateTimeOffset.UtcNow;
+        long Elapsed() => (long)(DateTimeOffset.UtcNow - started).TotalMilliseconds;
+        SmtpSendResult Fail(string message) =>
+            new() { Success = false, Message = message, ElapsedMs = Elapsed() };
 
         if (!ignoreEnabled && !cfg.Enabled)
         {
-            return new SmtpSendResult { Success = false, Message = "SMTP bildirimleri kapalı." };
+            return Fail("SMTP bildirimleri kapalı.");
         }
 
         if (string.IsNullOrWhiteSpace(cfg.Host))
         {
-            return new SmtpSendResult { Success = false, Message = "SMTP sunucu adresi (host) tanımlı değil." };
+            return Fail("SMTP sunucu adresi (host) tanımlı değil.");
         }
 
         if (string.IsNullOrWhiteSpace(cfg.FromEmail))
         {
-            return new SmtpSendResult { Success = false, Message = "Gönderen adresi (from) tanımlı değil." };
+            return Fail("Gönderen adresi (from) tanımlı değil.");
         }
 
         var recipients = ParseRecipients(cfg.Recipients);
         if (recipients.Count == 0)
         {
-            return new SmtpSendResult { Success = false, Message = "Alıcı e-posta adresi tanımlı değil." };
+            return Fail("Alıcı e-posta adresi tanımlı değil.");
         }
 
-        var password = overridePassword ?? await _settings.GetDecryptedPasswordAsync();
+        MimeMessage message;
+        try
+        {
+            message = new MimeMessage();
+            var fromName = string.IsNullOrWhiteSpace(cfg.FromName) ? "EdgeGateway" : cfg.FromName;
+            message.From.Add(new MailboxAddress(fromName, cfg.FromEmail));
+            foreach (var recipient in recipients)
+            {
+                message.To.Add(MailboxAddress.Parse(recipient));
+            }
+            message.Subject = subject;
+            message.Body = new TextPart("html") { Text = htmlBody };
+        }
+        catch (ParseException ex)
+        {
+            return Fail($"Geçersiz e-posta adresi: {ex.Message}");
+        }
+
+        var password = overridePassword ?? await _settings.GetDecryptedPasswordAsync(ct);
+        var secureOptions = ResolveSocketOptions(cfg.EncryptionMode, cfg.UseSsl);
+        var timeoutMs = Math.Clamp(cfg.TimeoutSeconds <= 0 ? 10 : cfg.TimeoutSeconds, 1, 120) * 1000;
+
+        using var client = new SmtpClient { Timeout = timeoutMs };
+
+        // Kendinden imzalı / güvenilmeyen kurumsal SMTP sertifikalarına izin ver.
+        if (cfg.AllowSelfSignedCerts)
+        {
+            client.ServerCertificateValidationCallback = (_, _, _, _) => true;
+        }
 
         try
         {
-            using var client = new SmtpClient(cfg.Host, cfg.Port)
-            {
-                EnableSsl = cfg.UseSsl,
-                DeliveryMethod = SmtpDeliveryMethod.Network,
-                Timeout = 20_000,
-            };
+            await client.ConnectAsync(cfg.Host, cfg.Port, secureOptions, ct);
 
-            if (!string.IsNullOrWhiteSpace(cfg.Username))
+            if (cfg.RequireAuth && !string.IsNullOrWhiteSpace(cfg.Username))
             {
-                client.Credentials = new NetworkCredential(cfg.Username, password);
-                client.UseDefaultCredentials = false;
+                await client.AuthenticateAsync(cfg.Username, password, ct);
             }
 
-            using var message = new MailMessage
-            {
-                From = new MailAddress(cfg.FromEmail, string.IsNullOrWhiteSpace(cfg.FromName) ? "EdgeGateway" : cfg.FromName),
-                Subject = subject,
-                Body = htmlBody,
-                IsBodyHtml = true,
-                BodyEncoding = Encoding.UTF8,
-                SubjectEncoding = Encoding.UTF8,
-            };
-
-            foreach (var recipient in recipients)
-            {
-                message.To.Add(recipient);
-            }
-
-            await client.SendMailAsync(message);
+            await client.SendAsync(message, ct);
+            await client.DisconnectAsync(true, ct);
 
             return new SmtpSendResult
             {
                 Success = true,
                 Message = $"{recipients.Count} alıcıya gönderildi.",
                 RecipientCount = recipients.Count,
-                ElapsedMs = (long)(DateTimeOffset.UtcNow - started).TotalMilliseconds,
+                ElapsedMs = Elapsed(),
             };
         }
-        catch (SmtpException ex)
+        catch (AuthenticationException ex)
         {
-            return new SmtpSendResult
-            {
-                Success = false,
-                Message = $"SMTP hatası ({ex.StatusCode}): {ex.Message}",
-                ElapsedMs = (long)(DateTimeOffset.UtcNow - started).TotalMilliseconds,
-            };
+            return Fail(
+                "Kimlik doğrulama başarısız — kullanıcı adı/parola reddedildi. " +
+                "Gmail için 2FA açıksa normal parola değil bir Uygulama Parolası (App Password) " +
+                $"kullanın (myaccount.google.com/apppasswords). Ayrıntı: {ex.Message}");
+        }
+        catch (SslHandshakeException ex)
+        {
+            return Fail(
+                "SSL el sıkışması başarısız — sunucu sertifikası güvenilmiyor. " +
+                "Kendinden imzalı sertifika kullanan dahili sunucular için " +
+                $"“Kendinden imzalı sertifikalara izin ver” seçeneğini açın. Ayrıntı: {ex.Message}");
+        }
+        catch (SmtpCommandException ex)
+        {
+            var hint = ex.ErrorCode == SmtpErrorCode.SenderNotAccepted
+                ? " Gönderen adresi sunucu tarafından kabul edilmedi."
+                : ex.ErrorCode == SmtpErrorCode.RecipientNotAccepted
+                    ? " Alıcı adresi sunucu tarafından reddedildi."
+                    : string.Empty;
+            return Fail($"SMTP komut hatası ({ex.StatusCode}): {ex.Message}.{hint}");
+        }
+        catch (SmtpProtocolException ex)
+        {
+            return Fail(
+                $"SMTP protokol hatası: {ex.Message}. Şifreleme modu (STARTTLS / SSL) ile " +
+                "sunucu portunun uyumlu olduğundan emin olun (587=STARTTLS, 465=SSL/TLS, 25=düz).");
+        }
+        catch (OperationCanceledException)
+        {
+            return Fail($"Bağlantı zaman aşımına uğradı ({timeoutMs / 1000} sn) — host/port erişilebilir mi?");
         }
         catch (Exception ex)
         {
-            return new SmtpSendResult
-            {
-                Success = false,
-                Message = ex.Message,
-                ElapsedMs = (long)(DateTimeOffset.UtcNow - started).TotalMilliseconds,
-            };
+            return Fail(ex.Message);
         }
     }
+
+    /// <summary>
+    /// Yapılandırılmış şifreleme modunu MailKit <see cref="SecureSocketOptions"/> değerine
+    /// eşler. Tanınmayan/boş değer için eski <c>UseSsl</c> bayrağına göre karar verilir
+    /// (geriye dönük uyumluluk).
+    /// </summary>
+    private static SecureSocketOptions ResolveSocketOptions(string? mode, bool legacyUseSsl) =>
+        (mode ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "none" => SecureSocketOptions.None,
+            "starttls" => SecureSocketOptions.StartTls,
+            "starttlswhenavailable" => SecureSocketOptions.StartTlsWhenAvailable,
+            "sslonconnect" or "ssl" or "tls" => SecureSocketOptions.SslOnConnect,
+            "auto" => SecureSocketOptions.Auto,
+            _ => legacyUseSsl ? SecureSocketOptions.Auto : SecureSocketOptions.None,
+        };
 
     private static List<string> ParseRecipients(string? raw)
     {
@@ -255,7 +316,8 @@ public sealed class SmtpNotificationService
                   bildirimlerini gönderebilir.
                   <div style="margin-top:16px;font-family:monospace;font-size:13px;color:#94a3b8">
                     sunucu: {Escape(cfg.Host)}:{cfg.Port}<br/>
-                    ssl: {(cfg.UseSsl ? "açık" : "kapalı")}<br/>
+                    şifreleme: {Escape(cfg.EncryptionMode)}<br/>
+                    kimlik doğrulama: {(cfg.RequireAuth ? "açık" : "kapalı")}<br/>
                     gönderen: {Escape(cfg.FromEmail)}<br/>
                     zaman: {ts}
                   </div>

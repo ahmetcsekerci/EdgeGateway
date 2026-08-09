@@ -168,6 +168,10 @@ public sealed class SqliteMigrator
             host TEXT NOT NULL DEFAULT '',
             port INTEGER NOT NULL DEFAULT 587,
             use_ssl INTEGER NOT NULL DEFAULT 1,
+            encryption_mode TEXT NOT NULL DEFAULT 'Auto',
+            allow_self_signed INTEGER NOT NULL DEFAULT 0,
+            require_auth INTEGER NOT NULL DEFAULT 1,
+            timeout_seconds INTEGER NOT NULL DEFAULT 10,
             username TEXT NOT NULL DEFAULT '',
             password_encrypted TEXT NOT NULL DEFAULT '',
             from_email TEXT NOT NULL DEFAULT '',
@@ -320,6 +324,12 @@ public sealed class SqliteMigrator
         ("Tags", "RawMax", "REAL NULL"),
         ("Tags", "ScaledMin", "REAL NULL"),
         ("Tags", "ScaledMax", "REAL NULL"),
+
+        // --- SMTP motoru yükseltmesi: esnek şifreleme & relay desteği ---
+        ("smtp_settings", "encryption_mode", "TEXT NOT NULL DEFAULT 'Auto'"),
+        ("smtp_settings", "allow_self_signed", "INTEGER NOT NULL DEFAULT 0"),
+        ("smtp_settings", "require_auth", "INTEGER NOT NULL DEFAULT 1"),
+        ("smtp_settings", "timeout_seconds", "INTEGER NOT NULL DEFAULT 10"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>

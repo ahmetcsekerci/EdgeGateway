@@ -198,7 +198,35 @@ public sealed class SmtpSettings
 {
     public string Host { get; set; } = string.Empty;
     public int Port { get; set; } = 587;
+
+    /// <summary>
+    /// Eski "SSL kullan" bayrağı. Artık şifreleme davranışı <see cref="EncryptionMode"/>
+    /// tarafından belirlenir; bu alan geriye dönük uyumluluk için korunur.
+    /// </summary>
     public bool UseSsl { get; set; } = true;
+
+    /// <summary>
+    /// Bağlantı şifreleme modu (MailKit <c>SecureSocketOptions</c> eşlemesi):
+    /// <c>Auto</c> · <c>StartTls</c> · <c>StartTlsWhenAvailable</c> ·
+    /// <c>SslOnConnect</c> · <c>None</c>.
+    /// </summary>
+    public string EncryptionMode { get; set; } = "Auto";
+
+    /// <summary>
+    /// Açıkken sunucu sertifikası doğrulaması atlanır. Kendinden imzalı sertifika
+    /// kullanan kurumsal/endüstriyel SMTP relay'leri için gereklidir.
+    /// </summary>
+    public bool AllowSelfSignedCerts { get; set; }
+
+    /// <summary>
+    /// Kimlik doğrulama gereksin mi? Kapalıysa <c>AuthenticateAsync</c> atlanır
+    /// (IP beyaz listeli, kimlik doğrulaması reddeden dahili relay'ler için).
+    /// </summary>
+    public bool RequireAuth { get; set; } = true;
+
+    /// <summary>Bağlan/gönder zaman aşımı (saniye).</summary>
+    public int TimeoutSeconds { get; set; } = 10;
+
     public string Username { get; set; } = string.Empty;
 
     /// <summary>AES-GCM ile şifrelenmiş parola (base64). API'ye çıkmaz.</summary>
