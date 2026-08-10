@@ -16,11 +16,11 @@ namespace EdgeGateway.Host.Ai;
 /// </summary>
 public static class AiLayoutValidator
 {
-    private const int CanvasWidth = 1820;
-    private const int CanvasHeight = 980;
-    private const int MinSize = 60;
-    private const int MaxWidgetsPerPage = 12;
-    private const int MaxPages = 3;
+    // Uzamsal sözleşme tek kaynaktan (AiCanvas): 1200×700, iç sınır x+w≤1180, y+h≤660.
+    // Sayfa/widget tavanları KAPSAMA için cömert tutulur (complete modda etiket
+    // düşürülmemeli); yalnızca patolojik dev çıktıları sınırlar.
+    private const int MaxWidgetsPerPage = 40;
+    private const int MaxPages = 12;
 
     /// <summary>SCADA süreç ekranında izin verilen tipler.</summary>
     private static readonly HashSet<string> ScadaTypes = new(StringComparer.Ordinal)
@@ -188,12 +188,13 @@ public static class AiLayoutValidator
             widget.TagId = candidate;
         }
 
-        // --- geometri ---
-        var (defW, defH) = DefaultSize(type);
-        widget.W = ClampInt(lw.W, MinSize, CanvasWidth, defW);
-        widget.H = ClampInt(lw.H, MinSize, CanvasHeight, defH);
-        widget.X = SnapClamp(lw.X, 0, CanvasWidth - widget.W);
-        widget.Y = SnapClamp(lw.Y, 0, CanvasHeight - widget.H);
+        // --- geometri (1200×700 sınırlarına kırpılır) ---
+        var (defW, defH) = AiCanvas.SizeFor(type);
+        widget.W = ClampInt(lw.W, AiCanvas.MinSize, AiCanvas.InnerWidth, defW);
+        widget.H = ClampInt(lw.H, AiCanvas.MinSize, AiCanvas.InnerHeight, defH);
+        // x ≥ 40 ve x + w ≤ 1180 ; y ≥ 40 ve y + h ≤ 660.
+        widget.X = SnapClamp(lw.X, AiCanvas.Pad, AiCanvas.Right - widget.W);
+        widget.Y = SnapClamp(lw.Y, AiCanvas.Pad, AiCanvas.Bottom - widget.H);
 
         return widget;
     }
@@ -205,25 +206,29 @@ public static class AiLayoutValidator
     /// </summary>
     private static void ResolveOverlaps(List<AiWidget> widgets, List<string> warnings)
     {
-        const int gap = 20;
+        const int gap = AiCanvas.Gap;
         var moved = 0;
 
         for (var i = 1; i < widgets.Count; i++)
         {
             var guard = 0;
-            while (guard++ < 40 && widgets.Take(i).Any(prev => Intersects(prev, widgets[i])))
+            while (guard++ < 60 && widgets.Take(i).Any(prev => Intersects(prev, widgets[i])))
             {
                 var blocker = widgets.Take(i).First(prev => Intersects(prev, widgets[i]));
                 widgets[i].Y = blocker.Y + blocker.H + gap;
 
-                // Tuvalin altına taşarsa yeni sütuna geç.
-                if (widgets[i].Y + widgets[i].H > CanvasHeight)
+                // Tuvalin altına taşarsa yeni sütuna (sağa) geç.
+                if (widgets[i].Y + widgets[i].H > AiCanvas.Bottom)
                 {
-                    widgets[i].Y = 70;
-                    widgets[i].X = Math.Min(blocker.X + blocker.W + gap, CanvasWidth - widgets[i].W);
+                    widgets[i].Y = AiCanvas.Pad;
+                    widgets[i].X = Math.Min(blocker.X + blocker.W + gap, AiCanvas.Right - widgets[i].W);
                 }
                 moved++;
             }
+
+            // Nihai güvence: her widget kesinlikle 1200×700 sınırları içinde kalır.
+            widgets[i].X = Math.Clamp(widgets[i].X, AiCanvas.Pad, AiCanvas.Right - widgets[i].W);
+            widgets[i].Y = Math.Clamp(widgets[i].Y, AiCanvas.Pad, AiCanvas.Bottom - widgets[i].H);
         }
 
         if (moved > 0)
@@ -237,23 +242,6 @@ public static class AiLayoutValidator
         a.Y < b.Y + b.H && a.Y + a.H > b.Y;
 
     // ---------------------------------------------------------- yardımcılar
-
-    private static (int W, int H) DefaultSize(string type) => type switch
-    {
-        "tank" => (170, 250),
-        "pump" => (150, 150),
-        "valve" => (150, 130),
-        "gauge" or "dial" => (200, 180),
-        "indicator" => (130, 130),
-        "multistate" => (200, 90),
-        "valueLabel" => (200, 100),
-        "kpiCard" => (260, 120),
-        "trend" => (900, 300),
-        "barChart" => (420, 260),
-        "statusMatrix" => (420, 300),
-        "alarmBadge" => (220, 120),
-        _ => (180, 150),
-    };
 
     private static int ClampInt(double value, int min, int max, int fallback)
     {

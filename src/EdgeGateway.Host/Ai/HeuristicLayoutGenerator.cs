@@ -1,59 +1,38 @@
-using EdgeGateway.Core.Models;
-
 namespace EdgeGateway.Host.Ai;
 
 /// <summary>
-/// Kural tabanlı (deterministik) düzen üretici.
+/// Kural tabanlı (deterministik) düzen üretici — LLM yoksa/başarısızsa devreye girer
+/// ve <see cref="AiLayoutGeneratorService"/> tarafından tam-kapsama telafisinde de
+/// kullanılır.
 ///
-/// LLM yoksa veya çağrı başarısız olursa "Create with AI" düğmesinin HER ZAMAN
-/// geçerli bir düzen üretmesini sağlar. Ayrıca LLM çıktısının doğrulanmasında
-/// referans olarak kullanılır (aynı geometri kuralları).
-///
-/// Yerleşim: soldan sağa P&amp;ID akışı — seviye → dönen ekipman → vana →
-/// ölçüm → durum → güç → tanı. Her satır ızgaraya hizalanır, çakışma olmaz.
+/// Semantik gruplama + raf (shelf) paketleme: etiketler süreç akış sırasında
+/// (seviye → dönen ekipman → vana → ölçüm → durum → güç → tanı) soldan sağa
+/// satırlara dizilir; satır dolunca alta iner, sayfa dolunca yeni sayfaya geçer.
+/// Her widget <see cref="AiCanvas"/> sınırları (1200×700, x+w≤1180, y+h≤660)
+/// içinde kalır ve çakışma matematiksel olarak imkânsızdır (imleç hep ilerler).
 /// </summary>
 public static class HeuristicLayoutGenerator
 {
-    // Tuval yerleşim sabitleri (1920×1080 saha panosuna göre).
-    private const int MarginX = 60;
-    private const int MarginY = 70;
-    private const int GapX = 40;
-    private const int GapY = 40;
-    private const int CanvasWidth = 1820;
+    private const int Pad = AiCanvas.Pad;
+    private const int Gap = AiCanvas.Gap;
 
-    /// <summary>Sayfa başına azami widget — kalabalık ekran okunabilirliği bozar.</summary>
-    private const int MaxWidgetsPerPage = 9;
-
-    /// <summary>Üst sınır: 3 sayfa (şartname).</summary>
-    private const int MaxPages = 3;
-
-    /// <summary>SCADA süreç ekranı düzeni üretir.</summary>
+    /// <summary>SCADA süreç ekranı düzeni üretir (tam kapsama; single = tek sayfa).</summary>
     public static List<AiPage> GenerateScada(List<ClassifiedTag> tags, string pageTarget)
     {
-        var perPage = ResolvePerPage(tags.Count, pageTarget);
-        var pages = new List<AiPage>();
-
-        foreach (var chunk in Chunk(tags, perPage).Take(MaxPages))
-        {
-            var page = new AiPage { Name = TagClassifier.PageNameFor(chunk, pages.Count + 1) };
-            LayoutRow(page, chunk, dashboard: false);
-            pages.Add(page);
-        }
-
-        EnsureUniquePageNames(pages);
+        var pages = PackPages(tags, TagClassifier.ToScadaWidget, pageTarget);
+        Finalize(pages);
         return pages;
     }
 
-    /// <summary>Yönetici panosu düzeni üretir (KPI + trend + gösterge + alarm).</summary>
+    /// <summary>Yönetici panosu düzeni: KPI şeridi + trend + matris, ardından gösterge sayfaları.</summary>
     public static List<AiPage> GenerateDashboard(List<ClassifiedTag> tags, string pageTarget)
     {
         var pages = new List<AiPage>();
-
-        // --- Sayfa 1: KPI şeridi + trend + alarm rozeti ---
         var first = new AiPage { Name = "Plant KPI Overview" };
         var z = 1;
 
-        // Üst şerit: en fazla 4 KPI kartı — önce hesaplanan/güç etiketleri.
+        // Şerit 1 — en fazla 5 KPI kartı (önce hesaplanan/güç), 170×90.
+        var (kw, kh) = AiCanvas.SizeFor("kpiCard");
         var kpiSource = tags
             .OrderBy(t => t.Role switch
             {
@@ -62,188 +41,175 @@ public static class HeuristicLayoutGenerator
                 TagRole.Measurement => 2,
                 _ => 3,
             })
-            .Take(4)
+            .Take(5)
             .ToList();
 
-        var x = MarginX;
+        var x = Pad;
         foreach (var t in kpiSource)
+        {
+            first.Widgets.Add(MakeWidget(t, "kpiCard", x, Pad, kw, kh, z++));
+            x += kw + Gap;
+        }
+
+        // Aktif alarm rozeti (bağlama gerektirmez).
+        var (aw, ah) = AiCanvas.SizeFor("alarmBadge");
+        if (x + aw <= AiCanvas.Right)
         {
             first.Widgets.Add(new AiWidget
             {
-                Id = NextId("kpi", z),
-                Type = "kpiCard",
-                Title = t.Display,
-                X = x, Y = MarginY, W = 260, H = 120, Z = z++,
-                Color = TagClassifier.SuggestColor(t.Role),
-                TagId = t.TagId,
-                Min = 0,
-                Max = TagClassifier.SuggestMax(t),
-                Unit = t.Tag.Unit,
-                Decimals = 1,
+                Id = NextId("alarms", z), Type = "alarmBadge", Title = "Active Alarms",
+                X = x, Y = Pad, W = aw, H = ah, Z = z++, Color = "#ef4444",
             });
-            x += 260 + GapX;
         }
 
-        // Aktif alarm sayacı (etiket bağlantısı gerektirmez).
-        first.Widgets.Add(new AiWidget
-        {
-            Id = NextId("alarms", z),
-            Type = "alarmBadge",
-            Title = "Active Alarms",
-            X = x, Y = MarginY, W = 220, H = 120, Z = z++,
-            Color = "#ef4444",
-        });
-
-        // Çoklu etiket trendi — sayısal etiketlerin ilk 4'ü.
+        // Şerit 2 — trend (560×240) + durum matrisi (340×260).
+        var bandY = Pad + kh + Gap;
         var trendTags = tags
             .Where(t => t.Role is TagRole.Measurement or TagRole.Power or TagRole.Level or TagRole.Calculated)
-            .Take(4)
-            .Select(t => t.TagId)
-            .ToList();
-
+            .Take(6).Select(t => t.TagId).ToList();
+        var (tw, th) = AiCanvas.SizeFor("trend");
         if (trendTags.Count > 0)
         {
             first.Widgets.Add(new AiWidget
             {
-                Id = NextId("trend", z),
-                Type = "trend",
-                Title = "Process Trend Comparison",
-                X = MarginX, Y = MarginY + 120 + GapY, W = 900, H = 300, Z = z++,
-                Color = "#22d3ee",
-                TagIds = trendTags,
+                Id = NextId("trend", z), Type = "trend", Title = "Process Trend Comparison",
+                X = Pad, Y = bandY, W = tw, H = th, Z = z++, Color = "#22d3ee", TagIds = trendTags,
             });
         }
 
-        // Durum matrisi — geri kalan etiketlerin özeti.
-        var matrixTags = tags.Select(t => t.TagId).Take(12).ToList();
-        if (matrixTags.Count > 0)
+        var matrixTags = tags.Select(t => t.TagId).Take(16).ToList();
+        var (mw, mh) = AiCanvas.SizeFor("statusMatrix");
+        if (matrixTags.Count > 0 && Pad + tw + Gap + mw <= AiCanvas.Right)
         {
             first.Widgets.Add(new AiWidget
             {
-                Id = NextId("matrix", z),
-                Type = "statusMatrix",
-                Title = "Plant Status Matrix",
-                X = MarginX + 900 + GapX, Y = MarginY + 120 + GapY, W = 420, H = 300, Z = z++,
-                Color = "#22c55e",
-                TagIds = matrixTags,
+                Id = NextId("matrix", z), Type = "statusMatrix", Title = "Plant Status Matrix",
+                X = Pad + tw + Gap, Y = bandY, W = mw, H = mh, Z = z++, Color = "#22c55e", TagIds = matrixTags,
             });
         }
 
         pages.Add(first);
 
-        // --- Sayfa 2: gösterge duvarı (tek sayfa istenmediyse) ---
+        // Sonraki sayfalar — gösterge duvarı (tek ekran istenmediyse).
         if (pageTarget != AiPageTargets.Single)
         {
             var dialTags = tags
                 .Where(t => t.Role is TagRole.Measurement or TagRole.Level or TagRole.Power)
-                .Skip(0)
-                .Take(8)
                 .ToList();
-
             if (dialTags.Count > 2)
             {
-                var second = new AiPage { Name = "Instrumentation Detail" };
-                LayoutRow(second, dialTags, dashboard: true);
-                pages.Add(second);
+                var dialPages = PackPages(dialTags, TagClassifier.ToDashboardWidget, pageTarget);
+                pages.AddRange(dialPages);
             }
         }
 
-        EnsureUniquePageNames(pages);
+        Finalize(pages);
         return pages;
     }
 
-    // ------------------------------------------------------------- yerleşim
+    // ------------------------------------------------------------- paketleme
 
     /// <summary>
-    /// Widget'ları soldan sağa satırlara yerleştirir; satır sonunda alta iner.
-    /// Çakışma imkânsızdır çünkü imleç her zaman ilerler.
+    /// Etiketleri 1200×700 sınırları içinde raf-paketler. <c>single</c> hedefinde
+    /// yalnızca ilk sayfa üretilir (taşan etiketler bırakılır); aksi hâlde kapsama
+    /// için gereken kadar sayfa açılır.
     /// </summary>
-    private static void LayoutRow(AiPage page, List<ClassifiedTag> tags, bool dashboard)
+    private static List<AiPage> PackPages(
+        List<ClassifiedTag> tags, Func<TagRole, string> typeOf, string pageTarget)
     {
-        var x = MarginX;
-        var y = MarginY;
-        var rowHeight = 0;
-        var z = page.Widgets.Count + 1;
+        var pages = new List<AiPage> { new() };
+        var page = pages[0];
+        int x = Pad, y = Pad, rowH = 0;
 
         foreach (var t in tags)
         {
-            var type = dashboard
-                ? TagClassifier.ToDashboardWidget(t.Role)
-                : TagClassifier.ToScadaWidget(t.Role);
+            var type = typeOf(t.Role);
+            var (w, h) = AiCanvas.SizeFor(type);
 
-            var (w, h) = SizeFor(type);
-
-            // Satır taşarsa alt satıra geç.
-            if (x + w > CanvasWidth)
+            // Satır taşarsa alt satıra in.
+            if (x + w > AiCanvas.Right)
             {
-                x = MarginX;
-                y += rowHeight + GapY;
-                rowHeight = 0;
+                x = Pad;
+                y += rowH + Gap;
+                rowH = 0;
             }
 
-            page.Widgets.Add(new AiWidget
+            // Sayfa taşarsa yeni sayfa (single hariç).
+            if (y + h > AiCanvas.Bottom)
             {
-                Id = NextId(type, z),
-                Type = type,
-                Title = t.Display,
-                X = x, Y = y, W = w, H = h, Z = z++,
-                Color = TagClassifier.SuggestColor(t.Role),
-                TagId = t.TagId,
-                Min = 0,
-                Max = TagClassifier.SuggestMax(t),
-                Unit = t.Tag.Unit,
-                Decimals = t.Role is TagRole.DiscreteState or TagRole.Fault ? 0 : 1,
-            });
+                if (pageTarget == AiPageTargets.Single)
+                {
+                    break;
+                }
+                page = new AiPage();
+                pages.Add(page);
+                x = Pad;
+                y = Pad;
+                rowH = 0;
+            }
 
-            x += w + GapX;
-            rowHeight = Math.Max(rowHeight, h);
+            page.Widgets.Add(MakeWidget(t, type, x, y, w, h, page.Widgets.Count + 1));
+            x += w + Gap;
+            rowH = Math.Max(rowH, h);
         }
+
+        pages.RemoveAll(p => p.Widgets.Count == 0);
+        if (pages.Count == 0)
+        {
+            pages.Add(new AiPage());
+        }
+        return pages;
     }
 
-    /// <summary>Widget tipine göre standart boyut.</summary>
-    private static (int W, int H) SizeFor(string type) => type switch
+    private static AiWidget MakeWidget(ClassifiedTag t, string type, int x, int y, int w, int h, int z) => new()
     {
-        "tank" => (170, 250),
-        "pump" => (150, 150),
-        "valve" => (150, 130),
-        "gauge" or "dial" => (200, 180),
-        "indicator" => (130, 130),
-        "multistate" => (200, 90),
-        "valueLabel" => (200, 100),
-        "kpiCard" => (260, 120),
-        "trend" => (900, 300),
-        "statusMatrix" => (420, 300),
-        "alarmBadge" => (220, 120),
-        _ => (180, 150),
+        Id = NextId(type, z),
+        Type = type,
+        Title = t.Display,
+        X = x, Y = y, W = w, H = h, Z = z,
+        Color = TagClassifier.SuggestColor(t.Role),
+        TagId = t.TagId,
+        Min = 0,
+        Max = TagClassifier.SuggestMax(t),
+        Unit = t.Tag.Unit,
+        Decimals = t.Role is TagRole.DiscreteState or TagRole.Fault ? 0 : 1,
     };
 
-    /// <summary>Sayfa hedefine göre sayfa başına widget sayısını çözer.</summary>
-    private static int ResolvePerPage(int total, string pageTarget) => pageTarget switch
+    // ---------------------------------------------------------- yardımcılar
+
+    /// <summary>Her sayfaya semantik ad verir ve ad çakışmalarını numaralar.</summary>
+    private static void Finalize(List<AiPage> pages)
     {
-        // Tek ekran: hepsi tek sayfada (yine de makul bir tavan).
-        AiPageTargets.Single => Math.Max(1, Math.Min(total, 24)),
-
-        // Çok sayfa: 3 sayfaya mümkün olduğunca dengeli dağıt.
-        AiPageTargets.MultiPage => Math.Max(1, (int)Math.Ceiling(total / (double)MaxPages)),
-
-        // Otomatik: sayfa başına en fazla MaxWidgetsPerPage.
-        _ => MaxWidgetsPerPage,
-    };
-
-    private static IEnumerable<List<T>> Chunk<T>(List<T> source, int size)
-    {
-        if (size <= 0) size = 1;
-        for (var i = 0; i < source.Count; i += size)
+        for (var i = 0; i < pages.Count; i++)
         {
-            yield return source.GetRange(i, Math.Min(size, source.Count - i));
+            if (string.IsNullOrWhiteSpace(pages[i].Name))
+            {
+                pages[i].Name = PageNameForWidgets(pages[i], i + 1);
+            }
         }
+        EnsureUniquePageNames(pages);
+    }
+
+    /// <summary>Widget tiplerinden okunabilir sayfa adı türetir.</summary>
+    private static string PageNameForWidgets(AiPage page, int pageNumber)
+    {
+        var types = page.Widgets.Select(w => w.Type).ToHashSet(StringComparer.Ordinal);
+        if (types.Overlaps(new[] { "tank", "pump", "valve" }))
+            return "Main Process & Equipment";
+        if (types.Overlaps(new[] { "kpiCard", "trend", "statusMatrix" }))
+            return "Power & Analytics";
+        if (types.Overlaps(new[] { "indicator", "multistate" }) && !types.Contains("gauge"))
+            return "Diagnostics & Status";
+        if (types.Contains("gauge") || types.Contains("dial"))
+            return "Instrumentation";
+        return $"Process Overview {pageNumber}";
     }
 
     private static string NextId(string prefix, int index) =>
         $"{prefix}_{index}_{Guid.NewGuid().ToString("N")[..6]}";
 
     /// <summary>Aynı adlı sayfaları numaralandırır (düzen seçicide karışmasın).</summary>
-    private static void EnsureUniquePageNames(List<AiPage> pages)
+    public static void EnsureUniquePageNames(List<AiPage> pages)
     {
         var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in pages)

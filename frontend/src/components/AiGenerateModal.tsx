@@ -18,15 +18,15 @@ import {
 type Step = "idle" | "running" | "done" | "error";
 
 const FOCUS_OPTIONS = [
-  { value: "complete", label: "Complete Plant Overview", hint: "Every enabled tag across all pages" },
-  { value: "critical", label: "Critical Process Only", hint: "Tanks, pumps, valves, key instruments" },
-  { value: "power", label: "Power & Analytics", hint: "Energy, power and calculated tags" },
+  { value: "complete", label: "Complete Plant Overview", hint: "Every enabled tag — 0 omitted, split across pages" },
+  { value: "critical", label: "Critical Process Only", hint: "Physical equipment: tanks, pumps, valves, key instruments" },
+  { value: "analytics", label: "Power & Analytics", hint: "Energy meters, power metrics, calculated & KPI/trend tags" },
 ] as const;
 
 const PAGE_OPTIONS = [
-  { value: "auto", label: "Auto (Recommended)", hint: "Split when over 9 widgets" },
-  { value: "single", label: "Single Screen", hint: "Everything on one page" },
-  { value: "multi", label: "Multi-Page Flow", hint: "Balanced across up to 3 pages" },
+  { value: "auto", label: "Auto (Recommended)", hint: "Split into logically named pages when over ~9-10 widgets" },
+  { value: "single", label: "Single Screen", hint: "One canvas, clustered by subsystem, zero overflow" },
+  { value: "multipage", label: "Multi-Page Flow", hint: "Sequential process pages (up to 3)" },
 ] as const;
 
 /** İlerleme adımları — kullanıcıya ne olduğunu dürüstçe gösterir. */

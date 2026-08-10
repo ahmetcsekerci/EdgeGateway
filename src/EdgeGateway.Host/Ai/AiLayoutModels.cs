@@ -12,7 +12,20 @@ public static class AiFocusModes
     /// <summary>Güç, enerji ve hesaplanan analitik etiketleri.</summary>
     public const string PowerAnalytics = "power";
 
-    public static bool IsValid(string? v) => v is Complete or CriticalProcess or PowerAnalytics;
+    /// <summary>Kanonik değere sabitler ("analytics" → "power" takma adı dâhil).</summary>
+    public static string Normalize(string? v) => (v ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        Complete => Complete,
+        CriticalProcess => CriticalProcess,
+        PowerAnalytics or "analytics" => PowerAnalytics,
+        _ => Complete,
+    };
+
+    public static bool IsValid(string? v)
+    {
+        var n = (v ?? string.Empty).Trim().ToLowerInvariant();
+        return n is Complete or CriticalProcess or PowerAnalytics or "analytics";
+    }
 }
 
 /// <summary>Hedeflenen sayfa sayısı stratejisi.</summary>
@@ -22,7 +35,19 @@ public static class AiPageTargets
     public const string Single = "single";
     public const string MultiPage = "multi";
 
-    public static bool IsValid(string? v) => v is Auto or Single or MultiPage;
+    /// <summary>Kanonik değere sabitler ("multipage" → "multi" takma adı dâhil).</summary>
+    public static string Normalize(string? v) => (v ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        Single => Single,
+        MultiPage or "multipage" => MultiPage,
+        _ => Auto,
+    };
+
+    public static bool IsValid(string? v)
+    {
+        var n = (v ?? string.Empty).Trim().ToLowerInvariant();
+        return n is Auto or Single or MultiPage or "multipage";
+    }
 }
 
 /// <summary>AI düzen üretim isteği.</summary>

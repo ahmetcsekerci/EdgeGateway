@@ -162,12 +162,17 @@ public static class TagClassifier
             .ThenBy(c => c.Display, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    /// <summary>Odak moduna göre etiketleri süzer.</summary>
+    /// <summary>
+    /// Odak moduna göre etiketleri süzer. <c>complete</c> HİÇBİR etiketi elemez
+    /// (tam kapsama sözleşmesi); <c>critical</c> yalnızca fiziksel ekipmanı
+    /// (tank/pompa/vana + kilit basınç/sıcaklık enstrümanları); <c>power</c>
+    /// enerji/güç, hesaplanan ve trend/KPI'ya uygun ölçüm etiketlerini bırakır.
+    /// </summary>
     public static List<ClassifiedTag> ApplyFocus(List<ClassifiedTag> tags, string focusMode) => focusMode switch
     {
         AiFocusModes.CriticalProcess => tags
             .Where(t => t.Role is TagRole.Level or TagRole.RotatingEquipment
-                              or TagRole.Valve or TagRole.Measurement or TagRole.Fault)
+                              or TagRole.Valve or TagRole.Measurement)
             .ToList(),
 
         AiFocusModes.PowerAnalytics => tags
