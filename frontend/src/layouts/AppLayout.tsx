@@ -48,7 +48,7 @@ const navigation: {
   { to: "/app", label: "Dashboard", icon: Gauge, end: true, minRole: "viewer" },
   { to: "/app/tags", label: "Tags", icon: Tags, minRole: "supervisor" },
   { to: "/app/adapters", label: "Adapters", icon: Cable, minRole: "supervisor" },
-  { to: "/app/live", label: "Live", icon: Radio, minRole: "viewer" },
+  { to: "/app/live", label: "Historian & Trends", icon: Radio, minRole: "viewer" },
   { to: "/app/scada/designer", label: "SCADA Design", icon: LayoutDashboard, minRole: "admin" },
   { to: "/app/scada/runtime", label: "SCADA Runtime", icon: MonitorPlay, minRole: "viewer" },
   { to: "/app/dashboard/designer", label: "Exec Design", icon: LayoutTemplate, minRole: "admin" },

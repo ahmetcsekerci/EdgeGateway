@@ -27,7 +27,16 @@ public sealed class DeadbandFilter : ITagFilter
     }
 
     /// <inheritdoc />
-    public bool ShouldProcess(in TagValue current, in TagValue? previous)
+    public bool ShouldProcess(in TagValue current, in TagValue? previous) =>
+        Passes(in current, in previous, Deadband);
+
+    /// <summary>
+    /// Ölü bant kararının saf (durumsuz) çekirdeği: ilk değer her zaman geçer;
+    /// aksi hâlde mutlak fark <paramref name="deadband"/> eşiğini aşmalıdır.
+    /// Hem genel (singleton) filtre hem de <c>IngestionWorker</c>'daki etiket-başına
+    /// deadband yolu bu ortak mantığı kullanır.
+    /// </summary>
+    public static bool Passes(in TagValue current, in TagValue? previous, double deadband)
     {
         // İlk değer (önceki değer yok) her zaman işlenir.
         if (!previous.HasValue)
@@ -35,6 +44,6 @@ public sealed class DeadbandFilter : ITagFilter
             return true;
         }
 
-        return Math.Abs(current.Value - previous.Value.Value) > Deadband;
+        return Math.Abs(current.Value - previous.Value.Value) > Math.Abs(deadband);
     }
 }

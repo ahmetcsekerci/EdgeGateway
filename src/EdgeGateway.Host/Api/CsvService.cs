@@ -21,7 +21,10 @@ public sealed class CsvService
         "Id", "TagId", "Name", "Description", "DataType", "Unit",
         "Protocol", "AdapterInstance", "Address",
         "ScanRateMs", "Deadband", "Enabled",
-        "IsCalculated", "Expression", "Writable"
+        "IsCalculated", "Expression", "Writable",
+        // Raw→EU ölçekleme (opsiyonel; boş = ölçekleme yok). Eski dosyalarda bu
+        // sütunlar bulunmayabilir → içe aktarımda null olarak ele alınır.
+        "RawMin", "RawMax", "ScaledMin", "ScaledMax"
     ];
 
     public CsvService(ITagRepository repo, ILogger<CsvService> logger)
@@ -64,11 +67,19 @@ public sealed class CsvService
                 EscapeCsvField(tag.IsCalculated ? "Yes" : "No"),
                 EscapeCsvField(tag.Expression ?? string.Empty),
                 EscapeCsvField(tag.Writable ? "Yes" : "No"),
+                EscapeCsvField(FormatNullable(tag.RawMin)),
+                EscapeCsvField(FormatNullable(tag.RawMax)),
+                EscapeCsvField(FormatNullable(tag.ScaledMin)),
+                EscapeCsvField(FormatNullable(tag.ScaledMax)),
             }));
         }
 
         return Encoding.UTF8.GetBytes(sb.ToString());
     }
+
+    /// <summary>Nullable ölçek değerini kültürden bağımsız metne çevirir (null → boş).</summary>
+    private static string FormatNullable(double? value) =>
+        value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;
 
     /// <summary>
     /// Creates an empty CSV template with headers and one example row.
@@ -97,6 +108,10 @@ public sealed class CsvService
             EscapeCsvField("No"),
             EscapeCsvField(""),
             EscapeCsvField("No"),
+            EscapeCsvField("0"),      // RawMin
+            EscapeCsvField("65535"),  // RawMax
+            EscapeCsvField("0"),      // ScaledMin
+            EscapeCsvField("100"),    // ScaledMax
         }));
 
         return Encoding.UTF8.GetBytes(sb.ToString());
@@ -237,9 +252,21 @@ public sealed class CsvService
             IsCalculated = GetField(fields, columnMap, "IsCalculated")?.Equals("Yes", StringComparison.OrdinalIgnoreCase) ?? false,
             Expression = GetField(fields, columnMap, "Expression") ?? string.Empty,
             Writable = GetField(fields, columnMap, "Writable")?.Equals("Yes", StringComparison.OrdinalIgnoreCase) ?? false,
+            // Raw→EU ölçekleme (opsiyonel; sütun yok veya boşsa null → ölçekleme uygulanmaz).
+            RawMin = GetNullableDouble(fields, columnMap, "RawMin"),
+            RawMax = GetNullableDouble(fields, columnMap, "RawMax"),
+            ScaledMin = GetNullableDouble(fields, columnMap, "ScaledMin"),
+            ScaledMax = GetNullableDouble(fields, columnMap, "ScaledMax"),
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow,
         };
+    }
+
+    private static double? GetNullableDouble(List<string> fields, Dictionary<string, int> map, string columnName)
+    {
+        var raw = GetField(fields, map, columnName);
+        if (raw is null) return null;
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var val) ? val : (double?)null;
     }
 
     private static string? GetField(List<string> fields, Dictionary<string, int> map, string columnName)

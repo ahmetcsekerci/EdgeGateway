@@ -7,6 +7,7 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
+  Brush,
 } from "recharts";
 import {
   Activity,
@@ -293,35 +294,54 @@ export default function LivePage() {
   };
 
   // ---- historical query ----
-  const queryHistory = useCallback(async () => {
-    if (selected.length === 0) {
-      setNotice("Select at least one tag first.");
-      return;
-    }
-    const from = new Date(histFrom);
-    const to = new Date(histTo);
-    if (!(from < to)) {
-      setHistErr("Start must be before end.");
-      return;
-    }
-    setHistLoading(true);
-    setHistErr(null);
-    try {
-      const resp = await getTrend(
-        selected.map((s) => s.tagId),
-        from.toISOString(),
-        to.toISOString(),
-        1000,
-      );
-      setHistSeries(
-        resp.series.map((s) => ({ tagId: s.tagId, points: s.points })),
-      );
-    } catch (e) {
-      setHistErr(e instanceof Error ? e.message : "History query failed");
-    } finally {
-      setHistLoading(false);
-    }
-  }, [selected, histFrom, histTo]);
+  /** Belirtilen [from, to] aralığı için geçmiş sorgusunu çalıştırır. */
+  const runHistory = useCallback(
+    async (from: Date, to: Date) => {
+      if (selected.length === 0) {
+        setNotice("Select at least one tag first.");
+        return;
+      }
+      if (!(from < to)) {
+        setHistErr("Start must be before end.");
+        return;
+      }
+      setHistLoading(true);
+      setHistErr(null);
+      try {
+        const resp = await getTrend(
+          selected.map((s) => s.tagId),
+          from.toISOString(),
+          to.toISOString(),
+          1000,
+        );
+        setHistSeries(
+          resp.series.map((s) => ({ tagId: s.tagId, points: s.points })),
+        );
+      } catch (e) {
+        setHistErr(e instanceof Error ? e.message : "History query failed");
+      } finally {
+        setHistLoading(false);
+      }
+    },
+    [selected],
+  );
+
+  const queryHistory = useCallback(
+    () => runHistory(new Date(histFrom), new Date(histTo)),
+    [runHistory, histFrom, histTo],
+  );
+
+  /** Hızlı aralık: son N ms. Tarih girişlerini de günceller. */
+  const quickRange = useCallback(
+    (ms: number) => {
+      const to = new Date();
+      const from = new Date(to.getTime() - ms);
+      setHistFrom(toLocalInput(from));
+      setHistTo(toLocalInput(to));
+      return runHistory(from, to);
+    },
+    [runHistory],
+  );
 
   // ---- export ----
   const exportRows = useCallback(
@@ -639,6 +659,24 @@ export default function LivePage() {
                   {histLoading && <Loader2 size={12} className="animate-spin" />}
                   Query History
                 </button>
+
+                {/* Hızlı aralıklar — son 1s / 24s / 7g */}
+                <div className="flex items-end gap-1.5">
+                  {([["1h", 3_600_000], ["24h", 86_400_000], ["7d", 604_800_000]] as const).map(
+                    ([label, ms]) => (
+                      <button
+                        key={label}
+                        onClick={() => quickRange(ms)}
+                        disabled={histLoading}
+                        title={`Last ${label}`}
+                        className="px-2.5 py-1.5 rounded text-xs bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50"
+                      >
+                        {label}
+                      </button>
+                    ),
+                  )}
+                </div>
+
                 {histErr && <span className="text-xs text-red-400">{histErr}</span>}
               </div>
             )}
@@ -770,6 +808,19 @@ export default function LivePage() {
                         connectNulls
                       />
                     ))}
+                    {/* Sürükle-yakınlaştır/kaydır (brush) — geçmiş modda gösterilir. */}
+                    {mode === "historical" && chartRows.length > 1 && (
+                      <Brush
+                        dataKey="ts"
+                        height={22}
+                        stroke="#475569"
+                        fill="#0b1220"
+                        travellerWidth={8}
+                        tickFormatter={(ts: number) =>
+                          new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                        }
+                      />
+                    )}
                   </LineChart>
                 </ResponsiveContainer>
               )}
