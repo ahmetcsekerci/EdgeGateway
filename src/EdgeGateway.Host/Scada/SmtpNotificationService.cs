@@ -93,7 +93,16 @@ public sealed class SmtpNotificationService
         string? testRecipient = null,
         CancellationToken ct = default)
     {
-        var cfg = overrideSettings ?? await _settings.GetAsync(ct);
+        var stored = await _settings.GetAsync(ct);
+        var cfg = overrideSettings ?? stored;
+
+        // Never replay a stored SMTP credential to a caller-selected server. A
+        // passwordless test may reuse the encrypted password only when the server
+        // identity (host, port and username) is the persisted one.
+        var allowStoredPasswordFallback = overrideSettings is null
+            || (string.Equals(overrideSettings.Host, stored.Host, StringComparison.OrdinalIgnoreCase)
+                && overrideSettings.Port == stored.Port
+                && string.Equals(overrideSettings.Username, stored.Username, StringComparison.Ordinal));
 
         // Tekil test hedefi verilirse global alıcıların yerine geçer.
         if (!string.IsNullOrWhiteSpace(testRecipient))
@@ -113,7 +122,55 @@ public sealed class SmtpNotificationService
         var body = BuildTestHtml(cfg);
 
         // Test her zaman denenmelidir (Enabled=false olsa bile).
-        return await SendAsync(cfg, subject, body, overridePassword, ignoreEnabled: true, ct);
+        return await SendAsync(
+            cfg,
+            subject,
+            body,
+            overridePassword,
+            ignoreEnabled: true,
+            allowStoredPasswordFallback: allowStoredPasswordFallback,
+            ct: ct);
+    }
+
+    /// <summary>
+    /// Sends a generated report to the explicitly supplied recipients with file
+    /// attachments. Unlike alarm delivery, this method never merges user notification
+    /// preferences into the target list; the schedule/manual request is authoritative.
+    /// </summary>
+    public async Task<SmtpSendResult> SendReportEmailAsync(
+        IReadOnlyCollection<string> recipients,
+        string subject,
+        string htmlBody,
+        IReadOnlyCollection<string> attachmentPaths,
+        CancellationToken ct = default)
+    {
+        var stored = await _settings.GetAsync(ct);
+        var cfg = new SmtpSettings
+        {
+            Host = stored.Host,
+            Port = stored.Port,
+            UseSsl = stored.UseSsl,
+            EncryptionMode = stored.EncryptionMode,
+            AllowSelfSignedCerts = stored.AllowSelfSignedCerts,
+            RequireAuth = stored.RequireAuth,
+            TimeoutSeconds = stored.TimeoutSeconds,
+            Username = stored.Username,
+            PasswordEncrypted = stored.PasswordEncrypted,
+            FromEmail = stored.FromEmail,
+            FromName = stored.FromName,
+            Enabled = stored.Enabled,
+        };
+        cfg.Recipients = string.Join(", ", recipients
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase));
+
+        return await SendAsync(
+            cfg,
+            subject,
+            htmlBody,
+            ct: ct,
+            attachmentPaths: attachmentPaths);
     }
 
     // ------------------------------------------------------------------ gönderim
@@ -124,7 +181,9 @@ public sealed class SmtpNotificationService
         string htmlBody,
         string? overridePassword = null,
         bool ignoreEnabled = false,
-        CancellationToken ct = default)
+        bool allowStoredPasswordFallback = true,
+        CancellationToken ct = default,
+        IReadOnlyCollection<string>? attachmentPaths = null)
     {
         var started = DateTimeOffset.UtcNow;
         long Elapsed() => (long)(DateTimeOffset.UtcNow - started).TotalMilliseconds;
@@ -152,6 +211,15 @@ public sealed class SmtpNotificationService
             return Fail("Alıcı e-posta adresi tanımlı değil.");
         }
 
+        var attachments = attachmentPaths ?? Array.Empty<string>();
+        foreach (var path in attachments)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path))
+            {
+                return Fail($"Rapor eki bulunamadı: {Path.GetFileName(path)}");
+            }
+        }
+
         MimeMessage message;
         try
         {
@@ -163,20 +231,38 @@ public sealed class SmtpNotificationService
                 message.To.Add(MailboxAddress.Parse(recipient));
             }
             message.Subject = subject;
-            message.Body = new TextPart("html") { Text = htmlBody };
+
+            if (attachments.Count == 0)
+            {
+                message.Body = new TextPart("html") { Text = htmlBody };
+            }
+            else
+            {
+                var body = new BodyBuilder { HtmlBody = htmlBody };
+                foreach (var path in attachments)
+                {
+                    body.Attachments.Add(path);
+                }
+                message.Body = body.ToMessageBody();
+            }
         }
         catch (ParseException ex)
         {
             return Fail($"Geçersiz e-posta adresi: {ex.Message}");
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return Fail($"Rapor eki hazırlanamadı: {ex.Message}");
+        }
 
-        // Override parola YALNIZCA dolu ise kullanılır. UI parolayı yeniden göndermez
-        // (alan boş bırakılır → ""), bu yüzden boş/yalnızca-boşluk override, kayıtlı
-        // (şifreli) parolaya düşmelidir — aksi hâlde "Test Gönder" boş parolayla
-        // kimlik doğrulamaya çalışır ve otomatik e-postalar çalışırken test 535 verir.
-        var password = string.IsNullOrWhiteSpace(overridePassword)
-            ? await _settings.GetDecryptedPasswordAsync(ct)
-            : overridePassword;
+        // Override parola yalnızca dolu ise kullanılır. Aynı kayıtlı sunucu test
+        // edildiğinde UI'nın boş parola alanı şifreli parolaya güvenle düşebilir;
+        // farklı bir hedefte bu geri dönüş yukarıdaki güvenlik bayrağıyla kapatılır.
+        var password = !string.IsNullOrWhiteSpace(overridePassword)
+            ? overridePassword
+            : allowStoredPasswordFallback
+                ? await _settings.GetDecryptedPasswordAsync(ct)
+                : string.Empty;
         var secureOptions = ResolveSocketOptions(cfg.EncryptionMode, cfg.UseSsl);
         var timeoutMs = Math.Clamp(cfg.TimeoutSeconds <= 0 ? 10 : cfg.TimeoutSeconds, 1, 120) * 1000;
 

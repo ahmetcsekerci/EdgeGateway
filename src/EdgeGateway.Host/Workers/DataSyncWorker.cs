@@ -18,6 +18,7 @@ public sealed class DataSyncWorker : BackgroundService
     private readonly IRetentionEngine _retentionEngine;
     private readonly IDiskMonitor _diskMonitor;
     private readonly IMonitoringService _monitoringService;
+    private readonly IGatewayLeadership _leadership;
     private readonly ILogger<DataSyncWorker> _logger;
 
     private readonly int _syncIntervalSeconds = 60;
@@ -31,6 +32,7 @@ public sealed class DataSyncWorker : BackgroundService
         IRetentionEngine retentionEngine,
         IDiskMonitor diskMonitor,
         IMonitoringService monitoringService,
+        IGatewayLeadership leadership,
         ILogger<DataSyncWorker> logger)
     {
         _syncTarget = syncTarget;
@@ -39,6 +41,7 @@ public sealed class DataSyncWorker : BackgroundService
         _retentionEngine = retentionEngine;
         _diskMonitor = diskMonitor;
         _monitoringService = monitoringService;
+        _leadership = leadership;
         _logger = logger;
     }
 
@@ -52,6 +55,11 @@ public sealed class DataSyncWorker : BackgroundService
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(_syncIntervalSeconds), stoppingToken);
+
+                if (!_leadership.IsReady || !_leadership.IsLeader)
+                {
+                    continue;
+                }
 
                 var diskUsage = await _diskMonitor.GetUsagePercentageAsync("/data", stoppingToken);
                 if (diskUsage > 80)

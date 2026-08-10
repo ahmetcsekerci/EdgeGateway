@@ -73,6 +73,25 @@ public sealed class AdapterManager
         await Task.WhenAll(startTasks);
     }
 
+    /// <summary>
+    /// Stops and disposes every current adapter, then rebuilds the registry from
+    /// the replicated configuration. Used when a passive instance becomes active.
+    /// </summary>
+    public async Task ReloadAndStartAllAsync(CancellationToken ct)
+    {
+        await StopAllAsync(ct);
+        await StartAllAsync(ct);
+    }
+
+    /// <summary>Stops and removes all protocol adapters from the live registry.</summary>
+    public async Task StopAllAsync(CancellationToken ct)
+    {
+        foreach (var entry in _registry.GetAll())
+        {
+            await _registry.RemoveAsync(entry.Configuration.InstanceName, ct);
+        }
+    }
+
     private async Task SeedDefaultsAsync(CancellationToken ct)
     {
         var (opcHost, opcPort) = ParseOpcUaEndpoint(_config.OpcUaEndpoint);

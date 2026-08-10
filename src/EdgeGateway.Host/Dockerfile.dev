@@ -18,23 +18,19 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 
-ARG TARGETARCH
-
-# Katman önbelleği için önce .csproj ve .sln kopyalanır.
+# Katman önbelleği için önce proje dosyaları kopyalanır.
 COPY src/EdgeGateway.Core/EdgeGateway.Core.csproj src/EdgeGateway.Core/
 COPY src/EdgeGateway.Infrastructure.Sqlite/EdgeGateway.Infrastructure.Sqlite.csproj src/EdgeGateway.Infrastructure.Sqlite/
 COPY src/EdgeGateway.Infrastructure.Retention/EdgeGateway.Infrastructure.Retention.csproj src/EdgeGateway.Infrastructure.Retention/
 COPY src/EdgeGateway.Host/EdgeGateway.Host.csproj src/EdgeGateway.Host/
-COPY EdgeGateway.sln .
-
-RUN dotnet restore EdgeGateway.sln -r linux-$TARGETARCH
+RUN dotnet restore src/EdgeGateway.Host/EdgeGateway.Host.csproj
 
 COPY src/ src/
 
 RUN dotnet publish src/EdgeGateway.Host/EdgeGateway.Host.csproj -c Release \
-    -r linux-$TARGETARCH \
-    --self-contained true \
+    --no-restore \
     -p:PublishAot=false \
+    -p:UseAppHost=false \
     -o /app/publish
 
 # Derlenmiş React SPA'yı publish çıktısına kopyala (aşama 1'den — asla bayat değil).
@@ -52,7 +48,7 @@ ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data/logs /data/certificates /data/backups \
+    && mkdir -p /data/logs /data/certificates /data/backups /data/reports /data/ha \
     && chown -R $APP_UID:$APP_UID /data
 
 COPY --from=build /app/publish/ .

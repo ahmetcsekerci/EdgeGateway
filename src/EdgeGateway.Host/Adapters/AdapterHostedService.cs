@@ -1,3 +1,5 @@
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Host.Scada;
 using EdgeGateway.Host.Workers;
 
 namespace EdgeGateway.Host.Adapters;
@@ -16,40 +18,84 @@ public sealed class AdapterHostedService : BackgroundService
 {
     private readonly AdapterManager _manager;
     private readonly ProtocolAdapterRegistry _registry;
+    private readonly AlarmEvaluatorService _alarmEvaluator;
+    private readonly IGatewayLeadership _leadership;
     private readonly ILogger<AdapterHostedService> _logger;
 
     public AdapterHostedService(
         AdapterManager manager,
         ProtocolAdapterRegistry registry,
+        AlarmEvaluatorService alarmEvaluator,
+        IGatewayLeadership leadership,
         ILogger<AdapterHostedService> logger)
     {
         _manager = manager;
         _registry = registry;
+        _alarmEvaluator = alarmEvaluator;
+        _leadership = leadership;
         _logger = logger;
     }
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Kalıcı örnekleri yükle (gerekirse varsayılanlarla tohumla), kaydet,
-        // etiketleri dağıt ve autostart olanları başlat.
         try
         {
-            await _manager.StartAllAsync(stoppingToken);
+            await _leadership.WaitUntilReadyAsync(stoppingToken);
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            _logger.LogError(ex, "Adaptör örnekleri başlatılamadı.");
+            return;
         }
 
-        // Adaptörler arka planda çalışmaya devam eder; servis durdurulana kadar bekle.
-        try
+        bool? wasLeader = null;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        while (!stoppingToken.IsCancellationRequested)
         {
-            await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
-        }
-        catch (OperationCanceledException)
-        {
-            // Beklenen kapanış akışı.
+            var isLeader = _leadership.IsLeader;
+            if (wasLeader != isLeader)
+            {
+                try
+                {
+                    if (isLeader)
+                    {
+                        // The passive replica may contain newer alarm rules and adapter
+                        // definitions. Reload both before accepting live telemetry.
+                        await _alarmEvaluator.ReloadRulesAsync(stoppingToken);
+                        await _manager.ReloadAndStartAllAsync(stoppingToken);
+                        _logger.LogWarning(
+                            "HA active role acquired; protocol adapters and alarm processing are enabled.");
+                    }
+                    else
+                    {
+                        await _manager.StopAllAsync(stoppingToken);
+                        _logger.LogWarning(
+                            "HA passive role acquired; protocol adapters and alarm processing are disabled.");
+                    }
+
+                    wasLeader = isLeader;
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "HA rolü için adaptör geçişi uygulanamadı; yeniden denenecek.");
+                }
+            }
+
+            try
+            {
+                if (!await timer.WaitForNextTickAsync(stoppingToken))
+                {
+                    break;
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
         }
     }
 

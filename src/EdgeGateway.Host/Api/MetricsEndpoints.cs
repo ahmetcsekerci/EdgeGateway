@@ -58,12 +58,51 @@ public static class MetricsEndpoints
         "Adaptör okuma sayacı (result=ok|fail).",
         new GaugeConfiguration { LabelNames = new[] { "adapter", "result" } });
 
+    private static readonly Gauge ActiveAlarms = Metrics.CreateGauge(
+        "edge_gateway_active_alarms",
+        "Rafa kaldırılmamış aktif alarm sayısı.");
+
+    private static readonly Gauge ProcessCpuPercent = Metrics.CreateGauge(
+        "edge_gateway_process_cpu_usage_percent",
+        "Ağ geçidi sürecinin tüm çekirdeklere normalize CPU kullanımı.");
+
+    private static readonly Gauge ProcessWorkingSetBytes = Metrics.CreateGauge(
+        "edge_gateway_process_working_set_bytes",
+        "Ağ geçidi sürecinin fiziksel çalışma kümesi (bayt).");
+
+    private static readonly Gauge ManagedMemoryBytes = Metrics.CreateGauge(
+        "edge_gateway_managed_memory_bytes",
+        ".NET yönetilen yığın boyutu (bayt).");
+
+    private static readonly Gauge SignalRClients = Metrics.CreateGauge(
+        "edge_gateway_signalr_clients",
+        "Aktif SignalR istemci bağlantısı sayısı.");
+
+    private static readonly Gauge DatabaseFileBytes = Metrics.CreateGauge(
+        "edge_gateway_database_file_bytes",
+        "SQLite ana/WAL/SHM dosya boyutu (bayt).",
+        new GaugeConfiguration { LabelNames = new[] { "component" } });
+
+    private static readonly Gauge HaLeader = Metrics.CreateGauge(
+        "edge_gateway_ha_is_leader",
+        "Bu örnek alarm/rapor işleme lideri mi? (1=aktif, 0=pasif).",
+        new GaugeConfiguration { LabelNames = new[] { "instance" } });
+
+    private static readonly Gauge DiagnosticsDatabaseQueryHealthy = Metrics.CreateGauge(
+        "edge_gateway_diagnostics_database_query_healthy",
+        "Tanılama alarm/satır sorgusunun son çalışması başarılı mı? (1=evet, 0=hayır).");
+
+    private static readonly Gauge DiagnosticsDatabaseQueryAgeSeconds = Metrics.CreateGauge(
+        "edge_gateway_diagnostics_database_query_age_seconds",
+        "Tanılama veritabanı sayımlarının son başarılı yenilenmesinden beri geçen saniye.");
+
     public static void MapMetricsEndpoints(this WebApplication app)
     {
         // Kanal derinliği ve adaptör sağlığı, /metrics her kazındığında (scrape) canlı
         // olarak okunur — böylece push beklemeden gerçek zamanlı gözlemlenir.
         var ingestion = app.Services.GetService<IngestionWorker>();
         var registry = app.Services.GetService<ProtocolAdapterRegistry>();
+        var diagnostics = app.Services.GetService<DiagnosticsService>();
         Metrics.DefaultRegistry.AddBeforeCollectCallback(() =>
         {
             try
@@ -72,6 +111,8 @@ public static class MetricsEndpoints
                 {
                     ChannelDepth.Set(ingestion.PendingCount);
                     ChannelCapacity.Set(ingestion.Capacity);
+                    TagIngestionTotal.IncTo(ingestion.TotalProcessed);
+                    TagIngestionRate.Set(ingestion.IngestRatePerSecond);
                 }
                 if (registry is not null)
                 {
@@ -83,6 +124,28 @@ public static class MetricsEndpoints
                         AdapterReads.WithLabels(a.InstanceName, "ok").Set(a.SuccessfulReadCount);
                         AdapterReads.WithLabels(a.InstanceName, "fail").Set(a.FailedReadCount);
                     }
+                }
+
+                if (diagnostics is not null)
+                {
+                    var snapshot = diagnostics.Capture();
+                    ActiveAlarms.Set(snapshot.ActiveAlarmCount);
+                    ProcessCpuPercent.Set(snapshot.Process.CpuUsagePercent);
+                    ProcessWorkingSetBytes.Set(snapshot.Process.WorkingSetBytes);
+                    ManagedMemoryBytes.Set(snapshot.Process.ManagedMemoryBytes);
+                    SignalRClients.Set(snapshot.SignalR.ActiveClients);
+                    SqliteRecordCount.Set(snapshot.Database.SensorDataRows);
+                    DatabaseFileBytes.WithLabels("main").Set(snapshot.Database.MainFileBytes);
+                    DatabaseFileBytes.WithLabels("wal").Set(snapshot.Database.WalFileBytes);
+                    DatabaseFileBytes.WithLabels("shm").Set(snapshot.Database.SharedMemoryFileBytes);
+                    DatabaseFileBytes.WithLabels("total").Set(snapshot.Database.TotalFileBytes);
+                    HaLeader.WithLabels(snapshot.HighAvailability.InstanceId)
+                        .Set(snapshot.HighAvailability.IsLeader ? 1 : 0);
+                    DiagnosticsDatabaseQueryHealthy.Set(snapshot.Database.CountQueryHealthy ? 1 : 0);
+                    DiagnosticsDatabaseQueryAgeSeconds.Set(
+                        snapshot.Database.LastSuccessfulCountQueryUtc is { } success
+                            ? Math.Max(0, (DateTimeOffset.UtcNow - success).TotalSeconds)
+                            : -1);
                 }
             }
             catch
@@ -98,17 +161,30 @@ public static class MetricsEndpoints
         app.UseHttpMetrics(options =>
         {
             options.RequestDuration.Histogram = Metrics.CreateHistogram(
-                "edge_gateway_http_request_duration_ms",
-                "HTTP istek süresi (ms).",
+                "edge_gateway_http_request_duration_seconds",
+                "HTTP istek süresi (saniye).",
                 new HistogramConfiguration
                 {
-                    Buckets = new[] { 1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 5000.0 }
+                    Buckets = new[] { 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0 }
                 });
         });
 
         // Metrik güncelleme endpoint'i (iç worker'lar tarafından çağrılır)
         app.MapPost("/api/metrics/report", (MetricReport report) =>
         {
+            if (report.TagIngestionTotal < 0
+                || report.SqliteRecordCount < 0
+                || !double.IsFinite(report.TagIngestionRate) || report.TagIngestionRate < 0
+                || !double.IsFinite(report.WriteLatencyMs) || report.WriteLatencyMs < 0
+                || !double.IsFinite(report.DiskUsagePercent)
+                || report.DiskUsagePercent is < 0 or > 100)
+            {
+                return Results.BadRequest(new ErrorResponse
+                {
+                    Error = "Metric values must be finite and within their non-negative operational ranges.",
+                });
+            }
+
             TagIngestionTotal.IncTo(report.TagIngestionTotal);
             TagIngestionRate.Set(report.TagIngestionRate);
             WriteLatencyMs.Observe(report.WriteLatencyMs);
@@ -116,7 +192,7 @@ public static class MetricsEndpoints
             DiskUsagePercent.Set(report.DiskUsagePercent);
 
             return Results.Ok(new { updated = DateTimeOffset.UtcNow });
-        }).RequireAuthorization(); // JWT korumalı
+        }).RequireAuthorization(RbacPolicies.RequireAdmin);
     }
 }
 

@@ -60,9 +60,21 @@ public static class HealthCheckEndpoints
         ISqliteConnectionFactory db,
         IDiskMonitor disk,
         RuntimeConfig config,
+        IGatewayLeadership leadership,
         CancellationToken ct)
     {
         var checks = new List<HealthCheckDetail>();
+
+        checks.Add(new HealthCheckDetail
+        {
+            Name = "ha-leadership",
+            Status = leadership.IsReady && leadership.IsLeader ? "Healthy" : "Unhealthy",
+            Error = leadership.IsReady && leadership.IsLeader
+                ? null
+                : leadership.IsReady
+                    ? $"Instance is passive; active leader is {leadership.LeaderInstanceId ?? "unknown"}."
+                    : "Leadership election has not completed.",
+        });
 
         // SQLite connectivity check
         try

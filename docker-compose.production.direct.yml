@@ -1,0 +1,8 @@
+# Optional direct-ingress production overlay. Use only when the host firewall,
+# TLS termination, and site access controls intentionally expose this socket.
+# ZTNA deployments must omit this file and enable `--profile tunnel` instead.
+
+services:
+  edge-ha-router:
+    ports:
+      - "${EDGE_PUBLIC_BIND:-0.0.0.0}:${EDGE_PUBLIC_PORT:-8080}:8080"

@@ -35,6 +35,9 @@ import {
   Network,
   LogOut,
   UserCircle,
+  BarChart3,
+  FileBarChart,
+  HeartPulse,
 } from "lucide-react";
 
 // Her bağlantı, görünürlük için gereken minimum rolü taşır (SCADA RBAC matrisi).
@@ -46,6 +49,7 @@ const navigation: {
   minRole: RbacRole;
 }[] = [
   { to: "/app", label: "Dashboard", icon: Gauge, end: true, minRole: "viewer" },
+  { to: "/app/oee", label: "OEE Analytics", icon: BarChart3, minRole: "viewer" },
   { to: "/app/tags", label: "Tags", icon: Tags, minRole: "supervisor" },
   { to: "/app/adapters", label: "Adapters", icon: Cable, minRole: "supervisor" },
   { to: "/app/live", label: "Historian & Trends", icon: Radio, minRole: "viewer" },
@@ -57,7 +61,9 @@ const navigation: {
   { to: "/app/org-chart", label: "Org Chart", icon: Network, minRole: "viewer" },
   { to: "/app/maintenance", label: "Work Orders", icon: Wrench, minRole: "operator" },
   { to: "/app/ai", label: "AI Ops", icon: Brain, minRole: "supervisor" },
-  { to: "/app/settings", label: "Settings", icon: Settings, minRole: "supervisor" },
+  { to: "/app/reports", label: "Reports", icon: FileBarChart, minRole: "supervisor" },
+  { to: "/app/settings/diagnostics", label: "Diagnostics", icon: HeartPulse, minRole: "supervisor" },
+  { to: "/app/settings", label: "Settings", icon: Settings, end: true, minRole: "supervisor" },
 ];
 
 export default function AppLayout() {
@@ -102,7 +108,7 @@ export default function AppLayout() {
         </div>
 
         {/* Nav items */}
-        <nav className="flex-1 py-3 space-y-0.5 px-2">
+        <nav className="flex-1 overflow-y-auto py-3 space-y-0.5 px-2">
           {visibleNav.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
@@ -191,7 +197,7 @@ export default function AppLayout() {
         </header>
 
         {/* Page content */}
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="flex-1 overflow-y-auto p-4 md:p-6">
           <Outlet />
           {/* Onaylanmamış aktif alarmlar için kalıcı band. */}
           <AlarmBanner />

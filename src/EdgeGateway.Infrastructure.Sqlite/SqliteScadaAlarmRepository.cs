@@ -13,7 +13,7 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
 {
     private const string RuleColumns =
         "id, tag_id, name, severity, alarm_type, threshold_value, deadband, " +
-        "is_enabled, notify_email, suppress_until, suppress_reason, created_at, updated_at, " +
+        "is_enabled, notify_email, suppress_until, suppress_reason, suppressed_by, created_at, updated_at, " +
         "auto_create_work_order";
 
     private const string EventColumns =
@@ -86,11 +86,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.CommandText = """
             INSERT INTO alarm_rules
                 (id, tag_id, name, severity, alarm_type, threshold_value, deadband,
-                 is_enabled, notify_email, suppress_until, suppress_reason,
+                 is_enabled, notify_email, suppress_until, suppress_reason, suppressed_by,
                  created_at, updated_at, auto_create_work_order)
             VALUES
                 (@Id, @TagId, @Name, @Severity, @AlarmType, @Threshold, @Deadband,
-                 @IsEnabled, @NotifyEmail, @SuppressUntil, @SuppressReason,
+                 @IsEnabled, @NotifyEmail, NULL, NULL, NULL,
                  @CreatedAt, @UpdatedAt, @AutoCreateWorkOrder)
             ON CONFLICT(id) DO UPDATE SET
                 tag_id = excluded.tag_id,
@@ -101,8 +101,6 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 deadband = excluded.deadband,
                 is_enabled = excluded.is_enabled,
                 notify_email = excluded.notify_email,
-                suppress_until = excluded.suppress_until,
-                suppress_reason = excluded.suppress_reason,
                 auto_create_work_order = excluded.auto_create_work_order,
                 updated_at = excluded.updated_at
             """;
@@ -116,13 +114,14 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.Parameters.AddWithValue("@IsEnabled", rule.IsEnabled ? 1 : 0);
         cmd.Parameters.AddWithValue("@NotifyEmail", rule.NotifyEmail ? 1 : 0);
         cmd.Parameters.AddWithValue("@AutoCreateWorkOrder", rule.AutoCreateWorkOrder ? 1 : 0);
-        cmd.Parameters.AddWithValue("@SuppressUntil", (object?)IsoOrNull(rule.SuppressUntil) ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@SuppressReason", (object?)rule.SuppressReason ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@CreatedAt", Iso(rule.CreatedAt));
         cmd.Parameters.AddWithValue("@UpdatedAt", Iso(rule.UpdatedAt));
 
         await cmd.ExecuteNonQueryAsync(ct);
-        return rule;
+        // Suppression state and actor are server-controlled by the dedicated
+        // suppress/unsuppress operations. Return the persisted row so a caller
+        // cannot make a spoofed actor appear accepted in the response.
+        return await GetRuleByIdAsync(rule.Id, ct) ?? rule;
     }
 
     /// <inheritdoc />
@@ -156,10 +155,10 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
     }
 
     /// <inheritdoc />
-    public Task<List<ScadaAlarmEvent>> GetAllUnacknowledgedEventsAsync(CancellationToken ct = default) =>
+    public Task<List<ScadaAlarmEvent>> GetOpenLifecycleEventsAsync(CancellationToken ct = default) =>
         QueryEventsAsync($"""
             SELECT {EventColumns} FROM alarm_events
-            WHERE state IN ('ActiveUnack', 'ClearedUnack')
+            WHERE state IN ('ActiveUnack', 'ActiveAck', 'ClearedUnack')
             ORDER BY triggered_at DESC
             """, ct);
 
@@ -510,9 +509,10 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         NotifyEmail = r.GetInt32(8) != 0,
         SuppressUntil = ParseTsOrNull(r, 9),
         SuppressReason = r.IsDBNull(10) ? null : r.GetString(10),
-        CreatedAt = ParseTs(r.GetString(11)),
-        UpdatedAt = ParseTs(r.GetString(12)),
-        AutoCreateWorkOrder = !r.IsDBNull(13) && r.GetInt32(13) != 0,
+        SuppressedBy = r.IsDBNull(11) ? null : r.GetString(11),
+        CreatedAt = ParseTs(r.GetString(12)),
+        UpdatedAt = ParseTs(r.GetString(13)),
+        AutoCreateWorkOrder = !r.IsDBNull(14) && r.GetInt32(14) != 0,
     };
 
     private static ScadaAlarmEvent MapEvent(SqliteDataReader r) => new()
@@ -627,7 +627,12 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
     }
 
     /// <inheritdoc />
-    public async Task<bool> SuppressRuleAsync(string ruleId, DateTimeOffset until, string? reason, CancellationToken ct = default)
+    public async Task<bool> SuppressRuleAsync(
+        string ruleId,
+        DateTimeOffset until,
+        string? suppressedBy,
+        string? reason,
+        CancellationToken ct = default)
     {
         using var conn = _db.CreateConnection();
         conn.Open();
@@ -636,12 +641,14 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             UPDATE alarm_rules SET
                 suppress_until = @Until,
                 suppress_reason = @Reason,
+                suppressed_by = @By,
                 updated_at = @UpdatedAt
             WHERE id = @Id
             """;
         cmd.Parameters.AddWithValue("@Id", ruleId);
         cmd.Parameters.AddWithValue("@Until", Iso(until));
         cmd.Parameters.AddWithValue("@Reason", (object?)reason ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@By", (object?)suppressedBy ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@UpdatedAt", Iso(DateTimeOffset.UtcNow));
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
     }
@@ -656,6 +663,7 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             UPDATE alarm_rules SET
                 suppress_until = NULL,
                 suppress_reason = NULL,
+                suppressed_by = NULL,
                 updated_at = @UpdatedAt
             WHERE id = @Id
             """;
@@ -697,6 +705,7 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 UPDATE alarm_rules SET
                     suppress_until = NULL,
                     suppress_reason = NULL,
+                    suppressed_by = NULL,
                     updated_at = @Now2
                 WHERE suppress_until IS NOT NULL AND suppress_until <= @Now
                 """;

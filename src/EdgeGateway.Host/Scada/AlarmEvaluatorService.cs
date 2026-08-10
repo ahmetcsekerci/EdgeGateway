@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Api;
+using EdgeGateway.Host.HighAvailability;
 using Microsoft.AspNetCore.SignalR;
 
 namespace EdgeGateway.Host.Scada;
@@ -47,6 +48,7 @@ public sealed class AlarmEvaluatorService
     private readonly IHubContext<EdgeHub> _hub;
     private readonly SmtpNotificationService _notifier;
     private readonly EdgeGateway.Host.Maintenance.WorkOrderService _workOrders;
+    private readonly IHaReplicationBarrier _replicationBarrier;
     private readonly ILogger<AlarmEvaluatorService> _logger;
 
     /// <summary>
@@ -81,12 +83,14 @@ public sealed class AlarmEvaluatorService
         IHubContext<EdgeHub> hub,
         SmtpNotificationService notifier,
         EdgeGateway.Host.Maintenance.WorkOrderService workOrders,
+        IHaReplicationBarrier replicationBarrier,
         ILogger<AlarmEvaluatorService> logger)
     {
         _repository = repository;
         _hub = hub;
         _notifier = notifier;
         _workOrders = workOrders;
+        _replicationBarrier = replicationBarrier;
         _logger = logger;
     }
 
@@ -108,32 +112,104 @@ public sealed class AlarmEvaluatorService
 
         _rulesByTag = byTag;
 
-        // Yeniden başlatmada TÜM onaylanmamış olayları hatırla:
-        // Aktif olaylar (ActiveUnack/ActiveAck) + onaylanmamış temizlenmiş (ClearedUnack).
-        // ClearedUnack olaylarını da yüklemezsek, yeniden tetiklemede mükerrer
-        // olay/iş emri/e-posta oluşur (ISA-18.2 ihlali).
-        _openEvents.Clear();
+        // Yeniden başlatmada veya HA devralmada tamamlanmamış TÜM yaşam
+        // döngülerini hatırla: ActiveUnack, ActiveAck ve ClearedUnack. ActiveAck'i
+        // atlamak, onaylanmış ama hâlâ aktif bir alarmı yeni bir ilk kenar gibi
+        // değerlendirip aynı e-posta/iş emrini tekrar üretebilir.
         _triggerDebounce.Clear();
         _clearDebounce.Clear();
 
-        var allUnacked = await _repository.GetAllUnacknowledgedEventsAsync(ct);
-        foreach (var evt in allUnacked)
-        {
-            // Aynı kurala ait birden fazla onaylanmamış olay varsa en yenisini tut.
-            // (Normal şartlarda tek olması beklenir; veri bütünlüğü için koruma.)
-            if (!_openEvents.ContainsKey(evt.RuleId))
-            {
-                _openEvents[evt.RuleId] = evt.Id;
-            }
-        }
+        var openLifecycles = await _repository.GetOpenLifecycleEventsAsync(ct);
+        ReplaceOpenEvents(openLifecycles);
 
-        var activeCount = allUnacked.Count(e => AlarmStates.IsActive(e.State));
-        var clearedCount = allUnacked.Count(e => !AlarmStates.IsActive(e.State));
+        var activeCount = openLifecycles.Count(e => AlarmStates.IsActive(e.State));
+        var clearedCount = openLifecycles.Count(e => e.State == AlarmStates.ClearedUnack);
+        var acknowledgedActiveCount = openLifecycles.Count(e => e.State == AlarmStates.ActiveAck);
 
         _logger.LogInformation(
             "Alarm kuralları yüklendi: {RuleCount} kural / {TagCount} etiket, " +
-            "{OpenCount} onaylanmamış olay ({ActiveCount} aktif, {ClearedCount} temizlenmiş-onaysız).",
-            rules.Count, byTag.Count, _openEvents.Count, activeCount, clearedCount);
+            "{OpenCount} açık yaşam döngüsü ({ActiveCount} aktif, bunların {AcknowledgedActiveCount} adedi onaylı; " +
+            "{ClearedCount} temizlenmiş-onaysız).",
+            rules.Count, byTag.Count, _openEvents.Count, activeCount,
+            acknowledgedActiveCount, clearedCount);
+    }
+
+    /// <summary>
+    /// Bir alarmı onaylar, kalıcı durum ile bellek içi yaşam döngüsü indeksini aynı
+    /// işlem yolunda uzlaştırır ve sonucu istemcilere yayınlar. ClearedUnack →
+    /// ClearedAck geçişinde indeks girdisi kaldırılır; kural bir sonraki tetikleme
+    /// için yeniden silahlanır.
+    /// </summary>
+    public async Task<ScadaAlarmEvent?> AcknowledgeEventAsync(
+        long id,
+        string? acknowledgedBy,
+        CancellationToken ct = default)
+    {
+        var evt = await _repository.AcknowledgeAsync(id, acknowledgedBy, ct);
+        if (evt is null)
+        {
+            return null;
+        }
+
+        SynchronizeOpenEvent(evt);
+        await BroadcastAsync(evt, ct);
+        return evt;
+    }
+
+    /// <summary>
+    /// Tüm onaylanmamış olayları onaylar ve toplu ClearedAck geçişlerinden sonra
+    /// bellek içi indeksi kalıcı açık yaşam döngülerinden yeniden kurar.
+    /// </summary>
+    public async Task<int> AcknowledgeAllEventsAsync(
+        string? acknowledgedBy,
+        CancellationToken ct = default)
+    {
+        var count = await _repository.AcknowledgeAllAsync(acknowledgedBy, ct);
+        var openLifecycles = await _repository.GetOpenLifecycleEventsAsync(ct);
+        ReplaceOpenEvents(openLifecycles);
+
+        foreach (var evt in openLifecycles.Where(e => AlarmStates.IsActive(e.State)))
+        {
+            await BroadcastAsync(evt, ct);
+        }
+
+        return count;
+    }
+
+    private void ReplaceOpenEvents(IEnumerable<ScadaAlarmEvent> events)
+    {
+        _openEvents.Clear();
+
+        foreach (var evt in events)
+        {
+            // Repository en yeni olayı önce döndürür. Aynı kurala ait bozuk/eski
+            // bir ikinci açık satır varsa ilk (en yeni) kimliği koru.
+            _openEvents.TryAdd(evt.RuleId, evt.Id);
+        }
+    }
+
+    private void SynchronizeOpenEvent(ScadaAlarmEvent evt)
+    {
+        if (evt.State == AlarmStates.ClearedAck)
+        {
+            RemoveOpenEventIfCurrent(evt.RuleId, evt.Id);
+            _triggerDebounce.TryRemove(evt.RuleId, out _);
+            _clearDebounce.TryRemove(evt.RuleId, out _);
+            return;
+        }
+
+        if (evt.State is AlarmStates.ActiveUnack or AlarmStates.ActiveAck or AlarmStates.ClearedUnack)
+        {
+            _openEvents[evt.RuleId] = evt.Id;
+        }
+    }
+
+    private void RemoveOpenEventIfCurrent(string ruleId, long eventId)
+    {
+        // ICollection.Remove on ConcurrentDictionary compares both key and value,
+        // so a delayed acknowledgement cannot remove a newer cycle for the rule.
+        ((ICollection<KeyValuePair<string, long>>)_openEvents)
+            .Remove(new KeyValuePair<string, long>(ruleId, eventId));
     }
 
     /// <summary>Tek bir telemetri değerini ilgili kurallara göre değerlendirir.</summary>
@@ -331,7 +407,22 @@ public sealed class AlarmEvaluatorService
                 // E-posta bildirimi (yalnızca ilk tetikleme kenarında, açık bilet yokken).
                 if (rule.NotifyEmail)
                 {
-                    _ = _notifier.SendAlarmEmailAsync(evt);
+                    // Persist the alarm/work-order generation on the standby before
+                    // crossing the SMTP side-effect boundary. If fencing or snapshot
+                    // publication fails, fail closed so a stale takeover cannot send
+                    // the same first-edge notification a second time.
+                    if (await _replicationBarrier.FlushBeforeSideEffectAsync(ct))
+                    {
+                        await _notifier.SendAlarmEmailAsync(evt);
+                    }
+                    else
+                    {
+                        _logger.LogError(
+                            "Alarm email skipped because the HA replication barrier failed: " +
+                            "{Rule} (event {EventId}).",
+                            evt.RuleName,
+                            evt.Id);
+                    }
                 }
             }
         }
@@ -354,7 +445,17 @@ public sealed class AlarmEvaluatorService
         if (existing is null)
         {
             // Veri bütünlüğü: önbellekteki olay DB'de yok → temizle ve yeni oluştur.
-            _openEvents.TryRemove(rule.Id, out _);
+            RemoveOpenEventIfCurrent(rule.Id, eventId);
+            await RaiseAsync(rule, value, ct);
+            return;
+        }
+
+        if (existing.State == AlarmStates.ClearedAck)
+        {
+            // Onay isteği ile değerlendirme aynı anda çalıştıysa EvaluateRuleAsync
+            // eski sözlük girdisini görmüş olabilir. Kalıcı ClearedAck her zaman
+            // üstün gelir: eski döngüyü yeniden etkinleştirme, yeni ilk kenarı aç.
+            RemoveOpenEventIfCurrent(rule.Id, eventId);
             await RaiseAsync(rule, value, ct);
             return;
         }
@@ -414,7 +515,7 @@ public sealed class AlarmEvaluatorService
 
         if (evt is null)
         {
-            _openEvents.TryRemove(rule.Id, out _);
+            RemoveOpenEventIfCurrent(rule.Id, eventId);
             return;
         }
 
@@ -432,7 +533,7 @@ public sealed class AlarmEvaluatorService
         // yeniden tetiklemede titreşim bastırma devreye girsin.
         if (evt.State == AlarmStates.ClearedAck)
         {
-            _openEvents.TryRemove(rule.Id, out _);
+            RemoveOpenEventIfCurrent(rule.Id, eventId);
             _logger.LogInformation(
                 "Alarm tam çözüldü (ClearedAck): {RuleName} — yeniden silahlanmaya hazır.",
                 evt.RuleName);

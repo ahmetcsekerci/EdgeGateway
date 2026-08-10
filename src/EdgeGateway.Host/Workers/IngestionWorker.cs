@@ -46,6 +46,7 @@ public sealed class IngestionWorker : BackgroundService
     private readonly AlarmEvaluatorService _scadaAlarms;
     private readonly CalculatedTagEvaluator _calculated;
     private readonly TelemetryBroadcaster _broadcaster;
+    private readonly IGatewayLeadership _leadership;
     private readonly ILogger<IngestionWorker> _logger;
 
     // Kanal kapasitesi ve backpressure izleme.
@@ -122,6 +123,7 @@ public sealed class IngestionWorker : BackgroundService
         AlarmEvaluatorService scadaAlarms,
         CalculatedTagEvaluator calculated,
         TelemetryBroadcaster broadcaster,
+        IGatewayLeadership leadership,
         IConfiguration configuration,
         ILogger<IngestionWorker> logger)
     {
@@ -132,6 +134,7 @@ public sealed class IngestionWorker : BackgroundService
         _scadaAlarms = scadaAlarms;
         _calculated = calculated;
         _broadcaster = broadcaster;
+        _leadership = leadership;
         _logger = logger;
 
         var configured = configuration.GetValue<int>("ChannelCapacity");
@@ -282,6 +285,14 @@ public sealed class IngestionWorker : BackgroundService
         List<SensorRecord> batch,
         CancellationToken ct)
     {
+        // Passive instances keep their local database synchronized from the active
+        // replica. Values already queued during a role transition must therefore be
+        // discarded before they can write telemetry or create duplicate alarms.
+        if (!_leadership.IsReady || !_leadership.IsLeader)
+        {
+            return false;
+        }
+
         if (!ProcessValue(tagValue, _lastKnownValues, batch))
         {
             return false;
@@ -379,6 +390,14 @@ public sealed class IngestionWorker : BackgroundService
     {
         if (batch.Count == 0)
         {
+            return;
+        }
+
+        if (!_leadership.IsReady || !_leadership.IsLeader)
+        {
+            _logger.LogDebug(
+                "HA rolü pasife geçti; sırada kalan {Count} telemetri kaydı yazılmadan bırakıldı.",
+                batch.Count);
             return;
         }
 

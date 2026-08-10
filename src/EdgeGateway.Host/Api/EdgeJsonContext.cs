@@ -4,6 +4,8 @@ using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Config;
 using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Scada;
+using EdgeGateway.Host.HighAvailability;
+using EdgeGateway.Host.Reporting;
 
 namespace EdgeGateway.Host.Api;
 
@@ -39,6 +41,26 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(GatewayStatus))]
 [JsonSerializable(typeof(AdapterStatus))]
 [JsonSerializable(typeof(List<AdapterStatus>))]
+[JsonSerializable(typeof(DiagnosticsSnapshot))]
+[JsonSerializable(typeof(QueueDiagnostics))]
+[JsonSerializable(typeof(DatabaseDiagnostics))]
+[JsonSerializable(typeof(ProcessDiagnostics))]
+[JsonSerializable(typeof(SignalRDiagnostics))]
+[JsonSerializable(typeof(AdapterDiagnostic))]
+[JsonSerializable(typeof(List<AdapterDiagnostic>))]
+[JsonSerializable(typeof(HighAvailabilityDiagnostics))]
+[JsonSerializable(typeof(HaStatusResponse))]
+[JsonSerializable(typeof(MetricReport))]
+
+// --- Scheduled PDF/Excel reporting ---
+[JsonSerializable(typeof(ReportScheduleRequest))]
+[JsonSerializable(typeof(ReportGenerateRequest))]
+[JsonSerializable(typeof(ReportScheduleDto))]
+[JsonSerializable(typeof(List<ReportScheduleDto>))]
+[JsonSerializable(typeof(ReportLogDto))]
+[JsonSerializable(typeof(List<ReportLogDto>))]
+[JsonSerializable(typeof(ReportValidationErrorResponse))]
+[JsonSerializable(typeof(List<string>))]
 
 // --- Adaptör sağlama & tanılama (Phase 2) ---
 [JsonSerializable(typeof(EdgeGateway.Host.Adapters.AdapterTestRequest))]
@@ -76,6 +98,11 @@ namespace EdgeGateway.Host.Api;
 
 // --- KPI / yönetici panosu ---
 [JsonSerializable(typeof(OeeSnapshot))]
+[JsonSerializable(typeof(OeeShiftSnapshot))]
+[JsonSerializable(typeof(List<OeeShiftSnapshot>))]
+[JsonSerializable(typeof(DowntimeParetoItem))]
+[JsonSerializable(typeof(List<DowntimeParetoItem>))]
+[JsonSerializable(typeof(OeeDashboardSnapshot))]
 [JsonSerializable(typeof(EnergySnapshot))]
 [JsonSerializable(typeof(DashboardSummaryResponse))]
 

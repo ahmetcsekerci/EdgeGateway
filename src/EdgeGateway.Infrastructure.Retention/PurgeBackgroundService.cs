@@ -22,6 +22,7 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
     private readonly ISqliteConnectionFactory _connectionFactory;
     private readonly PurgeOptions _options;
     private readonly ILogger<PurgeBackgroundService> _logger;
+    private readonly IGatewayLeadership? _leadership;
 
     /// <summary>Son purge çalışmasının zamanı (izleme için).</summary>
     public DateTimeOffset? LastRunAt { get; private set; }
@@ -37,13 +38,15 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
         ISyncStatusRepository syncStatusRepository,
         ISqliteConnectionFactory connectionFactory,
         IOptions<PurgeOptions> options,
-        ILogger<PurgeBackgroundService> logger)
+        ILogger<PurgeBackgroundService> logger,
+        IGatewayLeadership? leadership = null)
     {
         _diskMonitor = diskMonitor;
         _syncStatusRepository = syncStatusRepository;
         _connectionFactory = connectionFactory;
         _options = options.Value;
         _logger = logger;
+        _leadership = leadership;
     }
 
     /// <inheritdoc />
@@ -79,6 +82,12 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
     /// <inheritdoc />
     public async Task RunAsync(CancellationToken cancellationToken = default)
     {
+        if (_leadership is { IsReady: false } or { IsLeader: false })
+        {
+            _logger.LogDebug("HA passive instance skipped retention processing.");
+            return;
+        }
+
         var usage = await _diskMonitor.GetUsagePercentageAsync(_options.DiskPath, cancellationToken);
 
         long deleted;

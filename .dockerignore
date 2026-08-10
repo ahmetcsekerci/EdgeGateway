@@ -22,6 +22,11 @@ frontend/dist/
 # Docker
 docker-compose*.override.yml
 
+# Local secrets and tunnel credentials must never enter a build context
+.env*
+cloudflared/config.yml
+cloudflared/credentials*.json
+
 # Git
 .git/
 .gitignore

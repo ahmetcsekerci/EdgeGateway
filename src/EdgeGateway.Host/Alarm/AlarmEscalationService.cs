@@ -26,6 +26,7 @@ public sealed class AlarmEscalationService : BackgroundService
     private readonly IAlarmEngine _alarmEngine;
     private readonly ISqliteConnectionFactory _db;
     private readonly IHubContext<EdgeHub> _hub;
+    private readonly IGatewayLeadership _leadership;
     private readonly ILogger<AlarmEscalationService> _logger;
 
     // Tracks the last time an alarm was re-notified (alarmId → last notify timestamp).
@@ -37,11 +38,13 @@ public sealed class AlarmEscalationService : BackgroundService
         IAlarmEngine alarmEngine,
         ISqliteConnectionFactory db,
         IHubContext<EdgeHub> hub,
+        IGatewayLeadership leadership,
         ILogger<AlarmEscalationService> logger)
     {
         _alarmEngine = alarmEngine;
         _db = db;
         _hub = hub;
+        _leadership = leadership;
         _logger = logger;
     }
 
@@ -54,7 +57,10 @@ public sealed class AlarmEscalationService : BackgroundService
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
-                await EvaluateEscalationsAsync(stoppingToken);
+                if (_leadership.IsReady && _leadership.IsLeader)
+                {
+                    await EvaluateEscalationsAsync(stoppingToken);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

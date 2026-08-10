@@ -20603,7 +20603,7 @@ public sealed class TagWriteNotification
     }
   },
   "DeepSeek": {
-    "ApiKey": "sk-1bf5498706074f34b73fa1b89e212860",
+    "ApiKey": "",
     "BaseUrl": "https://api.deepseek.com",
     "Model": "deepseek-chat",
     "TimeoutSeconds": 60
@@ -25541,40 +25541,15 @@ public sealed class TrendResponse
     "TimeoutSeconds": 60
   },
   "Jwt": {
-    "Secret": "EdgeGateway-DefaultSecret-ChangeMe!",
+    "Secret": "",
     "Issuer": "EdgeGateway",
     "Audience": "EdgeGatewayApi",
-    "Username": "admin",
-    "Password": "edgegateway",
+    "Username": "",
+    "Password": "",
     "RequireHttpsForToken": false
   },
   "Auth": {
-    "Users": [
-      {
-        "Username": "admin",
-        "Password": "edgegateway",
-        "Role": "admin",
-        "DisplayName": "Administrator"
-      },
-      {
-        "Username": "supervisor",
-        "Password": "supervisor123",
-        "Role": "supervisor",
-        "DisplayName": "Shift Supervisor"
-      },
-      {
-        "Username": "operator",
-        "Password": "operator123",
-        "Role": "operator",
-        "DisplayName": "SCADA Operator"
-      },
-      {
-        "Username": "viewer",
-        "Password": "viewer123",
-        "Role": "viewer",
-        "DisplayName": "Read-Only Viewer"
-      }
-    ]
+    "Users": []
   }
 }
 </file>
@@ -42853,7 +42828,7 @@ public static class ApiEndpoints
         else
         {
             // --- Geri dönüş: yapılandırma tabanlı kullanıcılar (bootstrap dayanıklılığı) ---
-            // Auth:Users, yoksa legacy Jwt:Username / Jwt:Password.
+        // Auth:Users, yoksa açıkça yapılandırılmış Jwt:Username / Jwt:Password.
             var userList = configuration.GetSection("Auth:Users").GetChildren();
             var userListHasEntries = false;
             foreach (var userEntry in userList)
@@ -43687,15 +43662,14 @@ try
         var migrator = scope.ServiceProvider.GetRequiredService<SqliteMigrator>();
         await migrator.MigrateAsync();
         // --- Varsayılan yönetici hesabını tohumla (users tablosu boşsa) ---
-        // Kimlik bilgileri Jwt:Username / Jwt:Password'dan alınır (yoksa
-        // admin / edgegateway — mevcut legacy varsayılanıyla aynı). İlk girişte
-        // parolayı /settings/users üzerinden değiştirin.
+        // Kimlik bilgileri Jwt:Username / Jwt:Password'dan alınır; bilinen
+        // bir demo parolası geri dönüşü yoktur.
         var userRepo = scope.ServiceProvider.GetRequiredService<IUserRepository>();
         if (await userRepo.CountAsync() == 0)
         {
             static string Or(string? v, string f) => string.IsNullOrWhiteSpace(v) ? f : v;
             var seedUser = Or(builder.Configuration["Jwt:Username"], "admin");
-            var seedPass = Or(builder.Configuration["Jwt:Password"], "edgegateway");
+            var seedPass = Or(builder.Configuration["Jwt:Password"], string.Empty);
             await userRepo.CreateAsync(new EdgeGateway.Core.Models.UserAccount
             {
                 Username = seedUser,

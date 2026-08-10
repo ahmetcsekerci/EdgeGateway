@@ -1,51 +1,31 @@
-# .NET build output
-[Bb]in/
-[Oo]bj/
-*.user
-*.suo
-.vs/
+# Normalize source and configuration text while preserving platform-neutral LF.
+* text=auto
 
-# Rider / IDE
-.idea/
-*.DotSettings.user
+*.cs text eol=lf
+*.csproj text eol=lf
+*.sln text eol=crlf
+*.json text eol=lf
+*.md text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sh text eol=lf
+Dockerfile* text eol=lf
 
-# Node / frontend
-node_modules/
-dist/
-dist-ssr/
-*.local
-
-# Environment & secrets — never commit real credentials
-.env
-.env.*
-!.env.example
-appsettings.*.Local.json
-
-# Generated OpenIddict certificates (scripts/generate-certs.sh) — secrets
-certs/
-*.pfx
-
-# OS noise
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
-logs/
-/src/OmniFlow.Api/bin
-/src/OmniFlow.Api/obj
-
-# Graphify AST cache artifact
-graphify-out/
-/graphify-out/
-
-# AI Agent workspace metadata
-.claude/
-/.claude/
-
-# Uploaded file store (local dev). Must stay narrow: a bare "storage/" also
-# matches source folders such as src/OmniFlow.Infrastructure/Storage/ (git
-# matches ignore patterns case-insensitively on macOS/Windows), which silently
-# kept LocalFileStorage.cs out of the repo and broke the CI build.
-**/storage/uploads/
-
+# Generated/runtime binary formats must never receive line-ending conversion.
+*.db binary
+*.sqlite binary
+*.sqlite3 binary
+*.pfx binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.xlsx binary

@@ -14,6 +14,18 @@ public sealed class HistoryQueryService
     /// <summary>Tek sorguda okunacak azami ham satır (bellek koruması).</summary>
     private const int MaxRawRows = 200_000;
 
+    /// <summary>One export request may include at most this many distinct tags.</summary>
+    public const int MaxExportTags = 32;
+
+    /// <summary>Maximum accepted tag identifier length for an export request.</summary>
+    public const int MaxExportTagIdLength = 256;
+
+    /// <summary>Global row cap across every tag in one raw historian export.</summary>
+    public const int MaxExportRows = 200_000;
+
+    /// <summary>Maximum time span accepted by the raw historian export.</summary>
+    public static readonly TimeSpan MaxExportWindow = TimeSpan.FromDays(31);
+
     private readonly ISqliteConnectionFactory _db;
     private readonly ILogger<HistoryQueryService> _logger;
 
@@ -89,9 +101,103 @@ public sealed class HistoryQueryService
     }
 
     /// <summary>
-    /// Exports raw telemetry data for the requested tags and time range as a CSV byte array.
-    /// No LTTB downsampling — returns all raw rows up to MaxRawRows per tag.
-    /// Columns: TagId, Timestamp (ISO 8601), Value, Quality
+    /// Counts matching export rows, stopping after the global limit is exceeded.
+    /// The capped probe keeps validation work bounded even for a very dense range.
+    /// </summary>
+    public async Task<int> CountRawHistoryRowsAsync(
+        IReadOnlyCollection<string> tagIds,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        CancellationToken ct = default)
+    {
+        var normalizedTags = ValidateExportRequest(tagIds, from, to);
+        using var conn = _db.CreateConnection();
+        await conn.OpenAsync(ct);
+        using var cmd = conn.CreateCommand();
+        var tagParameters = AddExportParameters(cmd, normalizedTags, from, to);
+        cmd.CommandText = $"""
+            SELECT COUNT(*)
+            FROM (
+                SELECT 1
+                FROM SensorData
+                WHERE TagId IN ({tagParameters})
+                  AND Timestamp >= @From
+                  AND Timestamp <= @To
+                LIMIT @ProbeLimit
+            )
+            """;
+        cmd.Parameters.AddWithValue("@ProbeLimit", MaxExportRows + 1);
+
+        var scalar = await cmd.ExecuteScalarAsync(ct);
+        return Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Streams raw telemetry data to a CSV destination without buffering the export
+    /// in process memory. Rows are globally capped across all requested tags.
+    /// Columns: TagId, Timestamp (ISO 8601), Value, Quality.
+    /// </summary>
+    public async Task WriteRawHistoryCsvAsync(
+        Stream destination,
+        IReadOnlyCollection<string> tagIds,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!destination.CanWrite)
+        {
+            throw new ArgumentException("The CSV destination must be writable.", nameof(destination));
+        }
+
+        var normalizedTags = ValidateExportRequest(tagIds, from, to);
+        using var conn = _db.CreateConnection();
+        await conn.OpenAsync(ct);
+        using var cmd = conn.CreateCommand();
+        var tagParameters = AddExportParameters(cmd, normalizedTags, from, to);
+        cmd.CommandText = $"""
+            SELECT TagId, Timestamp, Value, Quality
+            FROM SensorData
+            WHERE TagId IN ({tagParameters})
+              AND Timestamp >= @From
+              AND Timestamp <= @To
+            ORDER BY TagId ASC, Timestamp ASC
+            LIMIT @MaxRows
+            """;
+        cmd.Parameters.AddWithValue("@MaxRows", MaxExportRows);
+
+        await using var writer = new StreamWriter(
+            destination,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: true),
+            bufferSize: 64 * 1024,
+            leaveOpen: true);
+        await writer.WriteLineAsync(
+            "TagId,Timestamp,Value,Quality".AsMemory(), ct);
+
+        var exportedRows = 0;
+        using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var line = new StringBuilder(capacity: 128)
+                .Append(EscapeCsvField(reader.GetString(0))).Append(',')
+                .Append(EscapeCsvField(reader.GetString(1))).Append(',')
+                .Append(reader.GetDouble(2).ToString("G", CultureInfo.InvariantCulture)).Append(',')
+                .Append(EscapeCsvField(reader.IsDBNull(3) ? string.Empty : reader.GetString(3)))
+                .ToString();
+            await writer.WriteLineAsync(line.AsMemory(), ct);
+            exportedRows++;
+        }
+
+        await writer.FlushAsync(ct);
+
+        _logger.LogInformation(
+            "Raw history CSV streamed: {RowCount} rows across {TagCount} tags, {From}..{To}",
+            exportedRows, normalizedTags.Length, from, to);
+    }
+
+    /// <summary>
+    /// Compatibility wrapper for callers that explicitly need an in-memory result.
+    /// The same global request and row caps apply; HTTP exports use the streaming API.
     /// </summary>
     public async Task<byte[]> ExportRawHistoryCsvAsync(
         string[] tagIds,
@@ -99,47 +205,61 @@ public sealed class HistoryQueryService
         DateTimeOffset to,
         CancellationToken ct = default)
     {
-        var sb = new StringBuilder();
-        sb.Append('\uFEFF'); // BOM
-        sb.AppendLine("TagId,Timestamp,Value,Quality");
+        await using var buffer = new MemoryStream();
+        await WriteRawHistoryCsvAsync(buffer, tagIds, from, to, ct);
+        return buffer.ToArray();
+    }
 
-        foreach (var tagId in tagIds)
+    private static string AddExportParameters(
+        Microsoft.Data.Sqlite.SqliteCommand cmd,
+        IReadOnlyList<string> tagIds,
+        DateTimeOffset from,
+        DateTimeOffset to)
+    {
+        var parameterNames = new string[tagIds.Count];
+        for (var index = 0; index < tagIds.Count; index++)
         {
-            using var conn = _db.CreateConnection();
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"""
-                SELECT Timestamp, Value, Quality
-                FROM SensorData
-                WHERE TagId = @TagId AND Timestamp >= @From AND Timestamp <= @To
-                ORDER BY Timestamp ASC
-                LIMIT {MaxRawRows}
-                """;
-            cmd.Parameters.AddWithValue("@TagId", tagId);
-            cmd.Parameters.AddWithValue("@From", from.ToString("O", CultureInfo.InvariantCulture));
-            cmd.Parameters.AddWithValue("@To", to.ToString("O", CultureInfo.InvariantCulture));
-
-            using var reader = await cmd.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
-            {
-                var timestamp = DateTimeOffset.Parse(
-                    reader.GetString(0), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-                var value = reader.GetDouble(1);
-                var quality = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
-
-                // Escape CSV fields properly
-                sb.Append(EscapeCsvField(tagId)).Append(',');
-                sb.Append(EscapeCsvField(timestamp.ToString("O"))).Append(',');
-                sb.Append(value.ToString("G", CultureInfo.InvariantCulture)).Append(',');
-                sb.AppendLine(EscapeCsvField(quality));
-            }
+            var parameterName = $"@Tag{index}";
+            parameterNames[index] = parameterName;
+            cmd.Parameters.AddWithValue(parameterName, tagIds[index]);
         }
 
-        _logger.LogInformation(
-            "Raw history CSV exported: {TagCount} tags, {From}..{To}",
-            tagIds.Length, from, to);
+        cmd.Parameters.AddWithValue(
+            "@From", from.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue(
+            "@To", to.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        return string.Join(',', parameterNames);
+    }
 
-        return Encoding.UTF8.GetBytes(sb.ToString());
+    private static string[] ValidateExportRequest(
+        IReadOnlyCollection<string> tagIds,
+        DateTimeOffset from,
+        DateTimeOffset to)
+    {
+        ArgumentNullException.ThrowIfNull(tagIds);
+        var normalizedTags = tagIds
+            .Where(tag => !string.IsNullOrWhiteSpace(tag))
+            .Select(tag => tag.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        if (normalizedTags.Length == 0 || normalizedTags.Length > MaxExportTags)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(tagIds), $"Historian exports require 1 to {MaxExportTags} distinct tags.");
+        }
+        if (normalizedTags.Any(tag => tag.Length > MaxExportTagIdLength))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(tagIds), $"Tag identifiers may not exceed {MaxExportTagIdLength} characters.");
+        }
+        if (from >= to || to - from > MaxExportWindow)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(from), $"Historian export windows must be positive and at most {MaxExportWindow.TotalDays:0} days.");
+        }
+
+        return normalizedTags;
     }
 
     private static string EscapeCsvField(string value)

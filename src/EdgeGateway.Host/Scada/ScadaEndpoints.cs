@@ -423,13 +423,15 @@ public static class ScadaEndpoints
         => Results.Ok(await repo.GetSummaryAsync(ct));
 
     private static async Task<IResult> AcknowledgeAlarmEvent(
+        HttpContext context,
         IScadaAlarmRepository repo,
         AlarmEvaluatorService evaluator,
         long id,
         AckRequest? request,
         CancellationToken ct)
     {
-        var evt = await repo.AcknowledgeAsync(id, request?.AcknowledgedBy, ct);
+        _ = request; // Body actor is retained only for wire compatibility; never trusted.
+        var evt = await repo.AcknowledgeAsync(id, JwtIdentity.ResolveUser(context.User), ct);
         if (evt is null)
         {
             return Results.NotFound();
@@ -441,12 +443,14 @@ public static class ScadaEndpoints
     }
 
     private static async Task<IResult> AcknowledgeAllAlarmEvents(
+        HttpContext context,
         IScadaAlarmRepository repo,
         AlarmEvaluatorService evaluator,
         AckRequest? request,
         CancellationToken ct)
     {
-        var count = await repo.AcknowledgeAllAsync(request?.AcknowledgedBy, ct);
+        _ = request;
+        var count = await repo.AcknowledgeAllAsync(JwtIdentity.ResolveUser(context.User), ct);
 
         foreach (var evt in await repo.GetActiveEventsAsync(ct))
         {
@@ -464,6 +468,7 @@ public static class ScadaEndpoints
     /// Gövde: { "durationMinutes": 60, "reason": "Bakım çalışması" }
     /// </summary>
     private static async Task<IResult> ShelveEvent(
+        HttpContext context,
         IScadaAlarmRepository repo,
         AlarmEvaluatorService evaluator,
         long id,
@@ -473,7 +478,8 @@ public static class ScadaEndpoints
         var duration = Math.Clamp(request.DurationMinutes, 1, 1440); // 1dk - 24sa
         var until = DateTimeOffset.UtcNow.AddMinutes(duration);
 
-        var ok = await repo.ShelveAsync(id, until, request.UserId, request.Reason, ct);
+        var actor = JwtIdentity.ResolveUser(context.User);
+        var ok = await repo.ShelveAsync(id, until, actor, request.Reason, ct);
         if (!ok)
         {
             return Results.NotFound(new ErrorResponse { Error = "Alarm olayı bulunamadı." });
@@ -520,6 +526,7 @@ public static class ScadaEndpoints
     /// Gövde: { "durationMinutes": 120, "reason": "Planlı bakım" }
     /// </summary>
     private static async Task<IResult> SuppressRule(
+        HttpContext context,
         IScadaAlarmRepository repo,
         AlarmEvaluatorService evaluator,
         string id,
@@ -529,7 +536,8 @@ public static class ScadaEndpoints
         var duration = Math.Clamp(request.DurationMinutes, 1, 10080); // 1dk - 7 gün
         var until = DateTimeOffset.UtcNow.AddMinutes(duration);
 
-        var ok = await repo.SuppressRuleAsync(id, until, request.Reason, ct);
+        var actor = JwtIdentity.ResolveUser(context.User);
+        var ok = await repo.SuppressRuleAsync(id, until, actor, request.Reason, ct);
         if (!ok)
         {
             return Results.NotFound(new ErrorResponse { Error = "Alarm kuralı bulunamadı." });
@@ -538,7 +546,7 @@ public static class ScadaEndpoints
         // Değerlendirici önbelleğini tazele — bastırma anında etkili olsun.
         await evaluator.ReloadRulesAsync(ct);
 
-        return Results.Ok(new { ruleId = id, suppressUntil = until });
+        return Results.Ok(new { ruleId = id, suppressUntil = until, suppressedBy = actor });
     }
 
     /// <summary>
@@ -860,7 +868,10 @@ public sealed class ShelveRequest
     /// <summary>Raf süresi (dakika). 1-1440 arası (1dk - 24sa).</summary>
     public int DurationMinutes { get; set; } = 60;
 
-    /// <summary>Raf kaldıran kullanıcı (denetim izi için).</summary>
+    /// <summary>
+    /// Geriye dönük kablo uyumluluğu için kabul edilir fakat güvenilmez ve
+    /// kullanılmaz; aktör doğrulanmış JWT principal'ından alınır.
+    /// </summary>
     public string? UserId { get; set; }
 
     /// <summary>Raf kaldırma nedeni (opsiyonel).</summary>
