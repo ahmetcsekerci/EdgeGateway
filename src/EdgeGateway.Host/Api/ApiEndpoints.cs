@@ -554,6 +554,8 @@ public static class ApiEndpoints
         IDiskMonitor diskMonitor,
         ProtocolAdapterRegistry registry,
         RuntimeConfig config,
+        SystemDiagnosticsSampler diagnostics,
+        HubConnectionCounter connections,
         CancellationToken ct)
     {
         var status = await monitoring.GetGatewayStatusAsync(ct);
@@ -566,6 +568,15 @@ public static class ApiEndpoints
 
         status.Uptime = GatewayRuntime.Uptime.ToString(@"dd\.hh\:mm\:ss");
         status.IngestRate = worker.IngestRatePerSecond;
+
+        // Süreç sağlığı (CPU/RAM/thread + canlı istemci sayısı).
+        var diag = diagnostics.Sample();
+        status.CpuUsagePercent = diag.CpuUsagePercent;
+        status.WorkingSetBytes = diag.WorkingSetBytes;
+        status.ManagedMemoryBytes = diag.ManagedMemoryBytes;
+        status.ThreadCount = diag.ThreadCount;
+        status.Gen2Collections = diag.Gen2Collections;
+        status.ActiveConnections = connections.Current;
 
         // Canlı adaptör sağlığı — yönetim panosundaki "Adapter Health" tablosu.
         status.AdapterHealths = registry.GetAll()

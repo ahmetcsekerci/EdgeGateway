@@ -22,6 +22,8 @@ import {
   Cpu,
   Check,
   ChevronRight,
+  MemoryStick,
+  Users,
 } from "lucide-react";
 import { getGatewayStatus } from "@/api/client";
 import type { GatewayStatus } from "@/api/types";
@@ -184,6 +186,9 @@ export default function Dashboard() {
         <AlarmConsole alarms={alarms} onAck={loadAlarms} />
         <WorkOrderPanel orders={orders} />
       </div>
+
+      {/* Row 4 — process health / system diagnostics */}
+      <SystemDiagnosticsCard status={status} />
 
       {/* Footer — gateway health strip */}
       <HealthFooter status={status} />
@@ -764,5 +769,137 @@ function FooterStat({
       <span className="text-gray-500">{label}</span>
       <span className="text-gray-100 font-medium tabular-nums">{value}</span>
     </span>
+  );
+}
+
+// ─────────────────────────────── Row 4: System diagnostics (process health)
+
+function formatBytes(bytes: number | undefined | null): string {
+  if (bytes == null || bytes <= 0) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = bytes;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+/** CPU/RAM için renk eşiği: düşük yeşil, orta amber, yüksek kırmızı. */
+function loadColor(pct: number): string {
+  if (pct >= 85) return "bg-red-500";
+  if (pct >= 60) return "bg-amber-500";
+  return "bg-green-500";
+}
+
+function SystemDiagnosticsCard({ status }: { status: GatewayStatus | null }) {
+  const cpu = status?.cpuUsagePercent ?? null;
+  const disk = status?.diskUsagePercent ?? null;
+
+  return (
+    <div className="bg-gray-900 border border-gray-800 rounded-lg p-4">
+      <div className="flex items-center gap-1.5 mb-3">
+        <Cpu size={14} className="text-industrial-300" />
+        <h3 className="text-xs uppercase tracking-wider text-gray-400 font-medium">
+          System Diagnostics
+        </h3>
+        <span className="text-[10px] text-gray-600 ml-1">process health · 3s</span>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4">
+        <DiagMeter
+          icon={<Cpu size={14} />}
+          label="CPU"
+          value={cpu != null ? `${cpu.toFixed(1)}%` : "—"}
+          pct={cpu}
+        />
+        <DiagStat
+          icon={<MemoryStick size={14} />}
+          label="RAM (RSS)"
+          value={formatBytes(status?.workingSetBytes)}
+          sub={`heap ${formatBytes(status?.managedMemoryBytes)}`}
+        />
+        <DiagMeter
+          icon={<HardDrive size={14} />}
+          label="Disk"
+          value={disk != null ? `${disk.toFixed(0)}%` : "—"}
+          pct={disk}
+        />
+        <DiagStat
+          icon={<Users size={14} />}
+          label="Live clients"
+          value={status ? String(status.activeConnections) : "—"}
+          sub="SignalR"
+        />
+        <DiagStat
+          icon={<Activity size={14} />}
+          label="Threads"
+          value={status ? String(status.threadCount) : "—"}
+          sub={`GC2 ×${status?.gen2Collections ?? 0}`}
+        />
+        <DiagStat
+          icon={<Clock size={14} />}
+          label="Uptime"
+          value={formatUptime(status?.uptime)}
+          sub={`${status ? status.ingestRate : "—"}/s ingest`}
+        />
+      </div>
+    </div>
+  );
+}
+
+function DiagMeter({
+  icon,
+  label,
+  value,
+  pct,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  pct: number | null;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-1.5 text-gray-500 text-xs">
+        <span className="text-gray-600">{icon}</span>
+        {label}
+      </div>
+      <div className="text-lg font-semibold text-gray-100 tabular-nums leading-none">
+        {value}
+      </div>
+      <div className="h-1.5 rounded-full bg-gray-800 overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all ${loadColor(pct ?? 0)}`}
+          style={{ width: `${Math.min(100, Math.max(0, pct ?? 0))}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function DiagStat({
+  icon,
+  label,
+  value,
+  sub,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  sub?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-1.5 text-gray-500 text-xs">
+        <span className="text-gray-600">{icon}</span>
+        {label}
+      </div>
+      <div className="text-lg font-semibold text-gray-100 tabular-nums leading-none">
+        {value}
+      </div>
+      {sub && <div className="text-[11px] text-gray-600 tabular-nums">{sub}</div>}
+    </div>
   );
 }

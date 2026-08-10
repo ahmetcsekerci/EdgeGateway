@@ -143,6 +143,12 @@ try
             options.PayloadSerializerOptions.TypeInfoResolverChain.Insert(0, EdgeJsonContext.Default);
         });
 
+    // --- Süreç sağlığı (System Diagnostics) ---
+    // Singleton: CPU örnekleyici ardışık çağrılar arasında son örneği saklar;
+    // bağlantı sayacı EdgeHub tarafından güncellenir. İkisi de /monitoring/status'ı besler.
+    builder.Services.AddSingleton<SystemDiagnosticsSampler>();
+    builder.Services.AddSingleton<HubConnectionCounter>();
+
     // --- Çalışma zamanı yapılandırması (UI üzerinden güncellenebilir, /data/config.json) ---
     var runtimeConfig = RuntimeConfigStore.Load();
 

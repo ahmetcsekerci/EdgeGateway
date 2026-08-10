@@ -110,6 +110,19 @@ export interface GatewayStatus {
   uptime: string;
   /** Saniyede işlenen değer sayısı. */
   ingestRate: number;
+  // --- Süreç sağlığı (System Diagnostics) ---
+  /** Barındıran sürecin CPU kullanımı (%), tüm çekirdeklere göre normalize. */
+  cpuUsagePercent: number;
+  /** Süreç çalışma kümesi (fiziksel RAM), bayt. */
+  workingSetBytes: number;
+  /** .NET yönetilen yığın boyutu, bayt. */
+  managedMemoryBytes: number;
+  /** Aktif iş parçacığı sayısı. */
+  threadCount: number;
+  /** Süreç başından beri 2. nesil GC sayısı. */
+  gen2Collections: number;
+  /** Şu anda bağlı canlı SignalR istemcisi sayısı. */
+  activeConnections: number;
   adapterHealths: AdapterStatus[];
 }
 

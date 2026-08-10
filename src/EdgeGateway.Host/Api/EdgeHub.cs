@@ -8,6 +8,27 @@ namespace EdgeGateway.Host.Api;
 /// </summary>
 public sealed class EdgeHub : Hub
 {
+    private readonly HubConnectionCounter _connections;
+
+    public EdgeHub(HubConnectionCounter connections)
+    {
+        _connections = connections;
+    }
+
+    /// <summary>Yeni istemci bağlandığında canlı bağlantı sayacını artırır.</summary>
+    public override Task OnConnectedAsync()
+    {
+        _connections.Increment();
+        return base.OnConnectedAsync();
+    }
+
+    /// <summary>İstemci koptuğunda canlı bağlantı sayacını azaltır.</summary>
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        _connections.Decrement();
+        return base.OnDisconnectedAsync(exception);
+    }
+
     /// <summary>İstemcinin belirli bir etiket grubuna abone olmasını sağlar.</summary>
     public async Task SubscribeToGroup(string groupName)
     {
