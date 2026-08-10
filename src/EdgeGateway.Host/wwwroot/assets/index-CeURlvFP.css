@@ -1799,6 +1799,10 @@ video {
   --tw-bg-opacity: 1;
   background-color: rgb(217 119 6 / var(--tw-bg-opacity, 1));
 }
+.bg-amber-700 {
+  --tw-bg-opacity: 1;
+  background-color: rgb(180 83 9 / var(--tw-bg-opacity, 1));
+}
 .bg-amber-900\/20 {
   background-color: rgb(120 53 15 / 0.2);
 }
@@ -3050,6 +3054,13 @@ video {
   --tw-bg-opacity: 1;
   background-color: rgb(245 158 11 / var(--tw-bg-opacity, 1));
 }
+.hover\:bg-amber-600:hover {
+  --tw-bg-opacity: 1;
+  background-color: rgb(217 119 6 / var(--tw-bg-opacity, 1));
+}
+.hover\:bg-amber-900\/40:hover {
+  background-color: rgb(120 53 15 / 0.4);
+}
 .hover\:bg-black\/30:hover {
   background-color: rgb(0 0 0 / 0.3);
 }
@@ -3156,6 +3167,10 @@ video {
 .hover\:to-violet-500:hover {
   --tw-gradient-to: #8b5cf6 var(--tw-gradient-to-position);
 }
+.hover\:text-amber-400:hover {
+  --tw-text-opacity: 1;
+  color: rgb(251 191 36 / var(--tw-text-opacity, 1));
+}
 .hover\:text-blue-600:hover {
   --tw-text-opacity: 1;
   color: rgb(37 99 235 / var(--tw-text-opacity, 1));
@@ -3210,6 +3225,10 @@ video {
 }
 .hover\:underline:hover {
   text-decoration-line: underline;
+}
+.focus\:border-amber-600:focus {
+  --tw-border-opacity: 1;
+  border-color: rgb(217 119 6 / var(--tw-border-opacity, 1));
 }
 .focus\:border-blue-500:focus {
   --tw-border-opacity: 1;

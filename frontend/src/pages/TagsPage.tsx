@@ -23,7 +23,9 @@ import {
   ChevronRight,
   Loader2,
   X,
+  Zap,
 } from "lucide-react";
+import { writeTag } from "@/api/scada";
 // NOT: 'xlsx' (~900 KB) yalnızca içe/dışa aktarım anında dinamik olarak
 // yüklenir (await import) — ana paket boyutundan çıkarılır (code splitting).
 import DiscoveryModal from "@/components/DiscoveryModal";
@@ -136,6 +138,43 @@ export default function TagsPage() {
 
   // Delete confirm
   const [deleteTarget, setDeleteTarget] = useState<TagDefinition | null>(null);
+
+  // Değer zorlama (force/simulate) — yazılabilir etikete manuel kontrol değeri
+  const [forceTarget, setForceTarget] = useState<TagDefinition | null>(null);
+  const [forceValue, setForceValue] = useState("");
+  const [forcing, setForcing] = useState(false);
+  const [forceMsg, setForceMsg] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  );
+
+  const openForce = (t: TagDefinition) => {
+    setForceTarget(t);
+    setForceValue("");
+    setForceMsg(null);
+  };
+
+  const submitForce = async () => {
+    if (!forceTarget || forceTarget.id == null) return;
+    const num = Number(forceValue);
+    if (forceValue.trim() === "" || Number.isNaN(num)) {
+      setForceMsg({ ok: false, text: "Geçerli bir sayısal değer girin." });
+      return;
+    }
+    setForcing(true);
+    setForceMsg(null);
+    try {
+      // writeTag sunucu tarafı SBO akışını yürütür: /select (arm) → /write (operate).
+      await writeTag(forceTarget.id, num);
+      setForceMsg({ ok: true, text: `Değer yazıldı: ${num}` });
+    } catch (e) {
+      setForceMsg({
+        ok: false,
+        text: e instanceof Error ? e.message : "Yazma başarısız.",
+      });
+    } finally {
+      setForcing(false);
+    }
+  };
 
   // Discovery modal
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
@@ -721,6 +760,15 @@ export default function TagsPage() {
                         >
                           <Edit size={14} />
                         </button>
+                        {!t.isCalculated && t.writable && t.id != null && (
+                          <button
+                            onClick={() => openForce(t)}
+                            className="p-1 rounded hover:bg-amber-900/40 text-gray-400 hover:text-amber-400"
+                            title="Değer zorla / kontrol komutu gönder"
+                          >
+                            <Zap size={14} />
+                          </button>
+                        )}
                         <button
                           onClick={() => setDeleteTarget(t)}
                           className="p-1 rounded hover:bg-red-900/40 text-gray-400 hover:text-red-400"
@@ -978,6 +1026,64 @@ export default function TagsPage() {
                 className="px-4 py-1.5 rounded text-xs bg-red-700 text-white hover:bg-red-600"
               >
                 Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ----------- Değer Zorlama (Force / Simulate) ----------- */}
+      {forceTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-sm mx-4 p-6">
+            <div className="flex items-center gap-2 mb-3">
+              <Zap size={20} className="text-amber-400" />
+              <h3 className="text-gray-100 text-sm font-semibold">
+                Değer Zorla / Kontrol Komutu
+              </h3>
+            </div>
+            <p className="text-gray-500 text-xs font-mono break-all mb-1">
+              {forceTarget.tagId}
+            </p>
+            <p className="text-gray-500 text-[11px] mb-4">
+              Bu değer sunucu tarafı Select-Before-Operate ile yazılır ve denetim
+              günlüğüne kaydedilir{forceTarget.unit ? ` · ${forceTarget.unit}` : ""}.
+            </p>
+            <input
+              type="number"
+              step="any"
+              autoFocus
+              value={forceValue}
+              onChange={(e) => setForceValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !forcing) submitForce();
+              }}
+              placeholder="Yazılacak sayısal değer"
+              className="w-full px-3 py-2 rounded bg-gray-950 border border-gray-700 text-gray-100 text-sm font-mono focus:outline-none focus:border-amber-600"
+            />
+            {forceMsg && (
+              <p
+                className={`mt-3 text-xs ${
+                  forceMsg.ok ? "text-emerald-400" : "text-red-400"
+                }`}
+              >
+                {forceMsg.text}
+              </p>
+            )}
+            <div className="flex justify-end gap-3 mt-5">
+              <button
+                onClick={() => setForceTarget(null)}
+                className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700"
+              >
+                {forceMsg?.ok ? "Kapat" : "İptal"}
+              </button>
+              <button
+                onClick={submitForce}
+                disabled={forcing}
+                className="px-4 py-1.5 rounded text-xs bg-amber-700 text-white hover:bg-amber-600 disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {forcing && <Loader2 size={12} className="animate-spin" />}
+                Yaz
               </button>
             </div>
           </div>

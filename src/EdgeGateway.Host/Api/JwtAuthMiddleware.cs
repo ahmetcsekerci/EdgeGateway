@@ -88,10 +88,12 @@ public sealed class JwtAuthMiddleware
 
         if (resource.Equals("tags", StringComparison.OrdinalIgnoreCase))
         {
-            // --- Denetimli kontrol yazma: POST /api/tags/{id:long}/write → Operator ---
+            // --- Denetimli kontrol: POST /api/tags/{id:long}/{write|select} → Operator ---
+            // (SBO iki adımı da aynı yetki düzeyini gerektirir.)
             if (HttpMethods.IsPost(method)
                 && segments.Length == 4
-                && segments[3].Equals("write", StringComparison.OrdinalIgnoreCase)
+                && (segments[3].Equals("write", StringComparison.OrdinalIgnoreCase)
+                    || segments[3].Equals("select", StringComparison.OrdinalIgnoreCase))
                 && long.TryParse(segments[2], out _))
             {
                 return RbacRoleLevel.Operator;

@@ -136,10 +136,14 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(EdgeGateway.Host.Scada.SmtpSendResult))]
 [JsonSerializable(typeof(EdgeGateway.Host.Scada.TrendSeries))]
 [JsonSerializable(typeof(EdgeGateway.Host.Scada.TrendResponse))]
+[JsonSerializable(typeof(EdgeGateway.Host.Scada.AggregateBucket))]
+[JsonSerializable(typeof(EdgeGateway.Host.Scada.AggregateSeries))]
+[JsonSerializable(typeof(EdgeGateway.Host.Scada.AggregateResponse))]
 
 // --- Kontrol / hesaplanan etiket / kiosk ---
 [JsonSerializable(typeof(TagWriteRequest))]
 [JsonSerializable(typeof(TagWriteResult))]
+[JsonSerializable(typeof(SboSelectResponse))]
 [JsonSerializable(typeof(TagWriteLog))]
 [JsonSerializable(typeof(List<TagWriteLog>))]
 [JsonSerializable(typeof(TagWriteNotification))]

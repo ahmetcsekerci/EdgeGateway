@@ -292,6 +292,7 @@ try
 
     // --- Etiket yazma (supervisory control) + denetim izi ---
     builder.Services.AddSingleton<TagWriteService>();
+    builder.Services.AddSingleton<SboTokenStore>();
 
     // --- Kiosk / çalışma zamanı gösterim profilleri ---
     builder.Services.AddSingleton<KioskConfigRepository>();

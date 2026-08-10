@@ -149,6 +149,91 @@ public sealed class HistoryQueryService
         if (needsQuoting) return $"\"{value.Replace("\"", "\"\"")}\"";
         return value;
     }
+
+    /// <summary>
+    /// Zaman-kovalı (time-bucket) toplama: verilen aralığı <paramref name="bucketSeconds"/>
+    /// saniyelik kovalara böler ve her kova için sayım/min/max/ortalama döndürür. Uzun
+    /// aralıkların (gün/hafta) ham noktaya boğulmadan özetlenmesini sağlar.
+    ///
+    /// Zaman damgası ISO-8601 metin olarak saklanır ("O"); SQLite <c>strftime</c> ile
+    /// güvenilir ayrıştırma için ilk 19 karakter (saniye çözünürlüğü, UTC) kullanılır.
+    /// </summary>
+    public async Task<AggregateResponse> AggregateAsync(
+        IReadOnlyList<string> tagIds,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        int bucketSeconds,
+        CancellationToken ct = default)
+    {
+        var bucket = Math.Max(1, bucketSeconds);
+        var response = new AggregateResponse { From = from, To = to, BucketSeconds = bucket };
+
+        using var conn = _db.CreateConnection();
+        conn.Open();
+
+        foreach (var tagId in tagIds.Distinct(StringComparer.Ordinal))
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT (CAST(strftime('%s', substr(Timestamp, 1, 19)) AS INTEGER) / @Bucket) * @Bucket AS bkt,
+                       COUNT(*) AS cnt, MIN(Value) AS mn, MAX(Value) AS mx, AVG(Value) AS av
+                FROM SensorData
+                WHERE TagId = @TagId AND Timestamp >= @From AND Timestamp <= @To
+                GROUP BY bkt
+                ORDER BY bkt ASC
+                """;
+            cmd.Parameters.AddWithValue("@Bucket", bucket);
+            cmd.Parameters.AddWithValue("@TagId", tagId);
+            cmd.Parameters.AddWithValue("@From", from.ToString("O", CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("@To", to.ToString("O", CultureInfo.InvariantCulture));
+
+            var series = new AggregateSeries { TagId = tagId };
+            using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                if (reader.IsDBNull(0)) continue;
+                series.Buckets.Add(new AggregateBucket
+                {
+                    BucketStart = DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(0)),
+                    Count = reader.GetInt64(1),
+                    Min = reader.GetDouble(2),
+                    Max = reader.GetDouble(3),
+                    Avg = reader.GetDouble(4),
+                });
+            }
+            response.Series.Add(series);
+        }
+
+        _logger.LogInformation(
+            "Aggregate: {Tags} etiket, kova={Bucket}sn, {From}..{To}", tagIds.Count, bucket, from, to);
+        return response;
+    }
+}
+
+/// <summary>Bir zaman kovasının özeti.</summary>
+public sealed class AggregateBucket
+{
+    public DateTimeOffset BucketStart { get; set; }
+    public long Count { get; set; }
+    public double Min { get; set; }
+    public double Max { get; set; }
+    public double Avg { get; set; }
+}
+
+/// <summary>Tek etiketin kovalanmış (aggregated) serisi.</summary>
+public sealed class AggregateSeries
+{
+    public string TagId { get; set; } = string.Empty;
+    public List<AggregateBucket> Buckets { get; set; } = new();
+}
+
+/// <summary>Çok etiketli zaman-kovalı toplama yanıtı.</summary>
+public sealed class AggregateResponse
+{
+    public DateTimeOffset From { get; set; }
+    public DateTimeOffset To { get; set; }
+    public int BucketSeconds { get; set; }
+    public List<AggregateSeries> Series { get; set; } = new();
 }
 
 /// <summary>Tek bir etiketin trend serisi ve özet istatistikleri.</summary>
