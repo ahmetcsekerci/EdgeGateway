@@ -60,8 +60,10 @@ export interface AdapterInstanceStatus {
 
 export const ADAPTER_PROTOCOLS = [
   { value: "ModbusTcp", label: "Modbus TCP Device" },
+  { value: "ModbusRtu", label: "Modbus RTU (Serial / RS-485)" },
   { value: "OpcUa", label: "OPC UA PLC" },
   { value: "Mqtt", label: "MQTT Broker" },
+  { value: "SparkplugB", label: "MQTT Sparkplug B" },
 ] as const;
 
 /** POST /api/adapters/discover-devices request. */
