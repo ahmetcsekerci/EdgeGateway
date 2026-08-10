@@ -8,6 +8,9 @@ export type WidgetType =
   | "tank"
   | "pump"
   | "valve"
+  | "pipe"
+  | "motor"
+  | "conveyor"
   | "gauge"
   | "indicator"
   | "toggle"
@@ -196,6 +199,13 @@ export function createWidget(type: WidgetType, x: number, y: number, z: number):
       return { ...base, w: 130, h: 130, title: "Pump", binding: { ...base.binding, booleanAnimate: true } };
     case "valve":
       return { ...base, w: 130, h: 110, title: "Valve" };
+    case "pipe":
+      return { ...base, w: 220, h: 56, title: "Pipe", color: "#22d3ee" };
+    case "motor":
+      return { ...base, w: 130, h: 130, title: "Motor", color: "#22c55e",
+               binding: { ...base.binding, booleanAnimate: true } };
+    case "conveyor":
+      return { ...base, w: 220, h: 90, title: "Conveyor", color: "#22d3ee" };
     case "gauge":
     case "dial":
       return { ...base, w: 180, h: 160, title: "Gauge" };

@@ -206,35 +206,33 @@ export function ValveWidget({ widget }: WidgetProps) {
         <svg viewBox="0 0 100 70" className="h-full w-auto">
           {/* boru */}
           <rect x="0" y="30" width="100" height="10" fill="#334155" />
-          {/* gövde: iki üçgen (kelebek vana sembolü) */}
-          <polygon
-            points="30,20 30,50 50,35"
-            fill={state.color}
-            stroke="#0f172a"
-            strokeWidth="1.5"
-            style={{ transition: "fill 300ms" }}
-          />
-          <polygon
-            points="70,20 70,50 50,35"
-            fill={state.color}
-            stroke="#0f172a"
-            strokeWidth="1.5"
-            style={{ transition: "fill 300ms" }}
-          />
+          {/* vana gövdesi (yuva) */}
+          <circle cx="50" cy="35" r="17" fill="#0f172a" stroke="#475569" strokeWidth="1.5" />
+          {/* disk — GEOMETRİK aç/kapa: kapalı=dikey (akışı keser), açık=yatay
+              (akışla hizalı). 90° dönüş yumuşak geçişle animasyonlanır. */}
+          <g
+            style={{
+              transform: `rotate(${isOpen ? 90 : 0}deg)`,
+              transformOrigin: "50px 35px",
+              transition: "transform 500ms ease",
+            }}
+          >
+            <ellipse
+              cx="50" cy="35" rx="4.5" ry="15"
+              fill={state.color} stroke="#0f172a" strokeWidth="1"
+              style={{ transition: "fill 300ms" }}
+            />
+          </g>
           {/* aktüatör */}
-          <rect x="44" y="4" width="12" height="14" rx="2" fill="#475569" />
-          <line
-            x1="50" y1="18" x2="50" y2="30"
-            stroke={state.color} strokeWidth="3"
-            style={{ transition: "stroke 300ms" }}
-          />
-          {/* akış göstergesi */}
+          <rect x="44" y="2" width="12" height="12" rx="2" fill="#475569" />
+          <line x1="50" y1="14" x2="50" y2="18" stroke="#64748b" strokeWidth="3" />
+          {/* akış göstergesi (yalnızca açıkken) */}
           {isOpen && (
             <g opacity="0.85">
-              <polygon points="6,35 14,31 14,39" fill="#22d3ee">
+              <polygon points="8,35 16,31 16,39" fill="#22d3ee">
                 <animate attributeName="opacity" values="0.2;1;0.2" dur="1.2s" repeatCount="indefinite" />
               </polygon>
-              <polygon points="86,35 94,31 94,39" fill="#22d3ee">
+              <polygon points="84,35 92,31 92,39" fill="#22d3ee">
                 <animate attributeName="opacity" values="0.2;1;0.2" dur="1.2s" begin="0.4s" repeatCount="indefinite" />
               </polygon>
             </g>
@@ -248,6 +246,122 @@ export function ValveWidget({ widget }: WidgetProps) {
             {state.label}
           </span>
         </div>
+      </div>
+    </Frame>
+  );
+}
+
+// ------------------------------------------------------------------ Pipe
+
+/**
+ * Boru / akış bağlayıcısı — bağlı etiket sıfırdan farklıysa akış (kayan kesikli
+ * çizgi) canlanır; işaret (negatif) akış yönünü ters çevirir. Sıfır = durgun/gri.
+ */
+export function PipeWidget({ widget }: WidgetProps) {
+  const { value, stale } = useWidgetValue(widget);
+  const v = value ?? 0;
+  const flowing = Math.abs(v) > 1e-6;
+  const reverse = v < 0;
+  const color = flowing ? widget.color ?? "#22d3ee" : "#475569";
+
+  return (
+    <Frame title={widget.title} stale={stale}>
+      <div className="w-full h-full flex items-center justify-center">
+        <svg viewBox="0 0 160 40" className="w-full h-auto" preserveAspectRatio="none">
+          <rect x="0" y="12" width="160" height="16" rx="8" fill="#1e293b" stroke="#334155" strokeWidth="1.5" />
+          {flowing && (
+            <line
+              x1="6" y1="20" x2="154" y2="20"
+              stroke={color} strokeWidth="6" strokeLinecap="round"
+              strokeDasharray="12 10" opacity="0.9"
+            >
+              <animate
+                attributeName="stroke-dashoffset"
+                from="0" to={reverse ? "22" : "-22"}
+                dur="0.8s" repeatCount="indefinite"
+              />
+            </line>
+          )}
+          <polygon
+            points={reverse ? "12,20 26,12 26,28" : "148,20 134,12 134,28"}
+            fill={color}
+            style={{ transition: "fill 300ms" }}
+          />
+        </svg>
+      </div>
+    </Frame>
+  );
+}
+
+// ------------------------------------------------------------------ Motor
+
+/** Elektrik motoru — çalışırken (değer ≠ 0) rotor döner; durunca gri. */
+export function MotorWidget({ widget }: WidgetProps) {
+  const { value, stale } = useWidgetValue(widget);
+  const running = (value ?? 0) !== 0;
+  const animate = widget.binding?.booleanAnimate !== false && running;
+  const color = running ? widget.color ?? "#22c55e" : "#64748b";
+
+  return (
+    <Frame title={widget.title} stale={stale}>
+      <div className="relative w-full h-full flex items-center justify-center">
+        <svg viewBox="0 0 100 90" className="h-full w-auto">
+          {/* gövde + terminal kutusu + şaft */}
+          <rect x="16" y="24" width="54" height="46" rx="4" fill="#1e293b" stroke={color} strokeWidth="2" style={{ transition: "stroke 300ms" }} />
+          <rect x="34" y="15" width="20" height="10" rx="2" fill="#334155" />
+          <rect x="70" y="42" width="16" height="8" fill="#475569" />
+          {/* rotor — çalışırken döner */}
+          <g style={animate ? { transformOrigin: "43px 47px", animation: "edge-spin 0.9s linear infinite" } : undefined}>
+            <circle cx="43" cy="47" r="13" fill="none" stroke={color} strokeWidth="2.5" style={{ transition: "stroke 300ms" }} />
+            <line x1="43" y1="34" x2="43" y2="60" stroke={color} strokeWidth="2.5" />
+            <line x1="30" y1="47" x2="56" y2="47" stroke={color} strokeWidth="2.5" />
+          </g>
+        </svg>
+        <div className="absolute bottom-0 inset-x-0 text-center">
+          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded text-slate-900" style={{ background: color }}>
+            {running ? "RUNNING" : "STOPPED"}
+          </span>
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+// ---------------------------------------------------------------- Conveyor
+
+/** Konveyör bandı — çalışırken (değer ≠ 0) bant ve makaralar hareket eder. */
+export function ConveyorWidget({ widget }: WidgetProps) {
+  const { value, stale } = useWidgetValue(widget);
+  const running = (value ?? 0) !== 0;
+  const color = running ? widget.color ?? "#22d3ee" : "#475569";
+
+  return (
+    <Frame title={widget.title} stale={stale}>
+      <div className="w-full h-full flex items-center justify-center">
+        <svg viewBox="0 0 160 60" className="w-full h-auto" preserveAspectRatio="xMidYMid meet">
+          {/* bant yüzeyleri */}
+          <line x1="16" y1="18" x2="144" y2="18" stroke="#334155" strokeWidth="3" />
+          <line x1="16" y1="42" x2="144" y2="42" stroke="#334155" strokeWidth="3" />
+          {/* hareketli bant (kayan kesikli çizgi) */}
+          {running && (
+            <>
+              <line x1="16" y1="18" x2="144" y2="18" stroke={color} strokeWidth="4" strokeDasharray="14 10" strokeLinecap="round">
+                <animate attributeName="stroke-dashoffset" from="0" to="-24" dur="0.9s" repeatCount="indefinite" />
+              </line>
+              <line x1="16" y1="42" x2="144" y2="42" stroke={color} strokeWidth="4" strokeDasharray="14 10" strokeLinecap="round">
+                <animate attributeName="stroke-dashoffset" from="0" to="24" dur="0.9s" repeatCount="indefinite" />
+              </line>
+            </>
+          )}
+          {/* makaralar — çalışırken döner */}
+          {[16, 144].map((cx) => (
+            <g key={cx} style={running ? { transformOrigin: `${cx}px 30px`, animation: "edge-spin 1.4s linear infinite" } : undefined}>
+              <circle cx={cx} cy="30" r="12" fill="#1e293b" stroke={color} strokeWidth="2" style={{ transition: "stroke 300ms" }} />
+              <line x1={cx} y1="20" x2={cx} y2="40" stroke={color} strokeWidth="1.5" />
+              <line x1={cx - 10} y1="30" x2={cx + 10} y2="30" stroke={color} strokeWidth="1.5" />
+            </g>
+          ))}
+        </svg>
       </div>
     </Frame>
   );

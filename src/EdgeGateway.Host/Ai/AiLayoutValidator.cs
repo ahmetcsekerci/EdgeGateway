@@ -25,7 +25,8 @@ public static class AiLayoutValidator
     /// <summary>SCADA süreç ekranında izin verilen tipler.</summary>
     private static readonly HashSet<string> ScadaTypes = new(StringComparer.Ordinal)
     {
-        "tank", "pump", "valve", "gauge", "indicator", "multistate", "valueLabel",
+        "tank", "pump", "valve", "pipe", "motor", "conveyor",
+        "gauge", "indicator", "multistate", "valueLabel",
         "toggle", "setpoint", "commandToggle", "pushButton", "slider",
     };
 
