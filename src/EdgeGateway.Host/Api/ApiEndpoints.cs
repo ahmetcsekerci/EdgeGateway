@@ -36,6 +36,7 @@ public static class ApiEndpoints
         tags.MapPut("/{id:long}", UpdateTag);
         tags.MapDelete("/{id:long}", DeleteTag);
         tags.MapPost("/bulk-delete", BulkDeleteTags);
+        tags.MapPost("/bulk-update", BulkUpdateTags);
         tags.MapPost("/import", ImportTags);
         tags.MapGet("/export/excel", ExportTagsToExcel);
         tags.MapGet("/template/excel", GetExcelTemplate);
@@ -231,6 +232,48 @@ public static class ApiEndpoints
         await synchronizer.SynchronizeAsync(ct);
 
         return Results.Ok(new BulkDeleteResponse { Deleted = deleted, Requested = request.Ids.Count });
+    }
+
+    /// <summary>
+    /// POST /api/tags/bulk-update — { "ids": [...], "enabled": true, "adapterInstance": "..." }
+    /// Seçili etiketlere ortak alan değişikliği uygular (etkinleştir/pasifleştir ve/veya
+    /// adaptör/cihaz yeniden atama). Yalnızca gönderilen alanlar değişir. Adaptör
+    /// eşlemeleri tüm güncellemeler bittikten SONRA bir kez tazelenir. (Supervisor+)
+    /// </summary>
+    private static async Task<IResult> BulkUpdateTags(
+        ITagRepository repo,
+        AdapterTagSynchronizer synchronizer,
+        BulkUpdateTagsRequest request,
+        CancellationToken ct)
+    {
+        if (request.Ids is null || request.Ids.Count == 0)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "En az bir etiket kimliği gönderilmelidir." });
+        }
+        if (request.Enabled is null && string.IsNullOrWhiteSpace(request.AdapterInstance))
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = "Güncellenecek en az bir alan belirtilmelidir (enabled veya adapterInstance).",
+            });
+        }
+
+        var updated = 0;
+        foreach (var id in request.Ids.Distinct())
+        {
+            var tag = await repo.GetByIdAsync(id, ct);
+            if (tag is null) continue;
+
+            if (request.Enabled is { } en) tag.Enabled = en;
+            if (!string.IsNullOrWhiteSpace(request.AdapterInstance)) tag.AdapterInstance = request.AdapterInstance.Trim();
+            tag.UpdatedAt = DateTimeOffset.UtcNow;
+
+            if (await repo.UpdateAsync(tag, ct)) updated++;
+        }
+
+        // Etkin durum / adaptör değişimi bağlamayı etkiler → eşlemeleri tek seferde tazele.
+        await synchronizer.SynchronizeAsync(ct);
+        return Results.Ok(new BulkUpdateResponse { Updated = updated, Requested = request.Ids.Count });
     }
 
     private static async Task<IResult> ImportTags(ITagRepository repo, ImportTagsRequest request, CancellationToken ct)
@@ -990,6 +1033,28 @@ public sealed class ImportTagsRequest
 public sealed class BulkDeleteTagsRequest
 {
     public List<long> Ids { get; set; } = new();
+}
+
+/// <summary>
+/// Toplu etiket güncelleme isteği — seçili etiketlere ortak alan değişikliği.
+/// Yalnızca null olmayan alanlar uygulanır.
+/// </summary>
+public sealed class BulkUpdateTagsRequest
+{
+    public List<long> Ids { get; set; } = new();
+
+    /// <summary>Verilirse tüm seçili etiketlerin etkin durumu bu değere ayarlanır.</summary>
+    public bool? Enabled { get; set; }
+
+    /// <summary>Verilirse tüm seçili etiketler bu adaptör/cihaza yeniden atanır.</summary>
+    public string? AdapterInstance { get; set; }
+}
+
+/// <summary>Toplu güncelleme sonucu.</summary>
+public sealed class BulkUpdateResponse
+{
+    public int Updated { get; set; }
+    public int Requested { get; set; }
 }
 
 /// <summary>Toplu silme sonucu.</summary>

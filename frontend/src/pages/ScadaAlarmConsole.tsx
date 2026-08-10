@@ -19,6 +19,7 @@ import {
 import {
   acknowledgeAlarm,
   acknowledgeAllAlarms,
+  shelveAlarm,
   deleteAlarmRule,
   getActiveAlarms,
   getAlarmHistory,
@@ -135,6 +136,20 @@ export default function ScadaAlarmConsole() {
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Toplu onay başarısız");
+    }
+  };
+
+  // Alarmı süreli olarak rafa kaldır (time-bound suppression) — süre + neden istenir.
+  const shelve = async (id: number) => {
+    const minsStr = window.prompt("Shelve for how many minutes? (1–1440)", "30");
+    if (minsStr === null) return;
+    const mins = Math.max(1, Math.min(1440, Number(minsStr) || 30));
+    const reason = window.prompt("Reason (optional):", "Planned maintenance") ?? "";
+    try {
+      await shelveAlarm(id, mins, reason, "operator");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Rafa kaldırılamadı");
     }
   };
 
@@ -341,21 +356,32 @@ export default function ScadaAlarmConsole() {
                       {new Date(e.triggeredAt).toLocaleTimeString()}
                     </td>
                     <td className="px-3 py-2">
-                      {isAlarmUnacked(e.state) && canAck ? (
-                        <button
-                          onClick={() => ack(e.id)}
-                          className="rounded bg-emerald-600/20 px-2.5 py-1 text-xs font-medium text-emerald-400 hover:bg-emerald-600/30"
-                        >
-                          Ack
-                        </button>
-                      ) : (
-                        <span
-                          className="text-xs text-gray-600"
-                          title={e.acknowledgedBy ?? ""}
-                        >
-                          {isAlarmActive(e.state) ? "acked" : "closed"}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {isAlarmUnacked(e.state) && canAck ? (
+                          <button
+                            onClick={() => ack(e.id)}
+                            className="rounded bg-emerald-600/20 px-2.5 py-1 text-xs font-medium text-emerald-400 hover:bg-emerald-600/30"
+                          >
+                            Ack
+                          </button>
+                        ) : (
+                          <span
+                            className="text-xs text-gray-600"
+                            title={e.acknowledgedBy ?? ""}
+                          >
+                            {isAlarmActive(e.state) ? "acked" : "closed"}
+                          </span>
+                        )}
+                        {isAlarmActive(e.state) && canAck && (
+                          <button
+                            onClick={() => shelve(e.id)}
+                            title="Shelve — time-bound suppression"
+                            className="rounded bg-sky-600/20 px-2.5 py-1 text-xs font-medium text-sky-400 hover:bg-sky-600/30"
+                          >
+                            Shelve
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

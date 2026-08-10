@@ -179,6 +179,21 @@ export async function bulkDeleteTags(
   });
 }
 
+/**
+ * Seçili etiketlere ortak alan değişikliği uygular (POST /api/tags/bulk-update):
+ * etkinleştir/pasifleştir (enabled) ve/veya adaptör/cihaz yeniden atama.
+ * Yalnızca verilen alanlar gönderilir.
+ */
+export async function bulkUpdateTags(
+  ids: number[],
+  changes: { enabled?: boolean; adapterInstance?: string },
+): Promise<{ updated: number; requested: number }> {
+  return request<{ updated: number; requested: number }>("/tags/bulk-update", {
+    method: "POST",
+    body: JSON.stringify({ ids, ...changes }),
+  });
+}
+
 // =====================================================
 // Configuration
 // =====================================================

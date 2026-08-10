@@ -18,6 +18,15 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     private Task? _pollingTask;
     private int _isPolling;
 
+    // Yeniden bağlanma üstel geri çekilmesi (OpcUaAdapter ile eşdeğer):
+    // 1s → ×2 → 30s tavan. Başarılı okumada tekrar 1s'e sıfırlanır. Böylece
+    // erişilemeyen bir cihaz sürekli agresif yeniden bağlanma denemesiyle
+    // ağ geçidini ve ağı yormaz.
+    private const int ReconnectInitialDelayMs = 1000;
+    private const int ReconnectMaxDelayMs = 30_000;
+    private const double ReconnectBackoffMultiplier = 2.0;
+    private int _reconnectDelayMs = ReconnectInitialDelayMs;
+
     // Interlocked ile kullanilabilmesi icin property yerine field
     private long _successfulReadCount;
     private long _failedReadCount;
@@ -243,10 +252,15 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
                     Health = AdapterHealth.Faulted;
                 }
 
-                await Task.Delay(Math.Min(_pollIntervalMs, 2000), ct);
+                // Üstel geri çekilme: her ardışık başarısızlıkta bekleme süresi büyür.
+                await Task.Delay(_reconnectDelayMs, ct);
+                _reconnectDelayMs = (int)Math.Min(
+                    _reconnectDelayMs * ReconnectBackoffMultiplier, ReconnectMaxDelayMs);
                 continue;
             }
 
+            // Başarılı okuma → geri çekilme penceresini sıfırla.
+            _reconnectDelayMs = ReconnectInitialDelayMs;
             if (Health != AdapterHealth.Healthy)
                 Health = AdapterHealth.Healthy;
 

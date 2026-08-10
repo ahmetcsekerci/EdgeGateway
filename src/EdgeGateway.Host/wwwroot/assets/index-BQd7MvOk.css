@@ -1884,6 +1884,9 @@ video {
 .bg-emerald-600\/20 {
   background-color: rgb(5 150 105 / 0.2);
 }
+.bg-emerald-800\/70 {
+  background-color: rgb(6 95 70 / 0.7);
+}
 .bg-emerald-900\/30 {
   background-color: rgb(6 78 59 / 0.3);
 }
@@ -2064,6 +2067,9 @@ video {
 }
 .bg-sky-500\/15 {
   background-color: rgb(14 165 233 / 0.15);
+}
+.bg-sky-600\/20 {
+  background-color: rgb(2 132 199 / 0.2);
 }
 .bg-sky-900\/40 {
   background-color: rgb(12 74 110 / 0.4);
@@ -2568,6 +2574,10 @@ video {
   --tw-text-opacity: 1;
   color: rgb(34 211 238 / var(--tw-text-opacity, 1));
 }
+.text-emerald-100 {
+  --tw-text-opacity: 1;
+  color: rgb(209 250 229 / var(--tw-text-opacity, 1));
+}
 .text-emerald-200 {
   --tw-text-opacity: 1;
   color: rgb(167 243 208 / var(--tw-text-opacity, 1));
@@ -3051,6 +3061,10 @@ video {
 .hover\:bg-emerald-600\/30:hover {
   background-color: rgb(5 150 105 / 0.3);
 }
+.hover\:bg-emerald-700:hover {
+  --tw-bg-opacity: 1;
+  background-color: rgb(4 120 87 / var(--tw-bg-opacity, 1));
+}
 .hover\:bg-gray-700:hover {
   --tw-bg-opacity: 1;
   background-color: rgb(var(--gray-700) / var(--tw-bg-opacity, 1));
@@ -3094,6 +3108,9 @@ video {
 .hover\:bg-red-950:hover {
   --tw-bg-opacity: 1;
   background-color: rgb(69 10 10 / var(--tw-bg-opacity, 1));
+}
+.hover\:bg-sky-600\/30:hover {
+  background-color: rgb(2 132 199 / 0.3);
 }
 .hover\:bg-slate-700:hover {
   --tw-bg-opacity: 1;

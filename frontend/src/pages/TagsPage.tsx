@@ -6,6 +6,7 @@ import {
   updateTag,
   deleteTag,
   bulkDeleteTags,
+  bulkUpdateTags,
 } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
 import { listAdapters, type AdapterInstanceRecord } from "@/api/adapters";
@@ -109,6 +110,7 @@ export default function TagsPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const headerCbRef = useRef<HTMLInputElement>(null);
 
   // Modal state
@@ -282,6 +284,23 @@ export default function TagsPage() {
       setError(e instanceof Error ? e.message : "Bulk delete failed");
     } finally {
       setBulkDeleting(false);
+    }
+  };
+
+  // Seçili etiketlere ortak alan değişikliği (etkinleştir/pasifleştir, adaptör yeniden atama).
+  const runBulkUpdate = async (changes: { enabled?: boolean; adapterInstance?: string }) => {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setError(null);
+    try {
+      await bulkUpdateTags(ids, changes);
+      clearSelection();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Bulk update failed");
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -935,9 +954,46 @@ export default function TagsPage() {
           >
             Clear
           </button>
+
+          {/* Toplu düzenleme (Supervisor+): etkinleştir / pasifleştir / adaptör yeniden ata */}
+          <button
+            onClick={() => runBulkUpdate({ enabled: true })}
+            disabled={bulkBusy}
+            className="px-3 py-1.5 rounded text-xs bg-emerald-800/70 text-emerald-100 hover:bg-emerald-700 disabled:opacity-50"
+          >
+            Enable
+          </button>
+          <button
+            onClick={() => runBulkUpdate({ enabled: false })}
+            disabled={bulkBusy}
+            className="px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 disabled:opacity-50"
+          >
+            Disable
+          </button>
+          <select
+            disabled={bulkBusy}
+            value=""
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v) runBulkUpdate({ adapterInstance: v });
+            }}
+            title="Reassign selected tags to an adapter/device"
+            className="px-2 py-1.5 rounded text-xs bg-gray-800 border border-gray-700 text-gray-300 disabled:opacity-50"
+          >
+            <option value="">Reassign adapter…</option>
+            {adapters.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name || a.id}
+              </option>
+            ))}
+          </select>
+
+          {bulkBusy && <Loader2 size={14} className="animate-spin text-gray-400" />}
+
           <button
             onClick={() => setBulkDeleteOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-red-700 text-white hover:bg-red-600"
+            disabled={bulkBusy}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-red-700 text-white hover:bg-red-600 disabled:opacity-50"
           >
             <Trash2 size={14} /> Delete Selected ({selected.size})
           </button>

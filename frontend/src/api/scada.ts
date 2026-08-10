@@ -235,6 +235,18 @@ export const acknowledgeAllAlarms = (acknowledgedBy?: string) =>
     body: JSON.stringify({ acknowledgedBy }),
   });
 
+/** Bir alarm olayını süreli olarak rafa kaldırır (time-bound suppression). */
+export const shelveAlarm = (
+  id: number,
+  durationMinutes: number,
+  reason: string,
+  userId = "operator",
+) =>
+  req<{ id: number; shelvedUntil: string }>(`/alarm-events/${id}/shelve`, {
+    method: "POST",
+    body: JSON.stringify({ durationMinutes, reason, userId }),
+  });
+
 // ----------------------------------------------------- SMTP
 
 export const getSmtpSettings = () => req<SmtpSettingsDto>("/smtp");
