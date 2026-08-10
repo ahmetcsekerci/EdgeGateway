@@ -18,6 +18,7 @@ import {
   Eye,
   Upload,
   Download,
+  FolderTree,
   ChevronLeft,
   ChevronRight,
   Loader2,
@@ -27,6 +28,7 @@ import {
 // yüklenir (await import) — ana paket boyutundan çıkarılır (code splitting).
 import DiscoveryModal from "@/components/DiscoveryModal";
 import CalculatedTagModal from "@/components/CalculatedTagModal";
+import TagHierarchyTree, { matchesPrefix } from "@/components/TagHierarchyTree";
 import { Calculator } from "lucide-react";
 
 // --------- helpers ---------
@@ -99,6 +101,20 @@ export default function TagsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  // Hiyerarşi ağacı (Area→Equipment) görünürlüğü ve seçili yol öneki.
+  const TREE_KEY = "edgegateway_tags_tree";
+  const [showTree, setShowTree] = useState(
+    () => localStorage.getItem(TREE_KEY) === "1",
+  );
+  const [treePrefix, setTreePrefix] = useState<string[]>([]);
+  const toggleTree = () => {
+    setShowTree((v) => {
+      const nv = !v;
+      localStorage.setItem(TREE_KEY, nv ? "1" : "0");
+      if (!nv) setTreePrefix([]);
+      return nv;
+    });
+  };
   const [filterProtocol, setFilterProtocol] = useState("all");
   const [filterActive, setFilterActive] = useState<
     "all" | "active" | "inactive"
@@ -176,8 +192,11 @@ export default function TagsPage() {
         (t) => (t.protocol || "").toLowerCase() === filterProtocol,
       );
     }
+    if (treePrefix.length > 0) {
+      list = list.filter((t) => matchesPrefix(t.tagId, treePrefix));
+    }
     return list;
-  }, [tags, search, filterActive, filterProtocol, tab]);
+  }, [tags, search, filterActive, filterProtocol, tab, treePrefix]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -537,10 +556,31 @@ export default function TagsPage() {
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
+
+        <button
+          onClick={toggleTree}
+          title="Toggle Area/Equipment hierarchy tree"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs border ${
+            showTree
+              ? "bg-industrial-900/50 text-industrial-200 border-industrial-700"
+              : "bg-gray-800 text-gray-300 border-gray-700 hover:bg-gray-700"
+          }`}
+        >
+          <FolderTree size={14} /> Hierarchy
+        </button>
       </div>
 
-      {/* Table */}
+      {/* Table (+ optional hierarchy tree) */}
       <div className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+        <div className="flex">
+          {showTree && (
+            <TagHierarchyTree
+              tags={tags.filter((t) => (tab === "calculated" ? t.isCalculated : !t.isCalculated))}
+              selected={treePrefix}
+              onSelect={(p) => { setTreePrefix(p); setPage(0); }}
+            />
+          )}
+          <div className="flex-1 min-w-0">
         {loading ? (
           <div className="px-4 py-10 text-center text-gray-500 flex items-center justify-center gap-2">
             <Loader2 size={16} className="animate-spin" /> Loading...
@@ -722,6 +762,8 @@ export default function TagsPage() {
             </div>
           </div>
         )}
+          </div>
+        </div>
       </div>
 
       {/* ----------- Modal ----------- */}
