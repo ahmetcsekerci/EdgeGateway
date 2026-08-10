@@ -96,7 +96,13 @@ public sealed class RbacAuthorizationHandler : AuthorizationHandler<RbacRequirem
         AuthorizationHandlerContext context,
         RbacRequirement requirement)
     {
-        var roleClaim = context.User.FindFirstValue("role");
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            return Task.CompletedTask;
+        }
+
+        var roleClaim = context.User.FindFirstValue("role")
+            ?? context.User.FindFirstValue(ClaimTypes.Role);
         var userLevel = RbacRoles.ToLevel(roleClaim);
 
         if (userLevel >= requirement.MinimumLevel)
@@ -125,13 +131,17 @@ public static class RbacServiceCollectionExtensions
 
         services.AddAuthorizationBuilder()
             .AddPolicy(RbacPolicies.RequireAdmin, p =>
-                p.AddRequirements(new RbacRequirement(RbacRoleLevel.Admin)))
+                p.RequireAuthenticatedUser()
+                    .AddRequirements(new RbacRequirement(RbacRoleLevel.Admin)))
             .AddPolicy(RbacPolicies.RequireSupervisor, p =>
-                p.AddRequirements(new RbacRequirement(RbacRoleLevel.Supervisor)))
+                p.RequireAuthenticatedUser()
+                    .AddRequirements(new RbacRequirement(RbacRoleLevel.Supervisor)))
             .AddPolicy(RbacPolicies.RequireOperator, p =>
-                p.AddRequirements(new RbacRequirement(RbacRoleLevel.Operator)))
+                p.RequireAuthenticatedUser()
+                    .AddRequirements(new RbacRequirement(RbacRoleLevel.Operator)))
             .AddPolicy(RbacPolicies.RequireViewer, p =>
-                p.AddRequirements(new RbacRequirement(RbacRoleLevel.Viewer)));
+                p.RequireAuthenticatedUser()
+                    .AddRequirements(new RbacRequirement(RbacRoleLevel.Viewer)));
 
         return services;
     }

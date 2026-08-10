@@ -515,7 +515,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
             bool hasCert;
             try
             {
-                hasCert = await app.CheckApplicationInstanceCertificate(false, 2048)
+                hasCert = await app.CheckApplicationInstanceCertificatesAsync(false, 2048, ct)
                     .ConfigureAwait(false);
 
                 if (hasCert)
@@ -628,6 +628,12 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     /// </summary>
     private static ApplicationConfiguration CreateDiscoveryAppConfig()
     {
+        var pkiRoot = Path.Combine(GatewayPaths.CertificatesDirectory, "discovery");
+        foreach (var store in new[] { "own", "trusted", "issuers", "rejected" })
+        {
+            Directory.CreateDirectory(Path.Combine(pkiRoot, store));
+        }
+
         return new ApplicationConfiguration
         {
             ApplicationName = "EdgeGateway-Discovery",
@@ -638,13 +644,23 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                 ApplicationCertificate = new CertificateIdentifier
                 {
                     StoreType = CertificateStoreType.Directory,
-                    StorePath = Path.Combine(GatewayPaths.CertificatesDirectory, "discovery", "own"),
+                    StorePath = Path.Combine(pkiRoot, "own"),
                     SubjectName = "CN=EdgeGateway-Discovery,O=EdgeGateway,C=DE"
                 },
                 TrustedPeerCertificates = new CertificateTrustList
                 {
                     StoreType = CertificateStoreType.Directory,
-                    StorePath = Path.Combine(GatewayPaths.CertificatesDirectory, "discovery", "trusted")
+                    StorePath = Path.Combine(pkiRoot, "trusted")
+                },
+                TrustedIssuerCertificates = new CertificateTrustList
+                {
+                    StoreType = CertificateStoreType.Directory,
+                    StorePath = Path.Combine(pkiRoot, "issuers")
+                },
+                RejectedCertificateStore = new CertificateStoreIdentifier
+                {
+                    StoreType = CertificateStoreType.Directory,
+                    StorePath = Path.Combine(pkiRoot, "rejected")
                 },
                 AutoAcceptUntrustedCertificates = true
             },

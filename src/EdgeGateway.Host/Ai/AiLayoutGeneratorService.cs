@@ -47,6 +47,10 @@ public sealed class AiLayoutGeneratorService
         var sw = Stopwatch.StartNew();
         var warnings = new List<string>();
 
+        // Odak/sayfa takma adlarını kanonik değere sabitle (analytics→power, multipage→multi).
+        request.FocusMode = AiFocusModes.Normalize(request.FocusMode);
+        request.PageTarget = AiPageTargets.Normalize(request.PageTarget);
+
         // --- 1. Etiketler ---
         var all = await _tags.GetAllAsync(ct);
         var enabled = all.Where(t => t.Enabled).ToList();
@@ -135,6 +139,36 @@ public sealed class AiLayoutGeneratorService
                 ElapsedMs = sw.ElapsedMilliseconds,
                 Warnings = warnings,
             };
+        }
+
+        // --- 4b. Tam kapsama telafisi ---
+        // "Complete" odakta HİÇBİR etiket dışarıda kalamaz. Model (veya sezgisel motor)
+        // bazı etiketleri atlamışsa, atlananlar kural tabanlı motorla ek sayfalara
+        // yerleştirilir. Tek-ekran (single) sözleşmesi 1 sayfa olduğundan buna dâhil değildir.
+        if (request.FocusMode == AiFocusModes.Complete && request.PageTarget != AiPageTargets.Single)
+        {
+            var placed = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var w in pages.SelectMany(p => p.Widgets))
+            {
+                if (!string.IsNullOrEmpty(w.TagId)) placed.Add(w.TagId);
+                foreach (var id in w.TagIds) placed.Add(id);
+            }
+
+            var missing = focused.Where(t => !placed.Contains(t.TagId)).ToList();
+            if (missing.Count > 0)
+            {
+                var extra = layoutType == "executive_dashboard"
+                    ? HeuristicLayoutGenerator.GenerateDashboard(missing, AiPageTargets.Auto)
+                    : HeuristicLayoutGenerator.GenerateScada(missing, AiPageTargets.Auto);
+
+                pages.AddRange(extra);
+                HeuristicLayoutGenerator.EnsureUniquePageNames(pages);
+                warnings.Add(
+                    $"Tam kapsama: atlanan {missing.Count} etiket ek sayfalara yerleştirildi (0 etiket dışarıda).");
+                _logger.LogInformation(
+                    "AI tam kapsama telafisi: {Count} eksik etiket {Pages} ek sayfaya eklendi.",
+                    missing.Count, extra.Count);
+            }
         }
 
         var response = new AiGenerateResponse

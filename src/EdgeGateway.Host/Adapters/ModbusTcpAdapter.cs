@@ -18,6 +18,20 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
     private Task? _pollingTask;
     private int _isPolling;
 
+    // FluentModbus istemcisi thread-safe değildir; okuma (tarama döngüsü) ile
+    // yazma (kontrol komutu) aynı TCP oturumunu paylaştığından tüm I/O bu
+    // semaforla seri hâle getirilir.
+    private readonly SemaphoreSlim _ioLock = new(1, 1);
+
+    // Yeniden bağlanma üstel geri çekilmesi (OpcUaAdapter ile eşdeğer):
+    // 1s → ×2 → 30s tavan. Başarılı okumada tekrar 1s'e sıfırlanır. Böylece
+    // erişilemeyen bir cihaz sürekli agresif yeniden bağlanma denemesiyle
+    // ağ geçidini ve ağı yormaz.
+    private const int ReconnectInitialDelayMs = 1000;
+    private const int ReconnectMaxDelayMs = 30_000;
+    private const double ReconnectBackoffMultiplier = 2.0;
+    private int _reconnectDelayMs = ReconnectInitialDelayMs;
+
     // Interlocked ile kullanilabilmesi icin property yerine field
     private long _successfulReadCount;
     private long _failedReadCount;
@@ -243,10 +257,15 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
                     Health = AdapterHealth.Faulted;
                 }
 
-                await Task.Delay(Math.Min(_pollIntervalMs, 2000), ct);
+                // Üstel geri çekilme: her ardışık başarısızlıkta bekleme süresi büyür.
+                await Task.Delay(_reconnectDelayMs, ct);
+                _reconnectDelayMs = (int)Math.Min(
+                    _reconnectDelayMs * ReconnectBackoffMultiplier, ReconnectMaxDelayMs);
                 continue;
             }
 
+            // Başarılı okuma → geri çekilme penceresini sıfırla.
+            _reconnectDelayMs = ReconnectInitialDelayMs;
             if (Health != AdapterHealth.Healthy)
                 Health = AdapterHealth.Healthy;
 
@@ -280,22 +299,31 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
 
             try
             {
-                // Modbus okumasini arka planda yap (senkron API)
-                var buffer = await Task.Run(() =>
+                // Modbus okumasini arka planda yap (senkron API) — I/O kilidi altında.
+                await _ioLock.WaitAsync(ct);
+                byte[] buffer;
+                try
                 {
-                    return registerType switch
+                    buffer = await Task.Run(() =>
                     {
-                        ModbusRegisterType.HoldingRegister =>
-                            _client.ReadHoldingRegisters(_unitIdentifier, (ushort)address, (ushort)length).ToArray(),
-                        ModbusRegisterType.InputRegister =>
-                            _client.ReadInputRegisters(_unitIdentifier, (ushort)address, (ushort)length).ToArray(),
-                        ModbusRegisterType.Coil =>
-                            _client.ReadCoils(_unitIdentifier, (ushort)address, (ushort)length).ToArray(),
-                        ModbusRegisterType.DiscreteInput =>
-                            _client.ReadDiscreteInputs(_unitIdentifier, (ushort)address, (ushort)length).ToArray(),
-                        _ => Array.Empty<byte>()
-                    };
-                }, ct);
+                        return registerType switch
+                        {
+                            ModbusRegisterType.HoldingRegister =>
+                                _client.ReadHoldingRegisters(_unitIdentifier, (ushort)address, (ushort)length).ToArray(),
+                            ModbusRegisterType.InputRegister =>
+                                _client.ReadInputRegisters(_unitIdentifier, (ushort)address, (ushort)length).ToArray(),
+                            ModbusRegisterType.Coil =>
+                                _client.ReadCoils(_unitIdentifier, (ushort)address, (ushort)length).ToArray(),
+                            ModbusRegisterType.DiscreteInput =>
+                                _client.ReadDiscreteInputs(_unitIdentifier, (ushort)address, (ushort)length).ToArray(),
+                            _ => Array.Empty<byte>()
+                        };
+                    }, ct);
+                }
+                finally
+                {
+                    _ioLock.Release();
+                }
 
                 var value = ConvertRaw(buffer, tag.DataType);
 
@@ -320,6 +348,54 @@ public sealed class ModbusTcpAdapter : IProtocolAdapter
                     InstanceName, tag.TagId, tag.Address);
                 throw;
             }
+        }
+    }
+
+    /// <summary>
+    /// Tek bir holding register (HR) veya coil (CO) yazar. Input register / discrete
+    /// input salt okunurdur. I/O kilidi altında yürütülür (tarama döngüsüyle çakışmaz).
+    /// </summary>
+    public async Task<(bool Success, double? OldValue, string? Error)> WriteRegisterAsync(
+        string address, double value, CancellationToken ct = default)
+    {
+        if (_client is null || !_client.IsConnected)
+        {
+            return (false, null, "Modbus istemcisi bağlı değil.");
+        }
+
+        var regType = ParseRegisterType(address);
+        if (regType is ModbusRegisterType.InputRegister or ModbusRegisterType.DiscreteInput)
+        {
+            return (false, null, $"'{address}' salt okunur bir Modbus alanıdır (input register / discrete input).");
+        }
+
+        var reg = ParseAddress(address);
+
+        await _ioLock.WaitAsync(ct);
+        try
+        {
+            await Task.Run(() =>
+            {
+                if (regType == ModbusRegisterType.Coil)
+                {
+                    _client.WriteSingleCoil(_unitIdentifier, reg, value != 0);
+                }
+                else
+                {
+                    // 16-bit holding register: 0..65535 aralığına kırp, bit desenini yaz.
+                    var clamped = (ushort)Math.Clamp(Math.Round(value), 0, 65535);
+                    _client.WriteSingleRegister(_unitIdentifier, reg, unchecked((short)clamped));
+                }
+            }, ct);
+            return (true, null, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, null, ex.Message);
+        }
+        finally
+        {
+            _ioLock.Release();
         }
     }
 

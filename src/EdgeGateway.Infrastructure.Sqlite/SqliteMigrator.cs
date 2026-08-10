@@ -25,6 +25,11 @@ public sealed class SqliteMigrator
         CREATE INDEX IF NOT EXISTS IX_SensorData_Timestamp
             ON SensorData (Timestamp);
 
+        -- OEE queries must compare legacy mixed-offset ISO timestamps by instant.
+        -- This expression index preserves range-scan performance with julianday().
+        CREATE INDEX IF NOT EXISTS IX_SensorData_TagId_JulianTimestamp
+            ON SensorData (TagId, julianday(Timestamp));
+
         CREATE TABLE IF NOT EXISTS SyncStatus (
             TableName TEXT NOT NULL PRIMARY KEY,
             LastAcknowledgedTimestamp TEXT NULL,
@@ -161,6 +166,9 @@ public sealed class SqliteMigrator
 
         CREATE INDEX IF NOT EXISTS IX_alarm_events_rule
             ON alarm_events (rule_id, state);
+
+        CREATE INDEX IF NOT EXISTS IX_alarm_events_JulianTime
+            ON alarm_events (julianday(triggered_at), julianday(cleared_at));
 
         -- SMTP ayarları (tek satır: id = 1).
         CREATE TABLE IF NOT EXISTS smtp_settings (
@@ -319,6 +327,7 @@ public sealed class SqliteMigrator
         ("alarm_events", "shelved_reason", "TEXT NULL"),
         ("alarm_rules", "suppress_until", "TEXT NULL"),
         ("alarm_rules", "suppress_reason", "TEXT NULL"),
+        ("alarm_rules", "suppressed_by", "TEXT NULL"),
 
         // --- Phase 5: Alarm → İş emri otomatik tetiği ---
         ("alarm_rules", "auto_create_work_order", "INTEGER NOT NULL DEFAULT 0"),
@@ -362,79 +371,6 @@ public sealed class SqliteMigrator
         }
 
         await ApplyColumnMigrationsAsync(connection, cancellationToken);
-        await PurgeLegacyDummyDataAsync(connection, cancellationToken);
-    }
-
-    /// <summary>
-    /// TEK SEFERLİK temiz sayfa: eski jenerik simülatör (opc-plc / modbus-sim / mqtt-sim)
-    /// tarafından üretilmiş dummy etiketleri (HR40001, i=32852, ns=2;i=6095, sensors/*,
-    /// edge/telemetry/* …) ve bunların telemetri/alarm kayıtlarını temizler. Yeni "Plant.*",
-    /// "EM_*"/"VFD_*" ve "plant/*" etiketlerine DOKUNMAZ. schema_meta işaretiyle korunarak
-    /// yalnızca bir kez çalışır.
-    /// </summary>
-    private static async Task PurgeLegacyDummyDataAsync(
-        Microsoft.Data.Sqlite.SqliteConnection connection,
-        CancellationToken cancellationToken)
-    {
-        using (var meta = connection.CreateCommand())
-        {
-            meta.CommandText = "CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT);";
-            await meta.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        using (var check = connection.CreateCommand())
-        {
-            check.CommandText = "SELECT 1 FROM schema_meta WHERE key = 'plant_reset_v1';";
-            if (await check.ExecuteScalarAsync(cancellationToken) is not null)
-            {
-                return; // Zaten uygulanmış.
-            }
-        }
-
-        // Dummy etiket imzaları: yeni plant etiketleri (ns=…;s=Plant.*, EM_/VFD_/…, plant/*)
-        // bu koşulların DIŞINDA kalır ve korunur.
-        const string dummyTagPredicate = """
-            (Protocol = 'opcua' COLLATE NOCASE AND TagId NOT LIKE 'ns=%;s=Plant.%')
-            OR (Protocol = 'modbus' COLLATE NOCASE AND TagId LIKE 'HR%')
-            OR (Protocol = 'mqtt' COLLATE NOCASE AND TagId NOT LIKE 'plant/%')
-            """;
-
-        var statements = new[]
-        {
-            // 1) Dummy etiketlerin ham telemetrisi.
-            $"DELETE FROM SensorData WHERE TagId IN (SELECT TagId FROM Tags WHERE {dummyTagPredicate});",
-            // 2) Tag satırı olmayan yetim dummy telemetri (açık desenler).
-            """
-            DELETE FROM SensorData WHERE
-                TagId LIKE 'HR%' OR TagId LIKE 'i=%' OR TagId LIKE 'ns=%;i=%'
-                OR TagId LIKE 'ns=%;g=%' OR TagId LIKE 'ns=%;b=%' OR TagId LIKE 'ns=3;s=%'
-                OR TagId LIKE 'sensors/%' OR TagId LIKE 'edge/telemetry/%'
-                OR TagId LIKE 'spBv1.0/%' OR TagId LIKE 'line1/%';
-            """,
-            // 3) Dummy etiketlere bağlı alarm olayları ve yazma denetim kayıtları (bayat).
-            $"DELETE FROM alarm_events WHERE tag_id IN (SELECT TagId FROM Tags WHERE {dummyTagPredicate});",
-            $"DELETE FROM tag_write_logs WHERE tag_id IN (SELECT TagId FROM Tags WHERE {dummyTagPredicate});",
-            // 4) Dummy etiket tanımları.
-            $"DELETE FROM Tags WHERE {dummyTagPredicate};",
-        };
-
-        var totalDeleted = 0;
-        foreach (var sql in statements)
-        {
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = sql;
-            totalDeleted += await cmd.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        using (var mark = connection.CreateCommand())
-        {
-            mark.CommandText =
-                "INSERT INTO schema_meta (key, value) VALUES ('plant_reset_v1', datetime('now'));";
-            await mark.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        Console.WriteLine(
-            $"[migrator] Clean slate: purged legacy dummy tags/telemetry ({totalDeleted} rows) — plant tags preserved.");
     }
 
     /// <summary>Eksik sütunları tespit edip ekler (idempotent).</summary>

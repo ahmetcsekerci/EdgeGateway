@@ -112,45 +112,57 @@ public sealed class TagWriteService
             ? _registry.Get(tag.AdapterInstance)
             : _registry.GetByType(tag.Protocol);
 
-        if (entry?.Adapter is not OpcUaAdapter opcUa)
+        // --- Yaz (OPC UA veya Modbus TCP) ---
+        bool writeSuccess;
+        double? oldValue = null;
+        string? writeError;
+
+        switch (entry?.Adapter)
         {
-            var msg = $"Yazma yalnızca OPC UA adaptöründe desteklenir (etiket protokolü: '{tag.Protocol}').";
-            var id = await LogAsync(tag.TagId, tag.Address, null, value, user, "Failed", msg, ct);
-            return new TagWriteResult
+            case OpcUaAdapter opcUa:
             {
-                Success = false, TagId = tag.TagId, NewValue = value, Error = msg, AuditLogId = id,
-            };
+                var r = await opcUa.WriteNodeAsync(tag.Address, value, ct);
+                writeSuccess = r.Success; oldValue = r.OldValue; writeError = r.Error;
+                break;
+            }
+            case ModbusTcpAdapter modbus:
+            {
+                var r = await modbus.WriteRegisterAsync(tag.Address, value, ct);
+                writeSuccess = r.Success; oldValue = r.OldValue; writeError = r.Error;
+                break;
+            }
+            default:
+            {
+                var msg = $"Yazma bu protokolde desteklenmiyor (etiket protokolü: '{tag.Protocol}'). " +
+                          "OPC UA veya Modbus TCP adaptörü gerekir.";
+                var id = await LogAsync(tag.TagId, tag.Address, null, value, user, "Failed", msg, ct);
+                return new TagWriteResult
+                {
+                    Success = false, TagId = tag.TagId, NewValue = value, Error = msg, AuditLogId = id,
+                };
+            }
         }
 
-        // --- Yaz ---
-        var result = await opcUa.WriteNodeAsync(tag.Address, value, ct);
-
         var logId = await LogAsync(
-            tag.TagId,
-            tag.Address,
-            result.OldValue,
-            value,
-            user,
-            result.Success ? "Success" : "Failed",
-            result.Error,
-            ct);
+            tag.TagId, tag.Address, oldValue, value, user,
+            writeSuccess ? "Success" : "Failed", writeError, ct);
 
-        if (!result.Success)
+        if (!writeSuccess)
         {
             return new TagWriteResult
             {
                 Success = false,
                 TagId = tag.TagId,
-                OldValue = result.OldValue,
+                OldValue = oldValue,
                 NewValue = value,
-                Error = result.Error,
+                Error = writeError,
                 AuditLogId = logId,
             };
         }
 
         _logger.LogInformation(
             "KONTROL: {User} → {TagId} = {Value} (önceki {Old}) [denetim #{LogId}]",
-            user, tag.TagId, value, result.OldValue, logId);
+            user, tag.TagId, value, oldValue, logId);
 
         // Operatör istasyonlarına anında geri bildirim.
         try
@@ -159,7 +171,7 @@ public sealed class TagWriteService
             {
                 TagId = tag.TagId,
                 NewValue = value,
-                OldValue = result.OldValue,
+                OldValue = oldValue,
                 UserId = user,
                 Timestamp = DateTimeOffset.UtcNow,
             }, ct);
@@ -173,7 +185,7 @@ public sealed class TagWriteService
         {
             Success = true,
             TagId = tag.TagId,
-            OldValue = result.OldValue,
+            OldValue = oldValue,
             NewValue = value,
             AuditLogId = logId,
         };

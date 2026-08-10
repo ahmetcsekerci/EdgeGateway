@@ -37,7 +37,10 @@ export function useEdgeSignalR(onTagValue?: (tv: TagValue) => void) {
 
     try {
       const conn = new HubConnectionBuilder()
-        .withUrl(hubUrl)
+        .withUrl(hubUrl, {
+          accessTokenFactory: () =>
+            localStorage.getItem("edgegateway_token") ?? "",
+        })
         .configureLogging(LogLevel.Warning)
         .withAutomaticReconnect([0, 1000, 2000, 5000, 10000])
         .build();

@@ -45,6 +45,29 @@ public sealed class GatewayStatus
     /// <summary>Veri hattının saniyede işlediği değer sayısı (kayan pencere ortalaması).</summary>
     public double IngestRate { get; set; }
 
+    // --- Süreç sağlığı (System Diagnostics) ---------------------------------
+    // Kurumsal işletme (ops) görünürlüğü: barındıran süreç ne kadar CPU/RAM
+    // tüketiyor, kaç canlı istemci bağlı. Rakip ürünlerde bu bilgi ayrı
+    // araçlara gömülüdür; burada tek panoda açığa çıkarılır.
+
+    /// <summary>Barındıran sürecin CPU kullanımı (%), tüm çekirdeklere göre normalize.</summary>
+    public double CpuUsagePercent { get; set; }
+
+    /// <summary>Süreç çalışma kümesi (working set) — fiziksel RAM kullanımı, bayt.</summary>
+    public long WorkingSetBytes { get; set; }
+
+    /// <summary>.NET yönetilen yığın (managed heap) boyutu, bayt (GC.GetTotalMemory).</summary>
+    public long ManagedMemoryBytes { get; set; }
+
+    /// <summary>Sürecin aktif iş parçacığı (thread) sayısı.</summary>
+    public int ThreadCount { get; set; }
+
+    /// <summary>Süreç başından beri gerçekleşen 2. nesil (Gen2) GC sayısı.</summary>
+    public int Gen2Collections { get; set; }
+
+    /// <summary>Şu anda bağlı canlı SignalR istemcisi (operatör istasyonu) sayısı.</summary>
+    public int ActiveConnections { get; set; }
+
     /// <summary>Kayıtlı her protokol adaptörünün canlı sağlık durumu.</summary>
     public List<AdapterStatus> AdapterHealths { get; set; } = new();
 }

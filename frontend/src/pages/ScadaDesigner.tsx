@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Save, Plus, Copy, Trash2, Star, Play, Pencil, Loader2, AlertTriangle, Check, Sparkles,
+  Undo2, Redo2,
 } from "lucide-react";
 import {
   LAYOUT_TYPES, type LayoutType, type ScadaLayout,
@@ -50,6 +51,19 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
   const [canvas, setCanvas] = useState<CanvasSettings>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  // ---- Geri al / yinele (undo/redo) — anlık görüntü (snapshot) geçmişi ----
+  // Komut deseni yerine tek-dizi durumuna daha uygun olan durum-anlık-görüntü
+  // modeli kullanılır: sürükleme patlamaları debounce ile tek bir kayda toplanır.
+  const pastRef = useRef<WidgetModel[][]>([]);
+  const futureRef = useRef<WidgetModel[][]>([]);
+  const preBurstRef = useRef<WidgetModel[]>([]);       // patlama öncesi oturmuş durum
+  const applyingHistRef = useRef(false);               // undo/redo uygularken kaydı bastır
+  const histTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const widgetsRef = useRef<WidgetModel[]>([]);
+  widgetsRef.current = widgets;
+  const [histVersion, setHistVersion] = useState(0);
+  const MAX_HISTORY = 50;
+
   const [designMode, setDesignMode] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -84,6 +98,7 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
           openLayout(next);
         } else {
           loadingLayoutRef.current = true;
+          resetHistory([]);
           setActiveId(null);
           setWidgets([]);
           setCanvas({});
@@ -98,9 +113,20 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
     [],
   );
 
+  /** Geçmişi (undo/redo) verilen tabana sıfırlar — düzen yükleme/kaydetme sonrası. */
+  const resetHistory = (base: WidgetModel[]) => {
+    if (histTimerRef.current) { clearTimeout(histTimerRef.current); histTimerRef.current = null; }
+    pastRef.current = [];
+    futureRef.current = [];
+    preBurstRef.current = base;
+    applyingHistRef.current = true; // yükleme kaydı geçmişe alınmasın
+    setHistVersion((v) => v + 1);
+  };
+
   const openLayout = (layout: ScadaLayout) => {
     loadingLayoutRef.current = true;
     const doc = parseLayout(layout.layoutJson);
+    resetHistory(doc.widgets);
     setActiveId(layout.id);
     setWidgets(doc.widgets);
     setCanvas(doc.canvas ?? {});
@@ -126,6 +152,83 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
     }
     setDirty(true);
   }, [widgets, canvas]);
+
+  // Widget değişimlerini debounce ile (350ms) geçmişe kaydet — sürükleme/boyutlandırma
+  // patlamaları tek bir geri-al adımına toplanır.
+  useEffect(() => {
+    if (applyingHistRef.current) {
+      applyingHistRef.current = false;
+      preBurstRef.current = widgets;
+      return;
+    }
+    if (histTimerRef.current) clearTimeout(histTimerRef.current);
+    histTimerRef.current = setTimeout(() => {
+      const before = preBurstRef.current;
+      const after = widgetsRef.current;
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        pastRef.current.push(before);
+        if (pastRef.current.length > MAX_HISTORY) pastRef.current.shift();
+        futureRef.current = [];
+        preBurstRef.current = after;
+        setHistVersion((v) => v + 1);
+      }
+      histTimerRef.current = null;
+    }, 350);
+  }, [widgets]);
+
+  const undo = useCallback(() => {
+    // Bekleyen (henüz kaydedilmemiş) patlama varsa önce onu kaydet.
+    if (histTimerRef.current) { clearTimeout(histTimerRef.current); histTimerRef.current = null; }
+    const cur = widgetsRef.current;
+    if (JSON.stringify(cur) !== JSON.stringify(preBurstRef.current)) {
+      pastRef.current.push(preBurstRef.current);
+      if (pastRef.current.length > MAX_HISTORY) pastRef.current.shift();
+      futureRef.current = [];
+      preBurstRef.current = cur;
+    }
+    const prev = pastRef.current.pop();
+    if (prev === undefined) { setHistVersion((v) => v + 1); return; }
+    futureRef.current.push(cur);
+    applyingHistRef.current = true;
+    preBurstRef.current = prev;
+    setSelectedId(null);
+    setWidgets(prev);
+    setHistVersion((v) => v + 1);
+  }, []);
+
+  const redo = useCallback(() => {
+    const next = futureRef.current.pop();
+    if (next === undefined) { setHistVersion((v) => v + 1); return; }
+    pastRef.current.push(widgetsRef.current);
+    if (pastRef.current.length > MAX_HISTORY) pastRef.current.shift();
+    applyingHistRef.current = true;
+    preBurstRef.current = next;
+    setSelectedId(null);
+    setWidgets(next);
+    setHistVersion((v) => v + 1);
+  }, []);
+
+  // Klavye kısayolları: Ctrl/Cmd+Z geri al, Ctrl/Cmd+Shift+Z (veya Ctrl+Y) yinele.
+  useEffect(() => {
+    if (!designMode || !canEditLayouts) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const t = el?.tagName;
+      if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT" || el?.isContentEditable) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+      else if (k === "y") { e.preventDefault(); redo(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [designMode, canEditLayouts, undo, redo]);
+
+  const { canUndo, canRedo } = useMemo(
+    () => ({ canUndo: pastRef.current.length > 0, canRedo: futureRef.current.length > 0 }),
+    // histVersion her geçmiş değişiminde artar → düğme durumları tazelenir.
+    [histVersion],
+  );
 
   // -------------------------------------------------------------- eylemler
 
@@ -328,6 +431,9 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
             <ToolBtn onClick={handleDuplicateLayout} title="Ekranı çoğalt" disabled={!activeLayout}><Copy size={13} /></ToolBtn>
             <ToolBtn onClick={handleSetDefault} title="Varsayılan yap" disabled={!activeLayout || activeLayout.isDefault}><Star size={13} /></ToolBtn>
             <ToolBtn onClick={handleDeleteLayout} title="Ekranı sil" disabled={!activeLayout} danger><Trash2 size={13} /></ToolBtn>
+            <span className="w-px h-5 bg-slate-700 mx-0.5" />
+            <ToolBtn onClick={undo} title="Geri al (Ctrl+Z)" disabled={!canUndo}><Undo2 size={13} /></ToolBtn>
+            <ToolBtn onClick={redo} title="Yinele (Ctrl+Shift+Z)" disabled={!canRedo}><Redo2 size={13} /></ToolBtn>
           </>
         )}
 

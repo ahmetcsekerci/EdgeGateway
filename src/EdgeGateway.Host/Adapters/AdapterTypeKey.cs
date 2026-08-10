@@ -16,6 +16,12 @@ public static class AdapterTypeKey
     /// <summary>MQTT kanonik anahtarı.</summary>
     public const string Mqtt = "mqtt";
 
+    /// <summary>Modbus RTU (seri/RS-485) kanonik anahtarı.</summary>
+    public const string ModbusRtu = "modbusrtu";
+
+    /// <summary>Sparkplug B (MQTT) kanonik anahtarı.</summary>
+    public const string SparkplugB = "sparkplugb";
+
     /// <summary>
     /// Ağ geçidinin varsayılan (tekil) adaptör örnek adları. Keşif sırasında
     /// bulunan etiketlere atanır; <see cref="AdapterTagSynchronizer"/> bu adlarla
@@ -63,7 +69,9 @@ public static class AdapterTypeKey
         {
             "opcua" or "opc" or "opcuaclient" or "opcuatcp" => OpcUa,
             "modbus" or "modbustcp" or "modbustcpip" => Modbus,
-            "mqtt" or "mqtttest" or "mqttclient" or "sparkplugb" => Mqtt,
+            "modbusrtu" or "modbusserial" or "modbusrs485" or "rtu" => ModbusRtu,
+            "sparkplugb" or "sparkplug" or "sparkplugbmqtt" => SparkplugB,
+            "mqtt" or "mqtttest" or "mqttclient" => Mqtt,
             _ => compact
         };
     }

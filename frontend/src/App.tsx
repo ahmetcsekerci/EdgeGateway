@@ -73,6 +73,9 @@ const KioskRuntime = lazy(() => import("./pages/KioskRuntime"));
 const AiOperations = lazy(() => import("./pages/AiOperations"));
 const MaintenanceHub = lazy(() => import("./pages/MaintenanceHub"));
 const OrgChartPage = lazy(() => import("./pages/OrgChartPage"));
+const OeeDashboardPage = lazy(() => import("./pages/OeeDashboardPage"));
+const ReportsPage = lazy(() => import("./pages/ReportsPage"));
+const DiagnosticsPage = lazy(() => import("./pages/DiagnosticsPage"));
 
 /**
  * Lazy bir sayfa bileşenini Suspense sınırına sarar. Kabuk (kenar çubuğu)
@@ -126,6 +129,9 @@ export default function App() {
         {/* Organizasyon şeması — tüm roller (Viewer+) */}
         <Route path="org-chart" element={view(<OrgChartPage />)} />
 
+        {/* OEE analytics — all authenticated roles (Viewer+) */}
+        <Route path="oee" element={view(<OeeDashboardPage />)} />
+
         {/* Bakım merkezi (iş emirleri) — Operator+ */}
         <Route path="maintenance" element={roleView("operator", <MaintenanceHub />)} />
 
@@ -133,6 +139,11 @@ export default function App() {
         <Route path="tags" element={roleView("supervisor", <TagsPage />)} />
         <Route path="adapters" element={roleView("supervisor", <AdaptersPage />)} />
         <Route path="ai" element={roleView("supervisor", <AiOperations />)} />
+        <Route path="reports" element={roleView("supervisor", <ReportsPage />)} />
+        <Route
+          path="settings/diagnostics"
+          element={roleView("supervisor", <DiagnosticsPage />)}
+        />
         <Route path="settings" element={roleView("supervisor", <SettingsPage />)} />
 
         {/* Düzen tasarımı — yalnızca Admin */}

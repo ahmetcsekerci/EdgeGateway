@@ -7,8 +7,9 @@ namespace EdgeGateway.Host.Api;
 
 /// <summary>
 /// JWT (HS256) Doğrulama Middleware'i.
-/// /api/private/*, /api/admin/*, /metrics rotalarını (geçerli token) ve granüler
-/// RBAC gerektiren yazma/yapılandırma uç noktalarını korur. Token,
+/// /api/private/*, /api/admin/* rotalarını (geçerli token) ve granüler
+/// RBAC gerektiren yazma/yapılandırma uç noktalarını korur. Tanınmayan yeni
+/// API mutasyonları güvenli varsayılan olarak Supervisor rolü gerektirir. Token,
 /// Authorization: Bearer &lt;token&gt; başlığından alınır.
 ///
 /// GÜVENLİK — rol tabanlı yazma koruması (bkz. <see cref="RequiredRoleFor"/>):
@@ -43,14 +44,17 @@ public sealed class JwtAuthMiddleware
             => string.IsNullOrWhiteSpace(value) ? fallback : value;
 
         var jwtSection = configuration.GetSection("Jwt");
-        _secret = Or(jwtSection["Secret"], "EdgeGateway-DefaultSecret-ChangeMe!");
+        _secret = jwtSection["Secret"] ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(_secret))
+        {
+            throw new InvalidOperationException("Jwt:Secret must be configured before JWT middleware is created.");
+        }
         _issuer = Or(jwtSection["Issuer"], "EdgeGateway");
         _audience = Or(jwtSection["Audience"], "EdgeGatewayApi");
 
         _protectedPaths =
         [
             "/api/private",
-            "/metrics",
             "/api/admin"
         ];
     }
@@ -86,12 +90,44 @@ public sealed class JwtAuthMiddleware
             || HttpMethods.IsDelete(method)
             || HttpMethods.IsPatch(method);
 
+        // Login is the only intentionally anonymous API mutation.
+        if (resource.Equals("auth", StringComparison.OrdinalIgnoreCase)
+            && HttpMethods.IsPost(method)
+            && segments.Length == 3
+            && segments[2].Equals("login", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         if (resource.Equals("tags", StringComparison.OrdinalIgnoreCase))
         {
-            // --- Denetimli kontrol yazma: POST /api/tags/{id:long}/write → Operator ---
+            // Raw historian export can expose production telemetry and perform a
+            // comparatively expensive database scan, so it is never a public
+            // dashboard read. Export authority matches other supervised data
+            // extraction/configuration operations.
+            if (HttpMethods.IsGet(method)
+                && segments.Length == 5
+                && segments[2].Equals("export", StringComparison.OrdinalIgnoreCase)
+                && segments[3].Equals("history", StringComparison.OrdinalIgnoreCase)
+                && segments[4].Equals("raw", StringComparison.OrdinalIgnoreCase))
+            {
+                return RbacRoleLevel.Supervisor;
+            }
+
+            // Control-write audit data contains operator identities and values.
+            if (HttpMethods.IsGet(method)
+                && segments.Length >= 3
+                && segments[2].Equals("write-logs", StringComparison.OrdinalIgnoreCase))
+            {
+                return RbacRoleLevel.Supervisor;
+            }
+
+            // --- Denetimli kontrol: POST /api/tags/{id:long}/{write|select} → Operator ---
+            // (SBO iki adımı da aynı yetki düzeyini gerektirir.)
             if (HttpMethods.IsPost(method)
                 && segments.Length == 4
-                && segments[3].Equals("write", StringComparison.OrdinalIgnoreCase)
+                && (segments[3].Equals("write", StringComparison.OrdinalIgnoreCase)
+                    || segments[3].Equals("select", StringComparison.OrdinalIgnoreCase))
                 && long.TryParse(segments[2], out _))
             {
                 return RbacRoleLevel.Operator;
@@ -111,10 +147,53 @@ public sealed class JwtAuthMiddleware
             return RbacRoleLevel.Admin;
         }
 
-        // --- Sistem yapılandırması: /api/config değiştiren tüm yöntemler → Supervisor ---
-        if (isMutation && resource.Equals("config", StringComparison.OrdinalIgnoreCase))
+        // --- Sistem yapılandırması: okuma dahil tüm /api/config yöntemleri → Supervisor ---
+        // Yapılandırma yanıtı parolaları maskelemeye devam etse de ağ adresleri ve
+        // operasyon politikaları anonim istemcilere açıklanmaz.
+        if (resource.Equals("config", StringComparison.OrdinalIgnoreCase))
         {
             return RbacRoleLevel.Supervisor;
+        }
+
+        // --- Alarm yaşam döngüsü ---
+        // Kural CRUD'u Supervisor, operatör eylemleri (ACK/shelve) Operator ister.
+        if (resource.Equals("alarms", StringComparison.OrdinalIgnoreCase) && isMutation)
+        {
+            return segments.Length >= 3
+                && segments[2].Equals("rules", StringComparison.OrdinalIgnoreCase)
+                    ? RbacRoleLevel.Supervisor
+                    : RbacRoleLevel.Operator;
+        }
+
+        if (resource.Equals("alarm-rules", StringComparison.OrdinalIgnoreCase))
+        {
+            return isMutation ? RbacRoleLevel.Supervisor : RbacRoleLevel.Viewer;
+        }
+
+        if (resource.Equals("alarm-events", StringComparison.OrdinalIgnoreCase))
+        {
+            return isMutation ? RbacRoleLevel.Operator : RbacRoleLevel.Viewer;
+        }
+
+        // SMTP endpoints can make outbound network connections and access a stored
+        // credential; even reads/tests therefore require configuration authority.
+        if (resource.Equals("smtp", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Supervisor;
+        }
+
+        // AI operations can consume a billable provider credential and expose plant
+        // context, matching the Supervisor-only UI route.
+        if (resource.Equals("ai", StringComparison.OrdinalIgnoreCase))
+        {
+            return RbacRoleLevel.Supervisor;
+        }
+
+        // Kiosk layouts remain anonymously readable for kiosk runtime, while profile
+        // creation/deletion is an administrative design operation.
+        if (resource.Equals("kiosk-configs", StringComparison.OrdinalIgnoreCase) && isMutation)
+        {
+            return RbacRoleLevel.Admin;
         }
 
         // --- Adaptör sağlama & tanılama: /api/adapters (test, apply, reconnect) → Supervisor ---
@@ -126,9 +205,7 @@ public sealed class JwtAuthMiddleware
 
         // --- Kullanıcı yönetimi: /api/admin/users → tüm yöntemler yalnızca Admin ---
         // (Supervisor 'Ayarlar'ı görür ancak Kullanıcı Yönetimini GÖREMEZ.)
-        if (segments.Length >= 3
-            && resource.Equals("admin", StringComparison.OrdinalIgnoreCase)
-            && segments[2].Equals("users", StringComparison.OrdinalIgnoreCase))
+        if (resource.Equals("admin", StringComparison.OrdinalIgnoreCase))
         {
             return RbacRoleLevel.Admin;
         }
@@ -152,6 +229,14 @@ public sealed class JwtAuthMiddleware
         if (resource.Equals("users", StringComparison.OrdinalIgnoreCase))
         {
             return RbacRoleLevel.Viewer;
+        }
+
+        // Secure-by-default: a newly added state-changing /api endpoint must be
+        // explicitly classified above to grant a lower role. This prevents a missed
+        // route enumeration from becoming an anonymous side-effecting endpoint.
+        if (isMutation)
+        {
+            return RbacRoleLevel.Supervisor;
         }
 
         return null;
@@ -227,16 +312,38 @@ public sealed class JwtAuthMiddleware
         }
         catch (SecurityTokenExpiredException)
         {
-            _logger.LogWarning("JWT doğrulama başarısız: Token süresi dolmuş. Path: {Path}", path);
+            // Expired/stale browser tokens are an expected client condition. Keep
+            // the diagnostic available without flooding production warning logs.
+            _logger.LogDebug(
+                "JWT validation rejected. Path: {Path}, Reason: ExpiredToken",
+                path);
             context.Response.StatusCode = 401;
             await context.Response.WriteAsync("{\"error\":\"Unauthorized: Token expired.\"}");
             return;
         }
         catch (SecurityTokenException ex)
         {
-            _logger.LogWarning(ex, "JWT doğrulama başarısız: Geçersiz token. Path: {Path}", path);
+            // Do not attach the exception: token-validation failures are expected
+            // input errors and repeated polling must not emit full stack traces.
+            _logger.LogDebug(
+                "JWT validation rejected. Path: {Path}, Reason: {Reason}",
+                path,
+                ex.GetType().Name);
             context.Response.StatusCode = 401;
             await context.Response.WriteAsync("{\"error\":\"Unauthorized: Invalid token.\"}");
+            return;
+        }
+        catch (ArgumentException ex)
+        {
+            // JwtSecurityTokenHandler reports structurally malformed compact JWTs
+            // (wrong segment count/base64 shape) as ArgumentException in some
+            // package versions. Treat hostile input as a normal 401, never a 500.
+            _logger.LogDebug(
+                "JWT validation rejected. Path: {Path}, Reason: {Reason}",
+                path,
+                ex.GetType().Name);
+            context.Response.StatusCode = 401;
+            await context.Response.WriteAsync("{\"error\":\"Unauthorized: Malformed token.\"}");
             return;
         }
 

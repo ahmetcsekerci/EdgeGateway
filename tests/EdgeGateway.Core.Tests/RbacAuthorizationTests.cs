@@ -2,8 +2,10 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using EdgeGateway.Host.Api;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.Tokens;
 using Xunit;
@@ -17,12 +19,16 @@ namespace EdgeGateway.Core.Tests;
 ///   • Eksik token          → 401 (sonraki middleware ÇAĞRILMAZ)
 ///   • Yetersiz rol          → 403 (sonraki middleware ÇAĞRILMAZ)
 ///   • Yeterli rol           → geçiş (sonraki middleware çağrılır)
-///   • Korunmayan GET isteği → geçiş (Viewer/anonim görüntüleme)
+///   • Yalnızca açıkça public GET isteği → geçiş (kiosk düzeni görüntüleme)
 ///
 /// Kapsanan granüler kurallar:
 ///   POST /api/tags/{id}/write   → Operator
 ///   POST /api/layouts           → Admin
-///   PUT  /api/config/deadband   → Supervisor
+///   GET|PUT /api/config[...]    → Supervisor
+///   Alarm ACK                   → Operator
+///   Alarm rule / SMTP           → Supervisor
+///   /api/admin[...]             → Admin
+///   Sınıflandırılmamış mutasyon → Supervisor (secure default)
 /// </summary>
 public sealed class RbacAuthorizationTests
 {
@@ -217,6 +223,36 @@ public sealed class RbacAuthorizationTests
         Assert.True(nextCalled);
     }
 
+    [Fact]
+    public async Task RawHistoryExport_NoToken_Returns401()
+    {
+        var (status, nextCalled) = await RunAsync(
+            "GET", "/api/tags/export/history/raw", role: null);
+
+        Assert.Equal(401, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task RawHistoryExport_ViewerRole_Returns403()
+    {
+        var (status, nextCalled) = await RunAsync(
+            "GET", "/api/tags/export/history/raw", RbacRoles.Viewer);
+
+        Assert.Equal(403, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task RawHistoryExport_SupervisorRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync(
+            "GET", "/api/tags/export/history/raw", RbacRoles.Supervisor);
+
+        Assert.Equal(200, status);
+        Assert.True(nextCalled);
+    }
+
     // ---- Kullanıcı yönetimi: yalnızca Admin -----------------------------
 
     [Fact]
@@ -293,10 +329,76 @@ public sealed class RbacAuthorizationTests
     }
 
     [Fact]
-    public async Task GetConfig_NoToken_PassesThrough()
+    public async Task GetConfig_NoToken_Returns401()
     {
-        var (_, nextCalled) = await RunAsync("GET", "/api/config", role: null);
-        Assert.True(nextCalled, "Yapılandırma OKUMA (GET) korunmaz.");
+        var (status, nextCalled) = await RunAsync("GET", "/api/config", role: null);
+        Assert.Equal(401, status);
+        Assert.False(nextCalled, "Çalışma zamanı yapılandırması anonim istemciye açıklanmamalı.");
+    }
+
+    [Fact]
+    public async Task GetConfig_SupervisorRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync("GET", "/api/config", RbacRoles.Supervisor);
+        Assert.Equal(200, status);
+        Assert.True(nextCalled);
+    }
+
+    [Fact]
+    public async Task AlarmAcknowledge_NoToken_Returns401()
+    {
+        var (status, nextCalled) = await RunAsync("POST", "/api/alarms/7/acknowledge", role: null);
+        Assert.Equal(401, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task AlarmAcknowledge_OperatorRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync(
+            "POST", "/api/alarm-events/7/ack", RbacRoles.Operator);
+        Assert.Equal(200, status);
+        Assert.True(nextCalled);
+    }
+
+    [Fact]
+    public async Task AlarmRuleMutation_OperatorRole_Returns403()
+    {
+        var (status, nextCalled) = await RunAsync(
+            "PUT", "/api/alarm-rules/rule-1", RbacRoles.Operator);
+        Assert.Equal(403, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task SmtpTest_NoToken_Returns401()
+    {
+        var (status, nextCalled) = await RunAsync("POST", "/api/smtp/test", role: null);
+        Assert.Equal(401, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task AdminBackup_SupervisorRole_Returns403()
+    {
+        var (status, nextCalled) = await RunAsync(
+            "POST", "/api/admin/backup", RbacRoles.Supervisor);
+        Assert.Equal(403, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task UnclassifiedApiMutation_DefaultsToSupervisor()
+    {
+        var (operatorStatus, operatorNext) = await RunAsync(
+            "PATCH", "/api/future-feature/state", RbacRoles.Operator);
+        Assert.Equal(403, operatorStatus);
+        Assert.False(operatorNext);
+
+        var (supervisorStatus, supervisorNext) = await RunAsync(
+            "PATCH", "/api/future-feature/state", RbacRoles.Supervisor);
+        Assert.Equal(200, supervisorStatus);
+        Assert.True(supervisorNext);
     }
 
     // ---- Rol seviyesi eşlemesi ------------------------------------------
@@ -312,5 +414,83 @@ public sealed class RbacAuthorizationTests
     public void ToLevel_MapsRoleToExpectedLevel(string? role, RbacRoleLevel expected)
     {
         Assert.Equal(expected, RbacRoles.ToLevel(role));
+    }
+
+    [Theory]
+    [InlineData("role")]
+    [InlineData(ClaimTypes.Role)]
+    public async Task HierarchicalPolicy_AdminSatisfiesSupervisor_ForRawOrMappedClaim(string claimType)
+    {
+        var requirement = new RbacRequirement(RbacRoleLevel.Supervisor);
+        var principal = new ClaimsPrincipal(
+            new ClaimsIdentity(new[] { new Claim(claimType, RbacRoles.Admin) }, "test"));
+        var context = new AuthorizationHandlerContext(
+            new[] { requirement }, principal, resource: null);
+
+        await new RbacAuthorizationHandler().HandleAsync(context);
+
+        Assert.True(context.HasSucceeded);
+    }
+
+    [Fact]
+    public async Task ViewerPolicy_DoesNotAuthorizeAnonymousPrincipal()
+    {
+        var requirement = new RbacRequirement(RbacRoleLevel.Viewer);
+        var context = new AuthorizationHandlerContext(
+            new[] { requirement },
+            new ClaimsPrincipal(new ClaimsIdentity()),
+            resource: null);
+
+        await new RbacAuthorizationHandler().HandleAsync(context);
+
+        Assert.False(context.HasSucceeded);
+    }
+
+    [Fact]
+    public async Task InvalidToken_LogsConciseReasonWithoutExceptionStack()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Secret"] = Secret,
+                ["Jwt:Issuer"] = Issuer,
+                ["Jwt:Audience"] = Audience,
+            })
+            .Build();
+        var logger = new CapturingLogger<JwtAuthMiddleware>();
+        var middleware = new JwtAuthMiddleware(
+            _ => Task.CompletedTask,
+            config,
+            logger);
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = "/api/config";
+        context.Request.Headers.Authorization = "Bearer malformed-token";
+        context.Response.Body = new MemoryStream();
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+        Assert.Contains(logger.Entries, entry => entry.Message.Contains("Reason:", StringComparison.Ordinal));
+        Assert.All(logger.Entries, entry => Assert.Null(entry.Exception));
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, Exception? Exception, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Add((logLevel, exception, formatter(state, exception)));
+        }
     }
 }

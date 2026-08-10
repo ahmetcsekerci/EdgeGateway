@@ -108,7 +108,11 @@ public static class AdapterEndpoints
     }
 
     private static readonly HashSet<string> ValidProtocols =
-        new(new[] { AdapterTypeKey.OpcUa, AdapterTypeKey.Modbus, AdapterTypeKey.Mqtt });
+        new(new[]
+        {
+            AdapterTypeKey.OpcUa, AdapterTypeKey.Modbus, AdapterTypeKey.Mqtt,
+            AdapterTypeKey.ModbusRtu, AdapterTypeKey.SparkplugB,
+        });
 
     private static string? Validate(AdapterInstanceRecord r)
     {

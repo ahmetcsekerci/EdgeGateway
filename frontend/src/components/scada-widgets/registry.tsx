@@ -22,12 +22,18 @@ import {
   Power,
   MousePointerClick,
   Keyboard,
+  Cog,
+  Waypoints,
+  MoveHorizontal,
 } from "lucide-react";
 import type { WidgetType } from "./types";
 import {
   TankWidget,
   PumpWidget,
   ValveWidget,
+  PipeWidget,
+  MotorWidget,
+  ConveyorWidget,
   GaugeWidget,
   IndicatorWidget,
   ToggleWidget,
@@ -86,6 +92,27 @@ export const WIDGET_DEFINITIONS: WidgetDefinition[] = [
     label: "Valve",
     icon: LayoutGrid,
     component: ValveWidget,
+    group: "process",
+  },
+  {
+    type: "pipe",
+    label: "Pipe / Flow",
+    icon: Waypoints,
+    component: PipeWidget,
+    group: "process",
+  },
+  {
+    type: "motor",
+    label: "Motor",
+    icon: Cog,
+    component: MotorWidget,
+    group: "process",
+  },
+  {
+    type: "conveyor",
+    label: "Conveyor",
+    icon: MoveHorizontal,
+    component: ConveyorWidget,
     group: "process",
   },
   {

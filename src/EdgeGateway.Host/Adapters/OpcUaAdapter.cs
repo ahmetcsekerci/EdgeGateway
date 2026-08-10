@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using EdgeGateway.Core.Abstractions;
@@ -63,12 +64,13 @@ public sealed class OpcUaAdapter : IProtocolAdapter
     /// Örnek adından bağımsız, sabit <c>/data/certificates/opcua</c> altında:
     ///   own      — ağ geçidinin kendi istemci sertifikası (otomatik üretilir)
     ///   trusted  — güvenilen sunucu (eş) sertifikaları
-    ///   rejected — reddedilen sunucu sertifikaları (denetim/inceleme için)
+    ///   issuers   — güvenilen sertifika otoriteleri / ara sertifikalar
+    ///   rejected  — reddedilen sunucu sertifikaları (denetim/inceleme için)
     /// </summary>
     private static class OpcUaPki
     {
         public static string Root => Path.Combine(GatewayPaths.CertificatesDirectory, "opcua");
-        public static readonly string[] Stores = { "own", "trusted", "rejected" };
+        public static readonly string[] Stores = { "own", "trusted", "issuers", "rejected" };
     }
 
     /// <summary>PKI alt dizinlerini önceden oluşturur (SDK deposu açılışta patlamasın).</summary>
@@ -287,6 +289,11 @@ public sealed class OpcUaAdapter : IProtocolAdapter
                         StoreType = CertificateStoreType.Directory,
                         StorePath = Path.Combine(OpcUaPki.Root, "trusted")
                     },
+                    TrustedIssuerCertificates = new CertificateTrustList
+                    {
+                        StoreType = CertificateStoreType.Directory,
+                        StorePath = Path.Combine(OpcUaPki.Root, "issuers")
+                    },
                     // Reddedilen sunucu sertifikaları denetim için saklanır —
                     // /data/certificates/opcua/rejected. Operatör bir sertifikayı
                     // buradan güvenilir depoya taşıyarak MITM koruması altında onaylar.
@@ -348,7 +355,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter
             bool hasAppCertificate;
             try
             {
-                hasAppCertificate = await application.CheckApplicationInstanceCertificate(false, 2048)
+                hasAppCertificate = await application.CheckApplicationInstanceCertificatesAsync(false, 2048, ct)
                     .ConfigureAwait(false);
 
                 if (!hasAppCertificate)
@@ -383,7 +390,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter
             }
 
             UserIdentity userIdentity = _username is not null
-                ? new UserIdentity(_username, _password ?? string.Empty)
+                ? new UserIdentity(_username, Encoding.UTF8.GetBytes(_password ?? string.Empty))
                 : new UserIdentity(new AnonymousIdentityToken());
 
             _session = await Session.Create(

@@ -55,9 +55,11 @@ public static class ScadaEndpoints
 
         // --------------------------------------------------------- Geçmiş
         app.MapGet("/api/history/trend", GetTrend);
+        app.MapGet("/api/history/aggregate", GetAggregate);
         app.MapGet("/api/history", GetTagHistory);
 
-        // ------------------------------------------------ Kontrol (yazma)
+        // ------------------------------------------------ Kontrol (SBO + yazma)
+        app.MapPost("/api/tags/{id:long}/select", SelectForWrite);
         app.MapPost("/api/tags/{id:long}/write", WriteTag);
         app.MapGet("/api/tags/write-logs", GetWriteLogs);
 
@@ -84,9 +86,60 @@ public static class ScadaEndpoints
     /// Select-Before-Operate onayı istemcide alınır; sunucu ayrıca erişim (writable)
     /// denetimi yapar ve her denemeyi kaydeder.
     /// </summary>
+    /// <summary>
+    /// POST /api/tags/{id}/select — { "value": 123.45 }  (Select-Before-Operate 1. adım)
+    /// Yazma niyetini sunucuda kaydeder ve tek kullanımlık, süreli bir SBO belirteci
+    /// döndürür. Yalnızca yazılabilir (writable, hesaplanmamış) etiketler için başarılıdır.
+    /// </summary>
+    private static async Task<IResult> SelectForWrite(
+        HttpContext httpContext,
+        SboTokenStore sbo,
+        ITagRepository tags,
+        long id,
+        TagWriteRequest request,
+        CancellationToken ct)
+    {
+        if (!double.IsFinite(request.Value))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "Değer sonlu bir sayı olmalıdır." });
+        }
+
+        var tag = await tags.GetByIdAsync(id, ct);
+        if (tag is null)
+        {
+            return Results.NotFound(new ErrorResponse { Error = "Etiket bulunamadı." });
+        }
+        if (tag.IsCalculated || !tag.Writable)
+        {
+            return Results.Json(
+                new ErrorResponse { Error = "Etiket yazılabilir değil (salt okunur veya hesaplanan)." },
+                statusCode: 403);
+        }
+
+        var user = JwtIdentity.ResolveUser(httpContext.User);
+        var (token, expiresIn) = sbo.Select(id, request.Value, user);
+        return Results.Ok(new SboSelectResponse
+        {
+            Token = token,
+            ExpiresInSeconds = expiresIn,
+            TagId = tag.TagId,
+            Value = request.Value,
+        });
+    }
+
+    /// <summary>
+    /// POST /api/tags/{id}/write  —  { "value": 123.45, "token": "..." }  (SBO 2. adım)
+    ///
+    /// GÜVENLİK: JwtAuthMiddleware tarafından korunur (geçersiz/eksik token → 401,
+    /// Operator altı rol → 403). Denetim kaydına yazılan kullanıcı kimliği gövdeden
+    /// DEĞİL doğrulanmış JWT'den alınır. Sunucu tarafında ZORUNLU Select-Before-Operate:
+    /// yazma yalnızca aynı etiket/değer/kullanıcı için önceden alınmış GEÇERLİ bir SBO
+    /// belirteciyle kabul edilir (belirteç tek kullanımlıktır ve süre aşımına uğrar).
+    /// </summary>
     private static async Task<IResult> WriteTag(
         HttpContext httpContext,
         TagWriteService writer,
+        SboTokenStore sbo,
         long id,
         TagWriteRequest request,
         CancellationToken ct)
@@ -98,6 +151,18 @@ public static class ScadaEndpoints
 
         // Kimlik yalnızca doğrulanmış token'dan alınır — gövdedeki userId yok sayılır.
         var user = JwtIdentity.ResolveUser(httpContext.User);
+
+        // Sunucu tarafı SBO zorunluluğu: geçerli bir seçim (arm) belirteci olmadan yazma yok.
+        if (!sbo.TryConsume(request.Token, id, request.Value, user))
+        {
+            return Results.Json(
+                new ErrorResponse
+                {
+                    Error = "Select-Before-Operate: geçersiz ya da süresi dolmuş seçim. " +
+                            "Önce POST /api/tags/{id}/select ile yazmayı onaylayın.",
+                },
+                statusCode: 409);
+        }
 
         var result = await writer.WriteAsync(id, request.Value, user, ct);
 
@@ -358,13 +423,15 @@ public static class ScadaEndpoints
         => Results.Ok(await repo.GetSummaryAsync(ct));
 
     private static async Task<IResult> AcknowledgeAlarmEvent(
+        HttpContext context,
         IScadaAlarmRepository repo,
         AlarmEvaluatorService evaluator,
         long id,
         AckRequest? request,
         CancellationToken ct)
     {
-        var evt = await repo.AcknowledgeAsync(id, request?.AcknowledgedBy, ct);
+        _ = request; // Body actor is retained only for wire compatibility; never trusted.
+        var evt = await repo.AcknowledgeAsync(id, JwtIdentity.ResolveUser(context.User), ct);
         if (evt is null)
         {
             return Results.NotFound();
@@ -376,12 +443,14 @@ public static class ScadaEndpoints
     }
 
     private static async Task<IResult> AcknowledgeAllAlarmEvents(
+        HttpContext context,
         IScadaAlarmRepository repo,
         AlarmEvaluatorService evaluator,
         AckRequest? request,
         CancellationToken ct)
     {
-        var count = await repo.AcknowledgeAllAsync(request?.AcknowledgedBy, ct);
+        _ = request;
+        var count = await repo.AcknowledgeAllAsync(JwtIdentity.ResolveUser(context.User), ct);
 
         foreach (var evt in await repo.GetActiveEventsAsync(ct))
         {
@@ -399,6 +468,7 @@ public static class ScadaEndpoints
     /// Gövde: { "durationMinutes": 60, "reason": "Bakım çalışması" }
     /// </summary>
     private static async Task<IResult> ShelveEvent(
+        HttpContext context,
         IScadaAlarmRepository repo,
         AlarmEvaluatorService evaluator,
         long id,
@@ -408,7 +478,8 @@ public static class ScadaEndpoints
         var duration = Math.Clamp(request.DurationMinutes, 1, 1440); // 1dk - 24sa
         var until = DateTimeOffset.UtcNow.AddMinutes(duration);
 
-        var ok = await repo.ShelveAsync(id, until, request.UserId, request.Reason, ct);
+        var actor = JwtIdentity.ResolveUser(context.User);
+        var ok = await repo.ShelveAsync(id, until, actor, request.Reason, ct);
         if (!ok)
         {
             return Results.NotFound(new ErrorResponse { Error = "Alarm olayı bulunamadı." });
@@ -455,6 +526,7 @@ public static class ScadaEndpoints
     /// Gövde: { "durationMinutes": 120, "reason": "Planlı bakım" }
     /// </summary>
     private static async Task<IResult> SuppressRule(
+        HttpContext context,
         IScadaAlarmRepository repo,
         AlarmEvaluatorService evaluator,
         string id,
@@ -464,7 +536,8 @@ public static class ScadaEndpoints
         var duration = Math.Clamp(request.DurationMinutes, 1, 10080); // 1dk - 7 gün
         var until = DateTimeOffset.UtcNow.AddMinutes(duration);
 
-        var ok = await repo.SuppressRuleAsync(id, until, request.Reason, ct);
+        var actor = JwtIdentity.ResolveUser(context.User);
+        var ok = await repo.SuppressRuleAsync(id, until, actor, request.Reason, ct);
         if (!ok)
         {
             return Results.NotFound(new ErrorResponse { Error = "Alarm kuralı bulunamadı." });
@@ -473,7 +546,7 @@ public static class ScadaEndpoints
         // Değerlendirici önbelleğini tazele — bastırma anında etkili olsun.
         await evaluator.ReloadRulesAsync(ct);
 
-        return Results.Ok(new { ruleId = id, suppressUntil = until });
+        return Results.Ok(new { ruleId = id, suppressUntil = until, suppressedBy = actor });
     }
 
     /// <summary>
@@ -665,6 +738,43 @@ public static class ScadaEndpoints
     }
 
     /// <summary>
+    /// GET /api/history/aggregate?tagIds=a,b&amp;from=…&amp;to=…&amp;bucketSeconds=300
+    /// Zaman-kovalı toplama: her kova için sayım/min/max/ortalama. Uzun aralıkları
+    /// (gün/hafta) ham noktaya boğulmadan özetler. Aralık verilmezse son 24 saat;
+    /// bucketSeconds verilmezse 300sn (5 dk). Kova 5sn–86400sn (1 gün) ile sınırlıdır.
+    /// </summary>
+    private static async Task<IResult> GetAggregate(
+        HistoryQueryService history,
+        string? tagIds,
+        string? from,
+        string? to,
+        int? bucketSeconds,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(tagIds))
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "tagIds zorunludur (virgülle ayrılmış)." });
+        }
+
+        var toTime = ParseTime(to) ?? DateTimeOffset.UtcNow;
+        var fromTime = ParseTime(from) ?? toTime.AddHours(-24);
+        if (fromTime >= toTime)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "'from', 'to' değerinden küçük olmalıdır." });
+        }
+
+        var ids = tagIds
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .Take(20)
+            .ToList();
+
+        var bucket = Math.Clamp(bucketSeconds ?? 300, 5, 86400);
+        var result = await history.AggregateAsync(ids, fromTime, toTime, bucket, ct);
+        return Results.Ok(result);
+    }
+
+    /// <summary>
     /// GET /api/history?tagId=…&amp;from=…&amp;to=…&amp;maxPoints=1000
     /// Tek bir etiketin altörneklenmiş geçmiş serisini döndürür (Tag Detay görünümü).
     /// Zaman aralığı verilmezse son 1 saat kullanılır. Yanıt <see cref="TrendSeries"/>:
@@ -710,13 +820,28 @@ public static class ScadaEndpoints
 
 // ------------------------------------------------------------------- DTO'lar
 
-/// <summary>Etiket yazma (kontrol komutu) isteği.</summary>
+/// <summary>Etiket yazma (kontrol komutu) / SBO seçim isteği.</summary>
 public sealed class TagWriteRequest
 {
     public double Value { get; set; }
 
     /// <summary>Komutu veren operatör (denetim izi için).</summary>
     public string? UserId { get; set; }
+
+    /// <summary>
+    /// Select-Before-Operate belirteci. /write için zorunludur; /select tarafından
+    /// döndürülen tek kullanımlık, süreli belirteç buraya konur.
+    /// </summary>
+    public string? Token { get; set; }
+}
+
+/// <summary>SBO "select" (arm) yanıtı — tek kullanımlık belirteç ve süresi.</summary>
+public sealed class SboSelectResponse
+{
+    public string Token { get; set; } = string.Empty;
+    public int ExpiresInSeconds { get; set; }
+    public string TagId { get; set; } = string.Empty;
+    public double Value { get; set; }
 }
 
 /// <summary>İfade test/doğrulama isteği.</summary>
@@ -743,7 +868,10 @@ public sealed class ShelveRequest
     /// <summary>Raf süresi (dakika). 1-1440 arası (1dk - 24sa).</summary>
     public int DurationMinutes { get; set; } = 60;
 
-    /// <summary>Raf kaldıran kullanıcı (denetim izi için).</summary>
+    /// <summary>
+    /// Geriye dönük kablo uyumluluğu için kabul edilir fakat güvenilmez ve
+    /// kullanılmaz; aktör doğrulanmış JWT principal'ından alınır.
+    /// </summary>
     public string? UserId { get; set; }
 
     /// <summary>Raf kaldırma nedeni (opsiyonel).</summary>

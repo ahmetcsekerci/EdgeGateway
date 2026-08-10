@@ -235,6 +235,18 @@ export const acknowledgeAllAlarms = (acknowledgedBy?: string) =>
     body: JSON.stringify({ acknowledgedBy }),
   });
 
+/** Bir alarm olayını süreli olarak rafa kaldırır (time-bound suppression). */
+export const shelveAlarm = (
+  id: number,
+  durationMinutes: number,
+  reason: string,
+  userId = "operator",
+) =>
+  req<{ id: number; shelvedUntil: string }>(`/alarm-events/${id}/shelve`, {
+    method: "POST",
+    body: JSON.stringify({ durationMinutes, reason, userId }),
+  });
+
 // ----------------------------------------------------- SMTP
 
 export const getSmtpSettings = () => req<SmtpSettingsDto>("/smtp");
@@ -322,17 +334,38 @@ export async function writeTag(
   tagRowId: number,
   value: number,
 ): Promise<TagWriteResult> {
-  // GÜVENLİK: yazma uç noktası artık kimlik doğrulaması gerektirir. Kullanıcı
-  // kimliği sunucuda JWT'den alınır; gövdede userId GÖNDERİLMEZ. Oturum yoksa
-  // sunucu 401 döner ve UI operatörü giriş yapmaya yönlendirmelidir.
+  // GÜVENLİK: yazma uç noktası kimlik doğrulaması + SUNUCU TARAFI Select-Before-Operate
+  // gerektirir. Önce /select (arm) tek kullanımlık bir belirteç üretir, ardından /write
+  // (operate) bu belirteçle çağrılır. Kullanıcı kimliği sunucuda JWT'den alınır.
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const token = localStorage.getItem(TOKEN_KEY);
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`/api/tags/${tagRowId}/write`, {
+  // 1) SBO select (arm)
+  const selRes = await fetch(`/api/tags/${tagRowId}/select`, {
     method: "POST",
     headers,
     body: JSON.stringify({ value }),
+  });
+  const selText = await selRes.text();
+  if (!selRes.ok) {
+    const p = selText ? (JSON.parse(selText) as { error?: string }) : null;
+    const message =
+      selRes.status === 401
+        ? "Oturum gerekli: yazma komutu için giriş yapın."
+        : selRes.status === 403
+          ? p?.error ?? "Yetkisiz veya yazılabilir olmayan etiket."
+          : p?.error ?? `Seçim reddedildi (HTTP ${selRes.status})`;
+    console.error("SBO select refused:", message);
+    throw new Error(message);
+  }
+  const sel = JSON.parse(selText) as { token: string };
+
+  // 2) SBO operate (write) — belirteçle.
+  const res = await fetch(`/api/tags/${tagRowId}/write`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ value, token: sel.token }),
   });
 
   const text = await res.text();

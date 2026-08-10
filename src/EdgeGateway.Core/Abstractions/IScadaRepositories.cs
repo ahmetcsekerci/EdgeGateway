@@ -37,10 +37,12 @@ public interface IScadaAlarmRepository
     Task<ScadaAlarmEvent?> GetOpenEventAsync(string ruleId, CancellationToken ct = default);
 
     /// <summary>
-    /// Onaylanmamış tüm olayları döndürür (ActiveUnack, ClearedUnack).
-    /// ISA-18.2: Yeniden başlatmada tüm açık döngüleri hatırlamak için kullanılır.
+    /// Henüz tamamlanmamış alarm yaşam döngülerini döndürür
+    /// (ActiveUnack, ActiveAck, ClearedUnack). Yeniden başlatma veya HA devralma
+    /// sonrasında onaylanmış ancak hâlâ aktif alarmlar da açık kabul edilmelidir;
+    /// yalnızca ClearedAck yeni bir ilk tetikleme kenarı için yeniden silahlanmıştır.
     /// </summary>
-    Task<List<ScadaAlarmEvent>> GetAllUnacknowledgedEventsAsync(CancellationToken ct = default);
+    Task<List<ScadaAlarmEvent>> GetOpenLifecycleEventsAsync(CancellationToken ct = default);
 
     Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
 
@@ -104,7 +106,12 @@ public interface IScadaAlarmRepository
     /// Bastırma süresince kurala ait yeni olay tetiklenmez.
     /// Bakım çalışmaları sırasında yanlış alarm yağmurunu önler.
     /// </summary>
-    Task<bool> SuppressRuleAsync(string ruleId, DateTimeOffset until, string? reason, CancellationToken ct = default);
+    Task<bool> SuppressRuleAsync(
+        string ruleId,
+        DateTimeOffset until,
+        string? suppressedBy,
+        string? reason,
+        CancellationToken ct = default);
 
     /// <summary>Kural bastırmasını manuel olarak kaldırır.</summary>
     Task<bool> UnsuppressRuleAsync(string ruleId, CancellationToken ct = default);

@@ -135,6 +135,12 @@ public sealed class ScadaAlarmRule
     /// <summary>Bastırma sebebi (denetim izi için).</summary>
     public string? SuppressReason { get; set; }
 
+    /// <summary>
+    /// Bastırmayı başlatan doğrulanmış kullanıcı kimliği. Bu değer istemci
+    /// gövdesinden değil JWT principal'ından türetilir.
+    /// </summary>
+    public string? SuppressedBy { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

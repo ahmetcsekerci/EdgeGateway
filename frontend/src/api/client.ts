@@ -24,6 +24,14 @@ import type {
   DiscoveryResponse,
   DiscoveryProgress,
   ImportResult,
+  DiagnosticsSnapshot,
+  GenerateReportRequest,
+  OeeDashboardResponse,
+  ReportArtifactDownload,
+  ReportFormat,
+  ReportGenerationLog,
+  ReportSchedule,
+  ReportScheduleInput,
 } from "./types";
 
 const BASE = "/api";
@@ -176,6 +184,21 @@ export async function bulkDeleteTags(
   return request<{ deleted: number; requested: number }>("/tags/bulk-delete", {
     method: "POST",
     body: JSON.stringify({ ids }),
+  });
+}
+
+/**
+ * Seçili etiketlere ortak alan değişikliği uygular (POST /api/tags/bulk-update):
+ * etkinleştir/pasifleştir (enabled) ve/veya adaptör/cihaz yeniden atama.
+ * Yalnızca verilen alanlar gönderilir.
+ */
+export async function bulkUpdateTags(
+  ids: number[],
+  changes: { enabled?: boolean; adapterInstance?: string },
+): Promise<{ updated: number; requested: number }> {
+  return request<{ updated: number; requested: number }>("/tags/bulk-update", {
+    method: "POST",
+    body: JSON.stringify({ ids, ...changes }),
   });
 }
 
@@ -388,4 +411,115 @@ export async function importDiscoveredTags(
     method: "POST",
     body: JSON.stringify({ tags }),
   });
+}
+
+// =====================================================
+// Phase 3 — Scheduled reports
+// =====================================================
+
+export async function getReportSchedules(): Promise<ReportSchedule[]> {
+  return request<ReportSchedule[]>("/reports/schedules");
+}
+
+export async function createReportSchedule(
+  schedule: ReportScheduleInput,
+): Promise<ReportSchedule> {
+  return request<ReportSchedule>("/reports/schedules", {
+    method: "POST",
+    body: JSON.stringify(schedule),
+  });
+}
+
+export async function updateReportSchedule(
+  id: string,
+  schedule: ReportScheduleInput,
+): Promise<ReportSchedule> {
+  return request<ReportSchedule>(`/reports/schedules/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(schedule),
+  });
+}
+
+export async function deleteReportSchedule(id: string): Promise<void> {
+  await request<void>(`/reports/schedules/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function getReportLogs(limit = 100): Promise<ReportGenerationLog[]> {
+  return request<ReportGenerationLog[]>(
+    `/reports/logs?limit=${encodeURIComponent(limit)}`,
+  );
+}
+
+export async function generateReport(
+  body: GenerateReportRequest,
+): Promise<ReportGenerationLog> {
+  return request<ReportGenerationLog>("/reports/generate", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+function contentDispositionFileName(value: string | null): string | null {
+  if (!value) return null;
+  const utf8 = value.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  if (utf8) {
+    try {
+      return decodeURIComponent(utf8.replace(/^"|"$/g, ""));
+    } catch {
+      return utf8.replace(/^"|"$/g, "");
+    }
+  }
+  return value.match(/filename="?([^";]+)"?/i)?.[1] ?? null;
+}
+
+/**
+ * Fetches a report artifact with the JWT in the Authorization header. The token
+ * never appears in a URL, DOM attribute, browser history entry, or log message.
+ */
+export async function downloadReportArtifact(
+  logId: string,
+  format: ReportFormat,
+): Promise<ReportArtifactDownload> {
+  const path = `/reports/logs/${encodeURIComponent(logId)}/download/${encodeURIComponent(format)}`;
+  const token = getToken();
+  const res = await fetch(`${BASE}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+
+  if (res.status === 401) {
+    clearToken();
+    if (logoutCallback) logoutCallback();
+    throw new Error("Session expired. Please login again.");
+  }
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "Unable to download artifact");
+    throw new Error(`Download failed (${res.status}): ${detail}`);
+  }
+
+  const extension = format === "Pdf" ? "pdf" : "xlsx";
+  return {
+    blob: await res.blob(),
+    fileName:
+      contentDispositionFileName(res.headers.get("Content-Disposition")) ??
+      `report-${logId}.${extension}`,
+  };
+}
+
+// =====================================================
+// Phase 3 — OEE dashboard
+// =====================================================
+
+export async function getOeeDashboard(
+  windowHours = 24,
+  shiftHours = 8,
+): Promise<OeeDashboardResponse> {
+  return request<OeeDashboardResponse>(
+    `/oee/dashboard?windowHours=${encodeURIComponent(windowHours)}&shiftHours=${encodeURIComponent(shiftHours)}`,
+  );
+}
+
+export async function getDiagnostics(): Promise<DiagnosticsSnapshot> {
+  return request<DiagnosticsSnapshot>("/diagnostics");
 }

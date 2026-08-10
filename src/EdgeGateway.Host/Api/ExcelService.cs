@@ -36,6 +36,7 @@ public sealed class ExcelService
                               "Protocol", "AdapterInstance", "Address",
                               "ScanRateMs", "Deadband", "Enabled",
                               "IsCalculated", "Expression", "Writable",
+                              "RawMin", "RawMax", "ScaledMin", "ScaledMax",
                               "CreatedAt", "UpdatedAt" };
         for (int i = 0; i < headers.Length; i++)
             ws.Cell(1, i + 1).Value = headers[i];
@@ -64,8 +65,12 @@ public sealed class ExcelService
             ws.Cell(row, 13).Value = tag.IsCalculated ? "Yes" : "No";
             ws.Cell(row, 14).Value = tag.Expression ?? string.Empty;
             ws.Cell(row, 15).Value = tag.Writable ? "Yes" : "No";
-            ws.Cell(row, 16).Value = tag.CreatedAt.ToString("O");
-            ws.Cell(row, 17).Value = tag.UpdatedAt.ToString("O");
+            ws.Cell(row, 16).Value = tag.RawMin.HasValue ? tag.RawMin.Value : Blank.Value;
+            ws.Cell(row, 17).Value = tag.RawMax.HasValue ? tag.RawMax.Value : Blank.Value;
+            ws.Cell(row, 18).Value = tag.ScaledMin.HasValue ? tag.ScaledMin.Value : Blank.Value;
+            ws.Cell(row, 19).Value = tag.ScaledMax.HasValue ? tag.ScaledMax.Value : Blank.Value;
+            ws.Cell(row, 20).Value = tag.CreatedAt.ToString("O");
+            ws.Cell(row, 21).Value = tag.UpdatedAt.ToString("O");
             row++;
         }
 
@@ -124,6 +129,11 @@ public sealed class ExcelService
                     IsCalculated = GetString(xlRow, 13)?.Equals("Yes", StringComparison.OrdinalIgnoreCase) ?? false,
                     Expression = GetString(xlRow, 14) ?? string.Empty,
                     Writable = GetString(xlRow, 15)?.Equals("Yes", StringComparison.OrdinalIgnoreCase) ?? false,
+                    // Raw→EU ölçekleme (opsiyonel; hücre yoksa/boşsa null → ölçekleme uygulanmaz).
+                    RawMin = GetNullableDouble(xlRow, 16),
+                    RawMax = GetNullableDouble(xlRow, 17),
+                    ScaledMin = GetNullableDouble(xlRow, 18),
+                    ScaledMax = GetNullableDouble(xlRow, 19),
                     CreatedAt = DateTimeOffset.UtcNow,
                     UpdatedAt = DateTimeOffset.UtcNow,
                 };
@@ -167,7 +177,8 @@ public sealed class ExcelService
         var headers = new[] { "Id", "TagId", "Name", "Description", "DataType", "Unit",
                               "Protocol", "AdapterInstance", "Address",
                               "ScanRateMs", "Deadband", "Enabled",
-                              "IsCalculated", "Expression", "Writable" };
+                              "IsCalculated", "Expression", "Writable",
+                              "RawMin", "RawMax", "ScaledMin", "ScaledMax" };
 
         for (int i = 0; i < headers.Length; i++)
         {
@@ -180,7 +191,8 @@ public sealed class ExcelService
         // Örnek satır
         var sample = new[] { "0", "TAG_001", "Motor Speed", "Main conveyor motor",
                              "float", "RPM", "ModbusTcp", "modbus-gw-1", "HR40001",
-                             "1000", "0.5", "Yes", "No", "", "No" };
+                             "1000", "0.5", "Yes", "No", "", "No",
+                             "0", "65535", "0", "100" };
         for (int i = 0; i < sample.Length; i++)
             ws.Cell(2, i + 1).Value = sample[i];
 
@@ -218,5 +230,12 @@ public sealed class ExcelService
         var cell = row.Cell(col);
         if (cell.IsEmpty()) return defaultValue;
         return cell.TryGetValue<double>(out var val) ? val : defaultValue;
+    }
+
+    private static double? GetNullableDouble(IXLRangeRow row, int col)
+    {
+        var cell = row.Cell(col);
+        if (cell.IsEmpty()) return null;
+        return cell.TryGetValue<double>(out var val) ? val : (double?)null;
     }
 }

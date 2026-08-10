@@ -6,6 +6,7 @@ import {
   updateTag,
   deleteTag,
   bulkDeleteTags,
+  bulkUpdateTags,
 } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
 import { listAdapters, type AdapterInstanceRecord } from "@/api/adapters";
@@ -17,15 +18,19 @@ import {
   Eye,
   Upload,
   Download,
+  FolderTree,
   ChevronLeft,
   ChevronRight,
   Loader2,
   X,
+  Zap,
 } from "lucide-react";
+import { writeTag } from "@/api/scada";
 // NOT: 'xlsx' (~900 KB) yalnızca içe/dışa aktarım anında dinamik olarak
 // yüklenir (await import) — ana paket boyutundan çıkarılır (code splitting).
 import DiscoveryModal from "@/components/DiscoveryModal";
 import CalculatedTagModal from "@/components/CalculatedTagModal";
+import TagHierarchyTree, { matchesPrefix } from "@/components/TagHierarchyTree";
 import { Calculator } from "lucide-react";
 
 // --------- helpers ---------
@@ -98,6 +103,20 @@ export default function TagsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  // Hiyerarşi ağacı (Area→Equipment) görünürlüğü ve seçili yol öneki.
+  const TREE_KEY = "edgegateway_tags_tree";
+  const [showTree, setShowTree] = useState(
+    () => localStorage.getItem(TREE_KEY) === "1",
+  );
+  const [treePrefix, setTreePrefix] = useState<string[]>([]);
+  const toggleTree = () => {
+    setShowTree((v) => {
+      const nv = !v;
+      localStorage.setItem(TREE_KEY, nv ? "1" : "0");
+      if (!nv) setTreePrefix([]);
+      return nv;
+    });
+  };
   const [filterProtocol, setFilterProtocol] = useState("all");
   const [filterActive, setFilterActive] = useState<
     "all" | "active" | "inactive"
@@ -109,6 +128,7 @@ export default function TagsPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const headerCbRef = useRef<HTMLInputElement>(null);
 
   // Modal state
@@ -118,6 +138,43 @@ export default function TagsPage() {
 
   // Delete confirm
   const [deleteTarget, setDeleteTarget] = useState<TagDefinition | null>(null);
+
+  // Değer zorlama (force/simulate) — yazılabilir etikete manuel kontrol değeri
+  const [forceTarget, setForceTarget] = useState<TagDefinition | null>(null);
+  const [forceValue, setForceValue] = useState("");
+  const [forcing, setForcing] = useState(false);
+  const [forceMsg, setForceMsg] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  );
+
+  const openForce = (t: TagDefinition) => {
+    setForceTarget(t);
+    setForceValue("");
+    setForceMsg(null);
+  };
+
+  const submitForce = async () => {
+    if (!forceTarget || forceTarget.id == null) return;
+    const num = Number(forceValue);
+    if (forceValue.trim() === "" || Number.isNaN(num)) {
+      setForceMsg({ ok: false, text: "Geçerli bir sayısal değer girin." });
+      return;
+    }
+    setForcing(true);
+    setForceMsg(null);
+    try {
+      // writeTag sunucu tarafı SBO akışını yürütür: /select (arm) → /write (operate).
+      await writeTag(forceTarget.id, num);
+      setForceMsg({ ok: true, text: `Değer yazıldı: ${num}` });
+    } catch (e) {
+      setForceMsg({
+        ok: false,
+        text: e instanceof Error ? e.message : "Yazma başarısız.",
+      });
+    } finally {
+      setForcing(false);
+    }
+  };
 
   // Discovery modal
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
@@ -174,8 +231,11 @@ export default function TagsPage() {
         (t) => (t.protocol || "").toLowerCase() === filterProtocol,
       );
     }
+    if (treePrefix.length > 0) {
+      list = list.filter((t) => matchesPrefix(t.tagId, treePrefix));
+    }
     return list;
-  }, [tags, search, filterActive, filterProtocol, tab]);
+  }, [tags, search, filterActive, filterProtocol, tab, treePrefix]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -282,6 +342,23 @@ export default function TagsPage() {
       setError(e instanceof Error ? e.message : "Bulk delete failed");
     } finally {
       setBulkDeleting(false);
+    }
+  };
+
+  // Seçili etiketlere ortak alan değişikliği (etkinleştir/pasifleştir, adaptör yeniden atama).
+  const runBulkUpdate = async (changes: { enabled?: boolean; adapterInstance?: string }) => {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setError(null);
+    try {
+      await bulkUpdateTags(ids, changes);
+      clearSelection();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Bulk update failed");
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -518,10 +595,31 @@ export default function TagsPage() {
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
+
+        <button
+          onClick={toggleTree}
+          title="Toggle Area/Equipment hierarchy tree"
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs border ${
+            showTree
+              ? "bg-industrial-900/50 text-industrial-200 border-industrial-700"
+              : "bg-gray-800 text-gray-300 border-gray-700 hover:bg-gray-700"
+          }`}
+        >
+          <FolderTree size={14} /> Hierarchy
+        </button>
       </div>
 
-      {/* Table */}
+      {/* Table (+ optional hierarchy tree) */}
       <div className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+        <div className="flex">
+          {showTree && (
+            <TagHierarchyTree
+              tags={tags.filter((t) => (tab === "calculated" ? t.isCalculated : !t.isCalculated))}
+              selected={treePrefix}
+              onSelect={(p) => { setTreePrefix(p); setPage(0); }}
+            />
+          )}
+          <div className="flex-1 min-w-0">
         {loading ? (
           <div className="px-4 py-10 text-center text-gray-500 flex items-center justify-center gap-2">
             <Loader2 size={16} className="animate-spin" /> Loading...
@@ -662,6 +760,15 @@ export default function TagsPage() {
                         >
                           <Edit size={14} />
                         </button>
+                        {!t.isCalculated && t.writable && t.id != null && (
+                          <button
+                            onClick={() => openForce(t)}
+                            className="p-1 rounded hover:bg-amber-900/40 text-gray-400 hover:text-amber-400"
+                            title="Değer zorla / kontrol komutu gönder"
+                          >
+                            <Zap size={14} />
+                          </button>
+                        )}
                         <button
                           onClick={() => setDeleteTarget(t)}
                           className="p-1 rounded hover:bg-red-900/40 text-gray-400 hover:text-red-400"
@@ -703,6 +810,8 @@ export default function TagsPage() {
             </div>
           </div>
         )}
+          </div>
+        </div>
       </div>
 
       {/* ----------- Modal ----------- */}
@@ -923,6 +1032,64 @@ export default function TagsPage() {
         </div>
       )}
 
+      {/* ----------- Değer Zorlama (Force / Simulate) ----------- */}
+      {forceTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-sm mx-4 p-6">
+            <div className="flex items-center gap-2 mb-3">
+              <Zap size={20} className="text-amber-400" />
+              <h3 className="text-gray-100 text-sm font-semibold">
+                Değer Zorla / Kontrol Komutu
+              </h3>
+            </div>
+            <p className="text-gray-500 text-xs font-mono break-all mb-1">
+              {forceTarget.tagId}
+            </p>
+            <p className="text-gray-500 text-[11px] mb-4">
+              Bu değer sunucu tarafı Select-Before-Operate ile yazılır ve denetim
+              günlüğüne kaydedilir{forceTarget.unit ? ` · ${forceTarget.unit}` : ""}.
+            </p>
+            <input
+              type="number"
+              step="any"
+              autoFocus
+              value={forceValue}
+              onChange={(e) => setForceValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !forcing) submitForce();
+              }}
+              placeholder="Yazılacak sayısal değer"
+              className="w-full px-3 py-2 rounded bg-gray-950 border border-gray-700 text-gray-100 text-sm font-mono focus:outline-none focus:border-amber-600"
+            />
+            {forceMsg && (
+              <p
+                className={`mt-3 text-xs ${
+                  forceMsg.ok ? "text-emerald-400" : "text-red-400"
+                }`}
+              >
+                {forceMsg.text}
+              </p>
+            )}
+            <div className="flex justify-end gap-3 mt-5">
+              <button
+                onClick={() => setForceTarget(null)}
+                className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700"
+              >
+                {forceMsg?.ok ? "Kapat" : "İptal"}
+              </button>
+              <button
+                onClick={submitForce}
+                disabled={forcing}
+                className="px-4 py-1.5 rounded text-xs bg-amber-700 text-white hover:bg-amber-600 disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {forcing && <Loader2 size={12} className="animate-spin" />}
+                Yaz
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ----------- Floating Bulk Toolbar ----------- */}
       {selected.size > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 rounded-lg bg-gray-900 border border-gray-700 shadow-2xl">
@@ -935,9 +1102,46 @@ export default function TagsPage() {
           >
             Clear
           </button>
+
+          {/* Toplu düzenleme (Supervisor+): etkinleştir / pasifleştir / adaptör yeniden ata */}
+          <button
+            onClick={() => runBulkUpdate({ enabled: true })}
+            disabled={bulkBusy}
+            className="px-3 py-1.5 rounded text-xs bg-emerald-800/70 text-emerald-100 hover:bg-emerald-700 disabled:opacity-50"
+          >
+            Enable
+          </button>
+          <button
+            onClick={() => runBulkUpdate({ enabled: false })}
+            disabled={bulkBusy}
+            className="px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 disabled:opacity-50"
+          >
+            Disable
+          </button>
+          <select
+            disabled={bulkBusy}
+            value=""
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v) runBulkUpdate({ adapterInstance: v });
+            }}
+            title="Reassign selected tags to an adapter/device"
+            className="px-2 py-1.5 rounded text-xs bg-gray-800 border border-gray-700 text-gray-300 disabled:opacity-50"
+          >
+            <option value="">Reassign adapter…</option>
+            {adapters.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name || a.id}
+              </option>
+            ))}
+          </select>
+
+          {bulkBusy && <Loader2 size={14} className="animate-spin text-gray-400" />}
+
           <button
             onClick={() => setBulkDeleteOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-red-700 text-white hover:bg-red-600"
+            disabled={bulkBusy}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-red-700 text-white hover:bg-red-600 disabled:opacity-50"
           >
             <Trash2 size={14} /> Delete Selected ({selected.size})
           </button>

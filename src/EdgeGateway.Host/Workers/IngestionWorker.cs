@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Core.Filters;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Scada;
@@ -31,11 +32,21 @@ public sealed class IngestionWorker : BackgroundService
 
     private readonly Channel<TagValue> _channel;
     private readonly ITagFilter _tagFilter;
+    private readonly ITagRepository _tags;
     private readonly ISqliteBatchWriter _batchWriter;
+
+    // Etiket-başına deadband önbelleği (yalnızca kendi deadband'i > 0 olan etiketler).
+    // Diğer etiketler genel (global) deadband filtresine düşer. Yalnızca tek okuyucu
+    // (ingestion döngüsü) thread'inde okunur/yazılır → kilit gerekmez; referans atomik
+    // olarak değiştirilir. Periyodik olarak tazelenir (etiket düzenlemeleri yansısın).
+    private Dictionary<string, double> _tagDeadbands = new(StringComparer.Ordinal);
+    private DateTime _lastTagRefresh = DateTime.MinValue;
+    private static readonly TimeSpan TagRefreshInterval = TimeSpan.FromSeconds(30);
     private readonly IAlarmEngine _alarmEngine;
     private readonly AlarmEvaluatorService _scadaAlarms;
     private readonly CalculatedTagEvaluator _calculated;
     private readonly TelemetryBroadcaster _broadcaster;
+    private readonly IGatewayLeadership _leadership;
     private readonly ILogger<IngestionWorker> _logger;
 
     // Kanal kapasitesi ve backpressure izleme.
@@ -106,20 +117,24 @@ public sealed class IngestionWorker : BackgroundService
     /// </summary>
     public IngestionWorker(
         ITagFilter tagFilter,
+        ITagRepository tags,
         ISqliteBatchWriter batchWriter,
         IAlarmEngine alarmEngine,
         AlarmEvaluatorService scadaAlarms,
         CalculatedTagEvaluator calculated,
         TelemetryBroadcaster broadcaster,
+        IGatewayLeadership leadership,
         IConfiguration configuration,
         ILogger<IngestionWorker> logger)
     {
         _tagFilter = tagFilter;
+        _tags = tags;
         _batchWriter = batchWriter;
         _alarmEngine = alarmEngine;
         _scadaAlarms = scadaAlarms;
         _calculated = calculated;
         _broadcaster = broadcaster;
+        _leadership = leadership;
         _logger = logger;
 
         var configured = configuration.GetValue<int>("ChannelCapacity");
@@ -151,6 +166,9 @@ public sealed class IngestionWorker : BackgroundService
         {
             while (!stoppingToken.IsCancellationRequested)
             {
+                // Etiket-başına deadband önbelleğini periyodik tazele (throttle: 30sn).
+                await RefreshTagDeadbandsAsync(stoppingToken);
+
                 using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 waitCts.CancelAfter(FlushInterval);
 
@@ -267,6 +285,14 @@ public sealed class IngestionWorker : BackgroundService
         List<SensorRecord> batch,
         CancellationToken ct)
     {
+        // Passive instances keep their local database synchronized from the active
+        // replica. Values already queued during a role transition must therefore be
+        // discarded before they can write telemetry or create duplicate alarms.
+        if (!_leadership.IsReady || !_leadership.IsLeader)
+        {
+            return false;
+        }
+
         if (!ProcessValue(tagValue, _lastKnownValues, batch))
         {
             return false;
@@ -290,7 +316,13 @@ public sealed class IngestionWorker : BackgroundService
     {
         lastKnownValues.TryGetValue(current.TagId, out var previous);
 
-        if (!_tagFilter.ShouldProcess(current, previous))
+        // Etiketin KENDİ deadband'i tanımlıysa (>0) onu uygula; aksi hâlde genel
+        // (global) deadband filtresine düş. Böylece her etiket kendi eşiğiyle süzülür.
+        bool pass = _tagDeadbands.TryGetValue(current.TagId, out var perTag) && perTag > 0
+            ? DeadbandFilter.Passes(current, previous, perTag)
+            : _tagFilter.ShouldProcess(current, previous);
+
+        if (!pass)
         {
             return false;
         }
@@ -319,12 +351,53 @@ public sealed class IngestionWorker : BackgroundService
     }
 
     /// <summary>
+    /// Etiket-başına deadband önbelleğini yeniler (throttle: <see cref="TagRefreshInterval"/>).
+    /// Yalnızca kendi <c>Deadband &gt; 0</c> olan etiketler eklenir; diğerleri genel filtreye
+    /// düşer. Etiket deposu okunamazsa mevcut önbellek korunur (alım hattı bozulmaz).
+    /// </summary>
+    private async Task RefreshTagDeadbandsAsync(CancellationToken ct)
+    {
+        if (DateTime.UtcNow - _lastTagRefresh < TagRefreshInterval)
+        {
+            return;
+        }
+        _lastTagRefresh = DateTime.UtcNow;
+
+        try
+        {
+            var all = await _tags.GetAllAsync(ct);
+            var map = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var t in all)
+            {
+                if (t.Deadband > 0 && !string.IsNullOrEmpty(t.TagId))
+                {
+                    map[t.TagId] = t.Deadband;
+                }
+            }
+            // Referans atomik olarak değiştirilir (tek okuyucu thread).
+            _tagDeadbands = map;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Etiket-başına deadband önbelleği yenilenemedi; mevcut önbellek korunuyor.");
+        }
+    }
+
+    /// <summary>
     /// Yığındaki kayıtları toplu olarak yazar ve loglar.
     /// </summary>
     private async Task FlushBatchAsync(List<SensorRecord> batch, CancellationToken cancellationToken)
     {
         if (batch.Count == 0)
         {
+            return;
+        }
+
+        if (!_leadership.IsReady || !_leadership.IsLeader)
+        {
+            _logger.LogDebug(
+                "HA rolü pasife geçti; sırada kalan {Count} telemetri kaydı yazılmadan bırakıldı.",
+                batch.Count);
             return;
         }
 

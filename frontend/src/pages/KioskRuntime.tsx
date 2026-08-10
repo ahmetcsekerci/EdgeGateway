@@ -549,9 +549,41 @@ function ScreenLayer({
   );
   const canvas = doc.canvas ?? {};
 
+  // Görünüm alanı ölçümü — ekran, tasarım tuvalini herhangi bir çözünürlükte
+  // kaydırma çubuğu olmadan sığdırmak için ORANTILI olarak ölçeklenir (letterbox).
+  const outerRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = outerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const cr = entries[0].contentRect;
+      setSize({ w: cr.width, h: cr.height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Tasarım tuvali boyutu = tüm widget'ları saran kutu, tabanı 1200×700 (AI/tasarımcı
+  // varsayılan tuvali). Böylece elle taşan ekranlar dahi tamamen görünür kalır.
+  const { designW, designH } = useMemo(() => {
+    const pad = 40;
+    let w = 1200, h = 700;
+    for (const wd of doc.widgets) {
+      w = Math.max(w, (wd.x ?? 0) + (wd.w ?? 0) + pad);
+      h = Math.max(h, (wd.y ?? 0) + (wd.h ?? 0) + pad);
+    }
+    return { designW: w, designH: h };
+  }, [doc.widgets]);
+
+  const scale = size.w > 0 && size.h > 0 ? Math.min(size.w / designW, size.h / designH) : 1;
+  const offsetX = Math.max(0, (size.w - designW * scale) / 2);
+  const offsetY = Math.max(0, (size.h - designH * scale) / 2);
+
   return (
     <div
-      className="absolute inset-0 transition-opacity duration-500"
+      ref={outerRef}
+      className="absolute inset-0 overflow-hidden transition-opacity duration-500"
       style={{
         opacity: visible ? 1 : 0,
         pointerEvents: visible ? "auto" : "none",
@@ -564,44 +596,56 @@ function ScreenLayer({
       }}
       aria-hidden={!visible}
     >
-      {/* Izgara arka plan (Grid Engineering teması) — tasarımcıdaki
-          görünümle birebir eşleşir. */}
-      {canvas.showGrid && (
-        <div
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            backgroundImage:
-              "linear-gradient(to right, rgba(148,163,184,.14) 1px, transparent 1px)," +
-              "linear-gradient(to bottom, rgba(148,163,184,.14) 1px, transparent 1px)",
-            backgroundSize: `${canvas.gridSize ?? 10}px ${canvas.gridSize ?? 10}px`,
-          }}
-        />
-      )}
-      {[...doc.widgets]
-        .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
-        .map((w) => {
-          const def = getWidgetDefinition(w.type);
-          const Component = def?.component;
-          return (
-            <div
-              key={w.id}
-              className="absolute"
-              style={{
-                left: w.x,
-                top: w.y,
-                width: w.w,
-                height: w.h,
-                zIndex: w.z ?? 0,
-              }}
-            >
-              {Component ? (
-                <Component widget={w} />
-              ) : (
-                <UnknownWidget type={w.type} />
-              )}
-            </div>
-          );
-        })}
+      {/* Ölçeklenen tasarım tuvali — widget'lar ve ızgara birlikte ölçeklenir. */}
+      <div
+        style={{
+          position: "absolute",
+          left: offsetX,
+          top: offsetY,
+          width: designW,
+          height: designH,
+          transform: `scale(${scale})`,
+          transformOrigin: "top left",
+        }}
+      >
+        {/* Izgara arka plan (Grid Engineering teması). */}
+        {canvas.showGrid && (
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              backgroundImage:
+                "linear-gradient(to right, rgba(148,163,184,.14) 1px, transparent 1px)," +
+                "linear-gradient(to bottom, rgba(148,163,184,.14) 1px, transparent 1px)",
+              backgroundSize: `${canvas.gridSize ?? 10}px ${canvas.gridSize ?? 10}px`,
+            }}
+          />
+        )}
+        {[...doc.widgets]
+          .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
+          .map((w) => {
+            const def = getWidgetDefinition(w.type);
+            const Component = def?.component;
+            return (
+              <div
+                key={w.id}
+                className="absolute"
+                style={{
+                  left: w.x,
+                  top: w.y,
+                  width: w.w,
+                  height: w.h,
+                  zIndex: w.z ?? 0,
+                }}
+              >
+                {Component ? (
+                  <Component widget={w} />
+                ) : (
+                  <UnknownWidget type={w.type} />
+                )}
+              </div>
+            );
+          })}
+      </div>
     </div>
   );
 }

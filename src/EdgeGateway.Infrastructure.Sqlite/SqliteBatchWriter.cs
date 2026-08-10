@@ -141,10 +141,10 @@ public sealed class SqliteBatchWriter : ISqliteBatchWriter
             var createdAtParam = $"@CreatedAt{i}";
 
             parameters.Add(tagIdParam, record.TagId);
-            parameters.Add(timestampParam, record.Timestamp.ToString("O", CultureInfo.InvariantCulture));
+            parameters.Add(timestampParam, record.Timestamp.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
             parameters.Add(valueParam, record.Value);
             parameters.Add(qualityParam, (int)record.Quality);
-            parameters.Add(createdAtParam, record.CreatedAt.ToString("O", CultureInfo.InvariantCulture));
+            parameters.Add(createdAtParam, record.CreatedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
 
             valueClauses[i] = $"({tagIdParam}, {timestampParam}, {valueParam}, {qualityParam}, {createdAtParam})";
         }

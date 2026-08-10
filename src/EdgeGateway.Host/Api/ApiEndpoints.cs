@@ -36,6 +36,7 @@ public static class ApiEndpoints
         tags.MapPut("/{id:long}", UpdateTag);
         tags.MapDelete("/{id:long}", DeleteTag);
         tags.MapPost("/bulk-delete", BulkDeleteTags);
+        tags.MapPost("/bulk-update", BulkUpdateTags);
         tags.MapPost("/import", ImportTags);
         tags.MapGet("/export/excel", ExportTagsToExcel);
         tags.MapGet("/template/excel", GetExcelTemplate);
@@ -233,6 +234,48 @@ public static class ApiEndpoints
         return Results.Ok(new BulkDeleteResponse { Deleted = deleted, Requested = request.Ids.Count });
     }
 
+    /// <summary>
+    /// POST /api/tags/bulk-update — { "ids": [...], "enabled": true, "adapterInstance": "..." }
+    /// Seçili etiketlere ortak alan değişikliği uygular (etkinleştir/pasifleştir ve/veya
+    /// adaptör/cihaz yeniden atama). Yalnızca gönderilen alanlar değişir. Adaptör
+    /// eşlemeleri tüm güncellemeler bittikten SONRA bir kez tazelenir. (Supervisor+)
+    /// </summary>
+    private static async Task<IResult> BulkUpdateTags(
+        ITagRepository repo,
+        AdapterTagSynchronizer synchronizer,
+        BulkUpdateTagsRequest request,
+        CancellationToken ct)
+    {
+        if (request.Ids is null || request.Ids.Count == 0)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "En az bir etiket kimliği gönderilmelidir." });
+        }
+        if (request.Enabled is null && string.IsNullOrWhiteSpace(request.AdapterInstance))
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = "Güncellenecek en az bir alan belirtilmelidir (enabled veya adapterInstance).",
+            });
+        }
+
+        var updated = 0;
+        foreach (var id in request.Ids.Distinct())
+        {
+            var tag = await repo.GetByIdAsync(id, ct);
+            if (tag is null) continue;
+
+            if (request.Enabled is { } en) tag.Enabled = en;
+            if (!string.IsNullOrWhiteSpace(request.AdapterInstance)) tag.AdapterInstance = request.AdapterInstance.Trim();
+            tag.UpdatedAt = DateTimeOffset.UtcNow;
+
+            if (await repo.UpdateAsync(tag, ct)) updated++;
+        }
+
+        // Etkin durum / adaptör değişimi bağlamayı etkiler → eşlemeleri tek seferde tazele.
+        await synchronizer.SynchronizeAsync(ct);
+        return Results.Ok(new BulkUpdateResponse { Updated = updated, Requested = request.Ids.Count });
+    }
+
     private static async Task<IResult> ImportTags(ITagRepository repo, ImportTagsRequest request, CancellationToken ct)
     {
         if (request.Tags.Count == 0)
@@ -378,28 +421,80 @@ public static class ApiEndpoints
             return Results.BadRequest("tagIds query parameter is required (comma-separated).");
         }
 
-        var tags = tagIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var tags = tagIds
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         if (tags.Length == 0)
         {
             return Results.BadRequest("At least one tagId is required.");
         }
+        if (tags.Length > EdgeGateway.Host.Scada.HistoryQueryService.MaxExportTags)
+        {
+            return Results.BadRequest(
+                $"At most {EdgeGateway.Host.Scada.HistoryQueryService.MaxExportTags} distinct tagIds may be exported at once.");
+        }
+        if (tags.Any(tag => tag.Length > EdgeGateway.Host.Scada.HistoryQueryService.MaxExportTagIdLength))
+        {
+            return Results.BadRequest(
+                $"Each tagId must be at most {EdgeGateway.Host.Scada.HistoryQueryService.MaxExportTagIdLength} characters.");
+        }
 
-        DateTimeOffset from = string.IsNullOrWhiteSpace(fromParam)
-            ? DateTimeOffset.UtcNow.AddHours(-1)
-            : DateTimeOffset.TryParse(fromParam, out var f) ? f : DateTimeOffset.UtcNow.AddHours(-1);
+        var now = DateTimeOffset.UtcNow;
+        if (!TryParseExportTime(toParam, now, out var to)
+            || !TryParseExportTime(fromParam, to.AddHours(-1), out var from))
+        {
+            return Results.BadRequest("from and to must be valid ISO-8601 timestamps.");
+        }
+        from = from.ToUniversalTime();
+        to = to.ToUniversalTime();
+        if (from >= to)
+        {
+            return Results.BadRequest("from must be earlier than to.");
+        }
+        if (to - from > EdgeGateway.Host.Scada.HistoryQueryService.MaxExportWindow)
+        {
+            return Results.BadRequest(
+                $"The export window may not exceed {EdgeGateway.Host.Scada.HistoryQueryService.MaxExportWindow.TotalDays:0} days.");
+        }
 
-        DateTimeOffset to = string.IsNullOrWhiteSpace(toParam)
-            ? DateTimeOffset.UtcNow
-            : DateTimeOffset.TryParse(toParam, out var t) ? t : DateTimeOffset.UtcNow;
+        var rowCount = await historyService.CountRawHistoryRowsAsync(tags, from, to, ct);
+        if (rowCount > EdgeGateway.Host.Scada.HistoryQueryService.MaxExportRows)
+        {
+            return Results.Problem(
+                detail: $"The requested export exceeds the {EdgeGateway.Host.Scada.HistoryQueryService.MaxExportRows:N0}-row limit. Narrow the time range or tag selection.",
+                statusCode: StatusCodes.Status413PayloadTooLarge,
+                title: "Historian export is too large");
+        }
 
         var logger = loggerFactory.CreateLogger("EdgeGateway.Api.CsvHistory");
         logger.LogInformation(
-            "Raw history CSV export requested: tags={Tags}, from={From}, to={To}",
-            tagIds, from, to);
+            "Raw history CSV export authorized: tagCount={TagCount}, rowCount={RowCount}, from={From}, to={To}",
+            tags.Length, rowCount, from, to);
 
-        var csvBytes = await historyService.ExportRawHistoryCsvAsync(tags, from, to, ct);
         var fileName = $"history_{DateTimeOffset.UtcNow:yyyyMMddHHmmss}.csv";
-        return Results.File(csvBytes, "text/csv; charset=utf-8", fileName);
+        return Results.Stream(
+            stream => historyService.WriteRawHistoryCsvAsync(stream, tags, from, to, ct),
+            "text/csv; charset=utf-8",
+            fileName);
+
+        static bool TryParseExportTime(
+            string value,
+            DateTimeOffset fallback,
+            out DateTimeOffset parsed)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                parsed = fallback;
+                return true;
+            }
+
+            return DateTimeOffset.TryParse(
+                value,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind,
+                out parsed);
+        }
     }
 
     // ------------------------------------------------------------ Discovery
@@ -511,6 +606,8 @@ public static class ApiEndpoints
         IDiskMonitor diskMonitor,
         ProtocolAdapterRegistry registry,
         RuntimeConfig config,
+        SystemDiagnosticsSampler diagnostics,
+        HubConnectionCounter connections,
         CancellationToken ct)
     {
         var status = await monitoring.GetGatewayStatusAsync(ct);
@@ -523,6 +620,15 @@ public static class ApiEndpoints
 
         status.Uptime = GatewayRuntime.Uptime.ToString(@"dd\.hh\:mm\:ss");
         status.IngestRate = worker.IngestRatePerSecond;
+
+        // Süreç sağlığı (CPU/RAM/thread + canlı istemci sayısı).
+        var diag = diagnostics.Sample();
+        status.CpuUsagePercent = diag.CpuUsagePercent;
+        status.WorkingSetBytes = diag.WorkingSetBytes;
+        status.ManagedMemoryBytes = diag.ManagedMemoryBytes;
+        status.ThreadCount = diag.ThreadCount;
+        status.Gen2Collections = diag.Gen2Collections;
+        status.ActiveConnections = connections.Current;
 
         // Canlı adaptör sağlığı — yönetim panosundaki "Adapter Health" tablosu.
         status.AdapterHealths = registry.GetAll()
@@ -597,14 +703,21 @@ public static class ApiEndpoints
         return alarm is null ? Results.NotFound() : Results.Ok(alarm);
     }
 
-    private static async Task<IResult> AcknowledgeAlarm(IAlarmEngine engine, long id, AcknowledgeRequest? request, CancellationToken ct)
+    private static async Task<IResult> AcknowledgeAlarm(
+        HttpContext context,
+        IAlarmEngine engine,
+        long id,
+        AcknowledgeRequest? request,
+        CancellationToken ct)
     {
-        var ok = await engine.AcknowledgeAlarmAsync(id, request?.AcknowledgedBy, ct);
+        _ = request; // Compatibility body field is intentionally not trusted for audit identity.
+        var ok = await engine.AcknowledgeAlarmAsync(id, JwtIdentity.ResolveUser(context.User), ct);
         return ok ? Results.Ok() : Results.NotFound();
     }
 
     /// <summary>Birden fazla alarmı tek istekte onaylar (alarm merkezi toplu işlem).</summary>
     private static async Task<IResult> AcknowledgeAlarms(
+        HttpContext context,
         IAlarmEngine engine,
         BulkAcknowledgeRequest request,
         CancellationToken ct)
@@ -615,9 +728,10 @@ public static class ApiEndpoints
         }
 
         var acknowledged = 0;
+        var actor = JwtIdentity.ResolveUser(context.User);
         foreach (var id in request.AlarmIds)
         {
-            if (await engine.AcknowledgeAlarmAsync(id, request.AcknowledgedBy, ct))
+            if (await engine.AcknowledgeAlarmAsync(id, actor, ct))
             {
                 acknowledged++;
             }
@@ -644,7 +758,7 @@ public static class ApiEndpoints
 
     // ---------------------------------------------------------------- Config
 
-    private static IResult GetConfig(RuntimeConfig config) => Results.Ok(config);
+    private static IResult GetConfig(RuntimeConfig config) => Results.Ok(ToSafeConfig(config));
 
     private static IResult UpdateConfig(
         RuntimeConfig config, ITagFilter tagFilter, [FromBody] RuntimeConfig incoming)
@@ -661,7 +775,12 @@ public static class ApiEndpoints
         config.MqttTopic = incoming.MqttTopic;
         config.MqttClientId = incoming.MqttClientId ?? string.Empty;
         config.MqttUsername = incoming.MqttUsername ?? string.Empty;
-        config.MqttPassword = incoming.MqttPassword ?? string.Empty;
+        // An empty password means "keep the stored secret". GET responses never
+        // expose the secret, so a read-modify-write UI would otherwise erase it.
+        if (!string.IsNullOrEmpty(incoming.MqttPassword))
+        {
+            config.MqttPassword = incoming.MqttPassword;
+        }
 
         // Modbus TCP canlı yayın adaptörü ayarları.
         if (!string.IsNullOrWhiteSpace(incoming.ModbusHost)) config.ModbusHost = incoming.ModbusHost;
@@ -687,8 +806,37 @@ public static class ApiEndpoints
             config.ApprovalRoles = incoming.ApprovalRoles;
 
         RuntimeConfigStore.Save(config);
-        return Results.Ok(config);
+        return Results.Ok(ToSafeConfig(config));
     }
+
+    /// <summary>
+    /// Returns a detached configuration view with write-only credentials removed.
+    /// The concrete type is retained so source-generated JSON metadata remains valid.
+    /// </summary>
+    private static RuntimeConfig ToSafeConfig(RuntimeConfig source) => new()
+    {
+        Deadband = source.Deadband,
+        MqttHost = source.MqttHost,
+        MqttPort = source.MqttPort,
+        MqttTopic = source.MqttTopic,
+        MqttClientId = source.MqttClientId,
+        MqttUsername = source.MqttUsername,
+        MqttPassword = string.Empty,
+        PurgeCheckInterval = source.PurgeCheckInterval,
+        PurgeDiskPath = source.PurgeDiskPath,
+        PurgeMaxAgeDays = source.PurgeMaxAgeDays,
+        ModbusHost = source.ModbusHost,
+        ModbusPort = source.ModbusPort,
+        ModbusUnitId = source.ModbusUnitId,
+        ModbusPollIntervalMs = source.ModbusPollIntervalMs,
+        ModbusEnabled = source.ModbusEnabled,
+        OpcUaEndpoint = source.OpcUaEndpoint,
+        OpcUaSecurityPolicy = source.OpcUaSecurityPolicy,
+        OpcUaAuthMode = source.OpcUaAuthMode,
+        EnableWorkOrderApproval = source.EnableWorkOrderApproval,
+        ApprovalStructure = source.ApprovalStructure,
+        ApprovalRoles = source.ApprovalRoles,
+    };
 
     /// <summary>Veri saklama (purge) ayarlarını döndürür.</summary>
     private static IResult GetPurgeConfig(RuntimeConfig config) => Results.Ok(new PurgeConfigDto
@@ -769,7 +917,7 @@ public static class ApiEndpoints
 
     // --------------------------------------------------------------- Auth
 
-    private static async Task<IResult> Login(
+    public static async Task<IResult> Login(
         IConfiguration configuration,
         IUserRepository users,
         LoginRequest request,
@@ -785,68 +933,37 @@ public static class ApiEndpoints
             => string.IsNullOrWhiteSpace(value) ? fallback : value;
 
         var jwtSection = configuration.GetSection("Jwt");
-        var secret = Or(jwtSection["Secret"], "EdgeGateway-DefaultSecret-ChangeMe!");
+        var secret = jwtSection["Secret"];
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            return Results.Problem(
+                detail: "JWT signing is not configured.",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
         var issuer = Or(jwtSection["Issuer"], "EdgeGateway");
         var audience = Or(jwtSection["Audience"], "EdgeGatewayApi");
 
-        string? authenticatedRole = null;
-        string? authenticatedDisplayName = null;
-        long? dbUserId = null;
-
-        // --- Öncelik: veritabanı kullanıcı tablosu (UI'dan yönetilir) ---
+        // Configured credentials are consumed only by Program's one-time database
+        // seed. Authentication itself is exclusively against the managed, hashed
+        // user record so deleting an account cannot resurrect a config identity.
         var dbUser = await users.GetByUsernameAsync(request.Username, ct);
-        if (dbUser is not null)
-        {
-            if (!dbUser.Enabled)
-            {
-                return Results.Json(
-                    new ErrorResponse { Error = "Hesap devre dışı bırakılmış." }, statusCode: 403);
-            }
-            if (!EdgeGateway.Core.Security.PasswordHasher.Verify(request.Password, dbUser.PasswordHash))
-            {
-                return Results.Unauthorized();
-            }
-            authenticatedRole = dbUser.Role;
-            authenticatedDisplayName =
-                string.IsNullOrWhiteSpace(dbUser.FullName) ? dbUser.Username : dbUser.FullName;
-            dbUserId = dbUser.Id;
-        }
-        else
-        {
-            // --- Geri dönüş: yapılandırma tabanlı kullanıcılar (bootstrap dayanıklılığı) ---
-            // Auth:Users, yoksa legacy Jwt:Username / Jwt:Password.
-            var userList = configuration.GetSection("Auth:Users").GetChildren();
-            var userListHasEntries = false;
-
-            foreach (var userEntry in userList)
-            {
-                userListHasEntries = true;
-                if (string.Equals(request.Username, userEntry["Username"], StringComparison.Ordinal) &&
-                    string.Equals(request.Password, userEntry["Password"], StringComparison.Ordinal))
-                {
-                    authenticatedRole = Or(userEntry["Role"], "viewer");
-                    authenticatedDisplayName = userEntry["DisplayName"];
-                    break;
-                }
-            }
-
-            if (!userListHasEntries)
-            {
-                var legacyUser = Or(jwtSection["Username"], "admin");
-                var legacyPass = Or(jwtSection["Password"], "edgegateway");
-                if (string.Equals(request.Username, legacyUser, StringComparison.Ordinal) &&
-                    string.Equals(request.Password, legacyPass, StringComparison.Ordinal))
-                {
-                    authenticatedRole = "admin";
-                    authenticatedDisplayName = "Administrator";
-                }
-            }
-        }
-
-        if (authenticatedRole is null)
+        if (dbUser is null)
         {
             return Results.Unauthorized();
         }
+        if (!dbUser.Enabled)
+        {
+            return Results.Json(
+                new ErrorResponse { Error = "Hesap devre dışı bırakılmış." }, statusCode: 403);
+        }
+        if (!EdgeGateway.Core.Security.PasswordHasher.Verify(request.Password, dbUser.PasswordHash))
+        {
+            return Results.Unauthorized();
+        }
+
+        var authenticatedRole = dbUser.Role;
+        var authenticatedDisplayName =
+            string.IsNullOrWhiteSpace(dbUser.FullName) ? dbUser.Username : dbUser.FullName;
 
         // Validate that the role is a known RBAC role
         if (!RbacRoles.All.Contains(authenticatedRole))
@@ -883,11 +1000,7 @@ public static class ApiEndpoints
         var token = tokenHandler.CreateToken(tokenDescriptor);
         var tokenString = tokenHandler.WriteToken(token);
 
-        // Son giriş zaman damgasını güncelle (yalnızca DB kullanıcıları için).
-        if (dbUserId is { } uid)
-        {
-            await users.TouchLastLoginAsync(uid, DateTimeOffset.UtcNow, ct);
-        }
+        await users.TouchLastLoginAsync(dbUser.Id, DateTimeOffset.UtcNow, ct);
 
         return Results.Ok(new LoginResponse
         {
@@ -938,10 +1051,20 @@ public static class ApiEndpoints
         Timestamp = DateTime.UtcNow
     });
 
-    private static async Task<IResult> Ready(ISqliteConnectionFactory db, IDiskMonitor disk, RuntimeConfig config, CancellationToken ct)
+    private static async Task<IResult> Ready(
+        ISqliteConnectionFactory db,
+        IDiskMonitor disk,
+        RuntimeConfig config,
+        IGatewayLeadership leadership,
+        CancellationToken ct)
     {
         try
         {
+            if (!leadership.IsReady || !leadership.IsLeader)
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
             using var conn = db.CreateConnection();
             conn.Open();
             using var cmd = conn.CreateCommand();
@@ -990,6 +1113,28 @@ public sealed class ImportTagsRequest
 public sealed class BulkDeleteTagsRequest
 {
     public List<long> Ids { get; set; } = new();
+}
+
+/// <summary>
+/// Toplu etiket güncelleme isteği — seçili etiketlere ortak alan değişikliği.
+/// Yalnızca null olmayan alanlar uygulanır.
+/// </summary>
+public sealed class BulkUpdateTagsRequest
+{
+    public List<long> Ids { get; set; } = new();
+
+    /// <summary>Verilirse tüm seçili etiketlerin etkin durumu bu değere ayarlanır.</summary>
+    public bool? Enabled { get; set; }
+
+    /// <summary>Verilirse tüm seçili etiketler bu adaptör/cihaza yeniden atanır.</summary>
+    public string? AdapterInstance { get; set; }
+}
+
+/// <summary>Toplu güncelleme sonucu.</summary>
+public sealed class BulkUpdateResponse
+{
+    public int Updated { get; set; }
+    public int Requested { get; set; }
 }
 
 /// <summary>Toplu silme sonucu.</summary>
