@@ -245,10 +245,10 @@ public sealed class TagWriteService
     private async Task<long> LogAsync(string tagId, string nodeId, double? oldValue, double newValue,
         string userId, string status, string? error, string? reason, CancellationToken ct)
     {
-        await EnsureSecuritySchemaAsync(ct);
         await _auditGate.WaitAsync(ct);
         try
         {
+            await EnsureSecuritySchemaAsync(ct);
             using var conn = _db.CreateConnection();
             var previousHash = "";
             using (var previous = conn.CreateCommand())
