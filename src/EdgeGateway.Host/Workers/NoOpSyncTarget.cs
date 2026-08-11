@@ -1,26 +1,22 @@
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
-using Microsoft.Extensions.Logging;
 
 namespace EdgeGateway.Host.Workers;
 
 /// <summary>
-/// ISyncTarget'ın "no-op" (işlem yapmayan) uygulaması.
-/// Gerçek yedekleme hedefi (NAS/S3/Blob) yapılandırılmadığı durumda
-/// DataSyncWorker'ın başlatılabilmesi için kullanılır.
+/// Explicit disabled target. It never acknowledges delivery, so historian cursors
+/// cannot advance while no durable external target is configured.
 /// </summary>
 public sealed class NoOpSyncTarget : ISyncTarget
 {
     private readonly ILogger<NoOpSyncTarget> _logger;
 
-    public NoOpSyncTarget(ILogger<NoOpSyncTarget> logger)
-    {
-        _logger = logger;
-    }
+    public NoOpSyncTarget(ILogger<NoOpSyncTarget> logger) => _logger = logger;
 
     public Task<SyncResult> PushAsync(IReadOnlyList<SensorRecord> records, CancellationToken cancellationToken = default)
     {
-        _logger.LogDebug("NoOpSyncTarget: {Count} kayıt işlenmeden geçildi.", records.Count);
-        return Task.FromResult(SyncResult.Ok());
+        const string message = "Historian sync target is not configured; delivery was not acknowledged.";
+        _logger.LogWarning("{Message} Pending rows: {Count}.", message, records.Count);
+        return Task.FromResult(SyncResult.Fail(message));
     }
 }
