@@ -1,16 +1,82 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Text;
+using Microsoft.IdentityModel.Tokens;
 
 namespace EdgeGateway.Host.Api;
 
 /// <summary>
-/// Compatibility shim kept so older deployments/source references continue to compile.
-/// Runtime JWT validation and RBAC are handled exclusively by ASP.NET Core's
-/// UseAuthentication/UseAuthorization pipeline and ApiAccessRequirement.
+/// Compatibility-only implementation retained for legacy unit tests and downstream
+/// integrations that instantiate this type directly. The production pipeline does
+/// not register this middleware: <see cref="UseJwtAuth"/> is intentionally a no-op,
+/// so JwtBearer + ASP.NET Authorization remain the single runtime source of truth.
 /// </summary>
-[Obsolete("JWT validation is handled by ASP.NET Core authentication/authorization.")]
-public sealed class JwtAuthMiddleware(RequestDelegate next)
+[Obsolete("Runtime JWT validation is handled by ASP.NET Core authentication/authorization.")]
+public sealed class JwtAuthMiddleware
 {
-    public Task InvokeAsync(HttpContext context) => next(context);
+    private readonly RequestDelegate _next;
+    private readonly byte[] _key;
+    private readonly string _issuer;
+    private readonly string _audience;
+
+    public JwtAuthMiddleware(RequestDelegate next, IConfiguration configuration, ILogger<JwtAuthMiddleware> logger)
+    {
+        _next = next;
+        var secret = configuration["Jwt:Secret"];
+        if (string.IsNullOrWhiteSpace(secret)) throw new InvalidOperationException("Jwt:Secret must be configured.");
+        _key = Encoding.UTF8.GetBytes(secret);
+        _issuer = string.IsNullOrWhiteSpace(configuration["Jwt:Issuer"]) ? "EdgeGateway" : configuration["Jwt:Issuer"]!;
+        _audience = string.IsNullOrWhiteSpace(configuration["Jwt:Audience"]) ? "EdgeGatewayApi" : configuration["Jwt:Audience"]!;
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var minimum = ApiAccessPolicy.MinimumRoleFor(context.Request.Method, context.Request.Path);
+        if (minimum is null)
+        {
+            await _next(context);
+            return;
+        }
+
+        var header = context.Request.Headers.Authorization.FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(header) || !header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        try
+        {
+            var handler = new JwtSecurityTokenHandler();
+            handler.InboundClaimTypeMap.Clear();
+            var principal = handler.ValidateToken(header["Bearer ".Length..].Trim(), new TokenValidationParameters
+            {
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = new SymmetricSecurityKey(_key),
+                ValidateIssuer = true,
+                ValidIssuer = _issuer,
+                ValidateAudience = true,
+                ValidAudience = _audience,
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.FromSeconds(30)
+            }, out _);
+
+            context.User = principal;
+            var role = principal.FindFirstValue("role") ?? principal.FindFirstValue(ClaimTypes.Role);
+            if (RbacRoles.ToLevel(role) < minimum.Value)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        await _next(context);
+    }
 }
 
 public static class JwtIdentity
@@ -36,6 +102,6 @@ public static class JwtIdentity
 
 public static class JwtAuthMiddlewareExtensions
 {
-    /// <summary>No-op compatibility call. Native authentication/authorization already ran.</summary>
+    /// <summary>Compatibility call only; native authentication/authorization already ran.</summary>
     public static IApplicationBuilder UseJwtAuth(this IApplicationBuilder builder) => builder;
 }
