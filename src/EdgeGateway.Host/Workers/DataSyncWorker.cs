@@ -1,152 +1,122 @@
-using System.Diagnostics;
+using System.Globalization;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
+using EdgeGateway.Infrastructure.Sqlite;
 
 namespace EdgeGateway.Host.Workers;
 
 /// <summary>
-/// ACK tabanlı yedekleme/senkronizasyon Worker'ı.
-/// SQLite'dan watermark ile yeni kayıtları çeker, dış hedefe (NAS/S3)
-/// gönderir ve başarılı ACK sonrası watermark'ı ilerletir.
-/// Dual-threshold purge tetiklemesi de bu worker üzerinden yapılır.
+/// ACK-based historian replication. Rows are read from SensorData by monotonically
+/// increasing database ID; the cursor advances only after the target acknowledges
+/// the complete batch.
 /// </summary>
 public sealed class DataSyncWorker : BackgroundService
 {
     private readonly ISyncTarget _syncTarget;
     private readonly ISyncStatusRepository _syncRepo;
-    private readonly ISqliteBatchWriter _batchWriter;
+    private readonly ISqliteConnectionFactory _database;
     private readonly IRetentionEngine _retentionEngine;
     private readonly IDiskMonitor _diskMonitor;
-    private readonly IMonitoringService _monitoringService;
     private readonly IGatewayLeadership _leadership;
     private readonly ILogger<DataSyncWorker> _logger;
+    private const int SyncIntervalSeconds = 60;
+    private const int BatchSize = 500;
+    private const string TableName = "SensorData";
 
-    private readonly int _syncIntervalSeconds = 60;
-    private readonly int _batchSize = 500;
-    private readonly string _tableName = "SensorData";
-
-    public DataSyncWorker(
-        ISyncTarget syncTarget,
-        ISyncStatusRepository syncRepo,
-        ISqliteBatchWriter batchWriter,
-        IRetentionEngine retentionEngine,
-        IDiskMonitor diskMonitor,
-        IMonitoringService monitoringService,
-        IGatewayLeadership leadership,
-        ILogger<DataSyncWorker> logger)
+    public DataSyncWorker(ISyncTarget syncTarget, ISyncStatusRepository syncRepo,
+        ISqliteConnectionFactory database, IRetentionEngine retentionEngine,
+        IDiskMonitor diskMonitor, IGatewayLeadership leadership, ILogger<DataSyncWorker> logger)
     {
         _syncTarget = syncTarget;
         _syncRepo = syncRepo;
-        _batchWriter = batchWriter;
+        _database = database;
         _retentionEngine = retentionEngine;
         _diskMonitor = diskMonitor;
-        _monitoringService = monitoringService;
         _leadership = leadership;
         _logger = logger;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("DataSyncWorker başlatıldı. Aralık: {Interval}s, BatchSize: {BatchSize}",
-            _syncIntervalSeconds, _batchSize);
-
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(_syncIntervalSeconds), stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(SyncIntervalSeconds), stoppingToken);
+                if (!_leadership.IsReady || !_leadership.IsLeader) continue;
 
-                if (!_leadership.IsReady || !_leadership.IsLeader)
-                {
-                    continue;
-                }
-
-                var diskUsage = await _diskMonitor.GetUsagePercentageAsync("/data", stoppingToken);
-                if (diskUsage > 80)
-                {
-                    _logger.LogWarning("Disk kullanımı %{Usage} - acil purge tetikleniyor.", diskUsage);
+                if (await _diskMonitor.GetUsagePercentageAsync("/data", stoppingToken) > 80)
                     await _retentionEngine.RunAsync(stoppingToken);
-                }
 
                 await SyncBatchAsync(stoppingToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "DataSyncWorker döngü hatası.");
-            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (Exception ex) { _logger.LogError(ex, "DataSyncWorker loop failed."); }
         }
-
-        _logger.LogInformation("DataSyncWorker durdu.");
     }
 
-    private async Task SyncBatchAsync(CancellationToken ct)
+    internal async Task SyncBatchAsync(CancellationToken ct)
     {
-        var status = await _syncRepo.GetAsync(_tableName, ct);
-        var lastAck = status?.LastAcknowledgedTimestamp;
+        var previous = await _syncRepo.GetAsync(TableName, ct);
+        var lastAckId = previous?.LastAcknowledgedId ?? 0L;
+        var records = await ReadAfterIdAsync(lastAckId, BatchSize, ct);
+        if (records.Count == 0) return;
 
-        // Watermark'tan sonraki yeni kayıtları SQLite'dan getir
-        var newRecords = await GetRecordsAfterTimestampAsync(lastAck, _batchSize, ct);
-        if (newRecords.Count == 0)
+        var result = await _syncTarget.PushAsync(records, ct);
+        var status = new SyncStatusRecord
         {
-            _logger.LogTrace("Senkronize edilecek yeni kayıt yok.");
-            return;
-        }
-
-        _logger.LogInformation("{Count} yeni kayıt senkronize ediliyor (watermark: {Watermark}).",
-            newRecords.Count, lastAck);
-
-        var result = await _syncTarget.PushAsync(newRecords, ct);
-
-        var now = DateTimeOffset.UtcNow;
-        var syncStatus = new SyncStatusRecord
-        {
-            TableName = _tableName,
-            LastSyncAttempt = now,
+            TableName = TableName,
+            LastAcknowledgedId = previous?.LastAcknowledgedId,
+            LastAcknowledgedTimestamp = previous?.LastAcknowledgedTimestamp,
+            LastSyncAttempt = DateTimeOffset.UtcNow,
             LastSyncSuccess = result.Success,
         };
 
         if (result.Success)
         {
-            // Başarılı ACK → watermark'ı en son kaydın timestamp'ine ilerlet
-            syncStatus.LastAcknowledgedTimestamp = newRecords.Max(r => r.Timestamp);
-            _logger.LogInformation("Senkronizasyon başarılı. Yeni watermark: {Watermark}",
-                syncStatus.LastAcknowledgedTimestamp);
+            var last = records[^1];
+            if (last.Id is null) throw new InvalidOperationException("Historian row has no durable ID.");
+            status.LastAcknowledgedId = last.Id.Value;
+            status.LastAcknowledgedTimestamp = last.Timestamp;
+            _logger.LogInformation("Historian sync ACK: {Count} rows, cursor={Cursor}.", records.Count, last.Id);
         }
         else
         {
-            _logger.LogError("Senkronizasyon başarısız: {Error}", result.ErrorMessage);
+            _logger.LogError("Historian sync failed; cursor remains {Cursor}: {Error}", lastAckId, result.ErrorMessage);
         }
 
-        await _syncRepo.UpsertAsync(syncStatus, ct);
+        await _syncRepo.UpsertAsync(status, ct);
     }
 
-    // SQLite izleme servisi üzerinden veri çekme
-    private async Task<IReadOnlyList<SensorRecord>> GetRecordsAfterTimestampAsync(
-        DateTimeOffset? afterTimestamp, int limit, CancellationToken ct)
+    private async Task<IReadOnlyList<SensorRecord>> ReadAfterIdAsync(long afterId, int limit, CancellationToken ct)
     {
-        // Burada gerçek implementasyon SQLite'dan doğrudan sorgu çeker.
-        // Şimdilik IMonitoringService üzerinden simüle edeceğiz.
-        // Gerçek üretimde: Dapper ile doğrudan sorgu yapılmalı.
-        var snapshots = await _monitoringService.GetLatestSnapshotsAsync(ct);
-        if (snapshots.Count == 0) return Array.Empty<SensorRecord>();
+        using var connection = _database.CreateConnection();
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT Id, TagId, Timestamp, Value, Quality, CreatedAt
+            FROM SensorData
+            WHERE Id > @AfterId
+            ORDER BY Id ASC
+            LIMIT @Limit;
+            """;
+        command.Parameters.AddWithValue("@AfterId", afterId);
+        command.Parameters.AddWithValue("@Limit", limit);
 
-        var records = snapshots
-            .Where(s => afterTimestamp == null || s.Timestamp > afterTimestamp)
-            .OrderBy(s => s.Timestamp)
-            .Take(limit)
-            .Select(s => new SensorRecord
+        var result = new List<SensorRecord>(limit);
+        using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(new SensorRecord
             {
-                TagId = s.TagId,
-                Timestamp = s.Timestamp ?? DateTimeOffset.UtcNow,
-                Value = s.Value ?? 0.0,
-                Quality = s.Quality
-            })
-            .ToList();
-
-        return records.AsReadOnly();
+                Id = reader.GetInt64(0),
+                TagId = reader.GetString(1),
+                Timestamp = DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                Value = reader.GetDouble(3),
+                Quality = (Quality)reader.GetInt32(4),
+                CreatedAt = DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            });
+        }
+        return result;
     }
 }
