@@ -9,7 +9,17 @@ public class SyncStatusRecord
     /// <summary>Durumun izlendiği tablo adı (örn. "SensorData").</summary>
     public string TableName { get; set; } = string.Empty;
 
-    /// <summary>Hedefe en son onaylanan (acknowledged) verinin zaman damgası.</summary>
+    /// <summary>
+    /// Hedef tarafından kalıcı olarak onaylanan son historian satır kimliği.
+    /// Timestamp yerine monoton artan satır kimliği kullanılması aynı zaman damgasına
+    /// sahip veya geç ulaşan kayıtların atlanmasını engeller.
+    /// </summary>
+    public long? LastAcknowledgedId { get; set; }
+
+    /// <summary>
+    /// Geriye dönük tanılama için son onaylanan kaydın zaman damgası. Sync cursor olarak
+    /// kullanılmaz; gerçek cursor <see cref="LastAcknowledgedId"/> alanıdır.
+    /// </summary>
     public DateTimeOffset? LastAcknowledgedTimestamp { get; set; }
 
     /// <summary>En son senkronizasyon denemesinin yapıldığı zaman.</summary>

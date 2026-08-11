@@ -1,6 +1,4 @@
-using System.Globalization;
 using EdgeGateway.Core.Abstractions;
-using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Adapters;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Infrastructure.Sqlite;
@@ -8,24 +6,6 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace EdgeGateway.Host.Scada;
 
-/// <summary>Bir yazma denemesinin denetim kaydı.</summary>
-public sealed class TagWriteLog
-{
-    public long Id { get; set; }
-    public string TagId { get; set; } = string.Empty;
-    public string NodeId { get; set; } = string.Empty;
-    public double? OldValue { get; set; }
-    public double NewValue { get; set; }
-    public string UserId { get; set; } = "operator";
-
-    /// <summary>"Success" | "Failed"</summary>
-    public string Status { get; set; } = "Success";
-
-    public string? ErrorMessage { get; set; }
-    public DateTimeOffset Timestamp { get; set; }
-}
-
-/// <summary>Yazma isteğinin sonucu (API yanıtı).</summary>
 public sealed class TagWriteResult
 {
     public bool Success { get; set; }
@@ -37,250 +17,114 @@ public sealed class TagWriteResult
 }
 
 /// <summary>
-/// Etiket yazma (supervisory control) servisi.
-///
-/// ENDÜSTRİYEL GÜVENLİK: Bu servis üç şeyi garanti eder —
-///   1. Yalnızca <see cref="TagDefinition.Writable"/> olan etiketlere yazılır.
-///   2. Hesaplanan etiketlere ASLA yazılamaz (türetilmiş değerdir).
-///   3. Başarılı/başarısız HER deneme <c>tag_write_logs</c> tablosuna işlenir.
-///
-/// Select-Before-Operate onayı istemci tarafında zorunlu kılınır; sunucu tarafı
-/// ise yetkisiz/uygunsuz yazmayı burada reddeder.
+/// Supervisory-control application service. It orchestrates domain validation, access
+/// policy, durable intent/result auditing, protocol execution and realtime notification.
+/// Persistence and authorization details are owned by dedicated module services.
 /// </summary>
 public sealed class TagWriteService
 {
     private readonly ITagRepository _tags;
     private readonly ProtocolAdapterRegistry _registry;
-    private readonly ISqliteConnectionFactory _db;
     private readonly IHubContext<EdgeHub> _hub;
     private readonly ILogger<TagWriteService> _logger;
+    private readonly IControlAuditStore _audit;
+    private readonly IControlAccessPolicyService _access;
 
-    public TagWriteService(
-        ITagRepository tags,
-        ProtocolAdapterRegistry registry,
-        ISqliteConnectionFactory db,
-        IHubContext<EdgeHub> hub,
-        ILogger<TagWriteService> logger)
+    public TagWriteService(ITagRepository tags, ProtocolAdapterRegistry registry,
+        ISqliteConnectionFactory db, IHubContext<EdgeHub> hub, ILogger<TagWriteService> logger,
+        IUserRepository? users = null, IControlAuditStore? auditStore = null,
+        IControlAccessPolicyService? accessPolicy = null)
     {
         _tags = tags;
         _registry = registry;
-        _db = db;
         _hub = hub;
         _logger = logger;
+        _audit = auditStore ?? new SqliteControlAuditStore(db, logger);
+        _access = accessPolicy ?? new SqliteControlAccessPolicyService(db, users);
     }
 
-    /// <summary>
-    /// Etikete değer yazar. Erişim denetimi yapar, OPC UA üzerinden yazar,
-    /// denetim kaydı oluşturur ve sonucu SignalR ile yayınlar.
-    /// </summary>
-    public async Task<TagWriteResult> WriteAsync(
-        long tagRowId,
-        double value,
-        string? userId,
-        CancellationToken ct = default)
+    public Task<TagWriteResult> WriteAsync(long tagRowId, double value, string? userId, CancellationToken ct = default)
+        => WriteAsync(tagRowId, value, userId, reason: null, ct);
+
+    public async Task<TagWriteResult> WriteAsync(long tagRowId, double value, string? userId, string? reason, CancellationToken ct = default)
     {
-        var user = string.IsNullOrWhiteSpace(userId) ? "operator" : userId;
-
+        var user = string.IsNullOrWhiteSpace(userId) ? "unknown" : userId.Trim();
         var tag = await _tags.GetByIdAsync(tagRowId, ct);
-        if (tag is null)
-        {
-            return new TagWriteResult { Success = false, Error = "Etiket bulunamadı." };
-        }
+        if (tag is null) return new TagWriteResult { Success = false, Error = "Etiket bulunamadı." };
 
-        // --- Erişim denetimi ---
         if (tag.IsCalculated)
-        {
-            var msg = "Hesaplanan etikete yazılamaz (değeri formülden türetilir).";
-            await LogAsync(tag.TagId, tag.Address, null, value, user, "Failed", msg, ct);
-            return new TagWriteResult { Success = false, TagId = tag.TagId, NewValue = value, Error = msg };
-        }
-
+            return await RejectAsync(tag.TagId, tag.Address, value, user, reason, "Hesaplanan etikete yazılamaz.", ct);
         if (!tag.Writable)
-        {
-            var msg = "Etiket salt okunur (AccessLevel). Kontrol komutu reddedildi.";
-            _logger.LogWarning(
-                "Yazma REDDEDİLDİ: {TagId} salt okunur (kullanıcı {User}).", tag.TagId, user);
-            var id = await LogAsync(tag.TagId, tag.Address, null, value, user, "Failed", msg, ct);
-            return new TagWriteResult
-            {
-                Success = false, TagId = tag.TagId, NewValue = value, Error = msg, AuditLogId = id,
-            };
-        }
+            return await RejectAsync(tag.TagId, tag.Address, value, user, reason, "Etiket salt okunur; kontrol komutu reddedildi.", ct);
+        if (string.IsNullOrWhiteSpace(tag.AdapterInstance))
+            return await RejectAsync(tag.TagId, tag.Address, value, user, reason, "Kontrol etiketi açık bir AdapterInstance belirtmelidir.", ct);
 
-        // --- Adaptörü bul ---
-        var entry = !string.IsNullOrWhiteSpace(tag.AdapterInstance)
-            ? _registry.Get(tag.AdapterInstance)
-            : _registry.GetByType(tag.Protocol);
+        var entry = _registry.Get(tag.AdapterInstance);
+        if (entry is null)
+            return await RejectAsync(tag.TagId, tag.Address, value, user, reason, $"Yapılandırılmış adaptör bulunamadı: '{tag.AdapterInstance}'.", ct);
 
-        // --- Yaz (OPC UA veya Modbus TCP) ---
-        bool writeSuccess;
-        double? oldValue = null;
-        string? writeError;
+        var accessError = await _access.ValidateWriteAsync(tag.TagId, user, ct);
+        if (accessError is not null)
+            return await RejectAsync(tag.TagId, tag.Address, value, user, reason, accessError, ct);
 
-        switch (entry?.Adapter)
+        var intentId = await _audit.AppendAsync(tag.TagId, tag.Address, null, value, user, "CommandIntent", null, reason, ct);
+
+        bool success;
+        double? oldValue;
+        string? error;
+        switch (entry.Adapter)
         {
             case OpcUaAdapter opcUa:
-            {
-                var r = await opcUa.WriteNodeAsync(tag.Address, value, ct);
-                writeSuccess = r.Success; oldValue = r.OldValue; writeError = r.Error;
-                break;
-            }
+                var opc = await opcUa.WriteNodeAsync(tag.Address, value, ct);
+                success = opc.Success; oldValue = opc.OldValue; error = opc.Error; break;
             case ModbusTcpAdapter modbus:
-            {
-                var r = await modbus.WriteRegisterAsync(tag.Address, value, ct);
-                writeSuccess = r.Success; oldValue = r.OldValue; writeError = r.Error;
-                break;
-            }
+                var mb = await modbus.WriteRegisterAsync(tag.Address, value, ct);
+                success = mb.Success; oldValue = mb.OldValue; error = mb.Error; break;
             default:
-            {
-                var msg = $"Yazma bu protokolde desteklenmiyor (etiket protokolü: '{tag.Protocol}'). " +
-                          "OPC UA veya Modbus TCP adaptörü gerekir.";
-                var id = await LogAsync(tag.TagId, tag.Address, null, value, user, "Failed", msg, ct);
-                return new TagWriteResult
-                {
-                    Success = false, TagId = tag.TagId, NewValue = value, Error = msg, AuditLogId = id,
-                };
-            }
+                success = false; oldValue = null; error = $"Yazma bu adaptörde desteklenmiyor: {entry.Adapter.AdapterType}."; break;
         }
 
-        var logId = await LogAsync(
-            tag.TagId, tag.Address, oldValue, value, user,
-            writeSuccess ? "Success" : "Failed", writeError, ct);
-
-        if (!writeSuccess)
+        long resultId;
+        try
         {
-            return new TagWriteResult
-            {
-                Success = false,
-                TagId = tag.TagId,
-                OldValue = oldValue,
-                NewValue = value,
-                Error = writeError,
-                AuditLogId = logId,
-            };
+            resultId = await _audit.AppendAsync(tag.TagId, tag.Address, oldValue, value, user,
+                success ? "CommandSucceeded" : "CommandFailed", error, reason, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCritical(ex, "CONTROL STATE INDETERMINATE after intent #{IntentId}: {TagId}={Value}", intentId, tag.TagId, value);
+            throw new InvalidOperationException($"Control command outcome is indeterminate because result audit persistence failed (intent #{intentId}).", ex);
         }
 
-        _logger.LogInformation(
-            "KONTROL: {User} → {TagId} = {Value} (önceki {Old}) [denetim #{LogId}]",
-            user, tag.TagId, value, oldValue, logId);
+        if (!success)
+            return new TagWriteResult { Success = false, TagId = tag.TagId, OldValue = oldValue, NewValue = value, Error = error, AuditLogId = resultId };
 
-        // Operatör istasyonlarına anında geri bildirim.
         try
         {
             await _hub.Clients.All.SendAsync("TagWriteCompleted", new TagWriteNotification
             {
-                TagId = tag.TagId,
-                NewValue = value,
-                OldValue = oldValue,
-                UserId = user,
-                Timestamp = DateTimeOffset.UtcNow,
+                TagId = tag.TagId, NewValue = value, OldValue = oldValue, UserId = user, Timestamp = DateTimeOffset.UtcNow,
             }, ct);
         }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Yazma bildirimi yayınlanamadı.");
-        }
+        catch (Exception ex) { _logger.LogWarning(ex, "Yazma bildirimi yayınlanamadı."); }
 
-        return new TagWriteResult
-        {
-            Success = true,
-            TagId = tag.TagId,
-            OldValue = oldValue,
-            NewValue = value,
-            AuditLogId = logId,
-        };
+        return new TagWriteResult { Success = true, TagId = tag.TagId, OldValue = oldValue, NewValue = value, AuditLogId = resultId };
     }
 
-    /// <summary>Denetim kaydını yazar ve satır kimliğini döndürür.</summary>
-    private async Task<long> LogAsync(
-        string tagId,
-        string nodeId,
-        double? oldValue,
-        double newValue,
-        string userId,
-        string status,
-        string? error,
-        CancellationToken ct)
+    private async Task<TagWriteResult> RejectAsync(string tagId, string nodeId, double value, string user,
+        string? reason, string message, CancellationToken ct)
     {
-        try
-        {
-            using var conn = _db.CreateConnection();
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                INSERT INTO tag_write_logs
-                    (tag_id, node_id, old_value, new_value, user_id, status, error_message, timestamp)
-                VALUES
-                    (@TagId, @NodeId, @OldValue, @NewValue, @UserId, @Status, @Error, @Timestamp);
-                SELECT last_insert_rowid();
-                """;
-            cmd.Parameters.AddWithValue("@TagId", tagId);
-            cmd.Parameters.AddWithValue("@NodeId", nodeId ?? string.Empty);
-            cmd.Parameters.AddWithValue("@OldValue", (object?)oldValue ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@NewValue", newValue);
-            cmd.Parameters.AddWithValue("@UserId", userId);
-            cmd.Parameters.AddWithValue("@Status", status);
-            cmd.Parameters.AddWithValue("@Error", (object?)error ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@Timestamp", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-
-            return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
-        }
-        catch (Exception ex)
-        {
-            // Denetim kaydı yazılamazsa bunu MUTLAKA bil — sessizce yutma.
-            _logger.LogError(ex,
-                "DENETİM KAYDI YAZILAMADI: {TagId} = {Value} ({Status}).", tagId, newValue, status);
-            return 0;
-        }
+        var id = await _audit.AppendAsync(tagId, nodeId, null, value, user, "Rejected", message, reason, ct);
+        return new TagWriteResult { Success = false, TagId = tagId, NewValue = value, Error = message, AuditLogId = id };
     }
 
-    /// <summary>Denetim kayıtlarını döndürür (en yeni önce).</summary>
-    public async Task<List<TagWriteLog>> GetAuditLogAsync(
-        string? tagId = null,
-        int limit = 200,
-        CancellationToken ct = default)
-    {
-        using var conn = _db.CreateConnection();
-        conn.Open();
-        using var cmd = conn.CreateCommand();
+    public Task<List<TagWriteLog>> GetAuditLogAsync(string? tagId = null, int limit = 200, CancellationToken ct = default)
+        => _audit.ReadAsync(tagId, limit, ct);
 
-        var where = string.IsNullOrWhiteSpace(tagId) ? "" : "WHERE tag_id = @TagId";
-        cmd.CommandText = $"""
-            SELECT id, tag_id, node_id, old_value, new_value, user_id, status, error_message, timestamp
-            FROM tag_write_logs
-            {where}
-            ORDER BY id DESC
-            LIMIT {Math.Clamp(limit, 1, 2000)}
-            """;
-        if (!string.IsNullOrWhiteSpace(tagId))
-        {
-            cmd.Parameters.AddWithValue("@TagId", tagId);
-        }
-
-        var logs = new List<TagWriteLog>();
-        using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            logs.Add(new TagWriteLog
-            {
-                Id = reader.GetInt64(0),
-                TagId = reader.GetString(1),
-                NodeId = reader.GetString(2),
-                OldValue = reader.IsDBNull(3) ? null : reader.GetDouble(3),
-                NewValue = reader.GetDouble(4),
-                UserId = reader.GetString(5),
-                Status = reader.GetString(6),
-                ErrorMessage = reader.IsDBNull(7) ? null : reader.GetString(7),
-                Timestamp = DateTimeOffset.Parse(
-                    reader.GetString(8), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-            });
-        }
-
-        return logs;
-    }
+    public Task<ControlAuditVerification> VerifyAuditChainAsync(CancellationToken ct = default)
+        => _audit.VerifyAsync(ct);
 }
 
-/// <summary>SignalR yazma tamamlandı bildirimi.</summary>
 public sealed class TagWriteNotification
 {
     public string TagId { get; set; } = string.Empty;
