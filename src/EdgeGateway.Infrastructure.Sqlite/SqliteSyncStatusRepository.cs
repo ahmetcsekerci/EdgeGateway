@@ -4,12 +4,12 @@ using EdgeGateway.Core.Models;
 
 namespace EdgeGateway.Infrastructure.Sqlite;
 
-/// <summary>
-/// <c>SyncStatus</c> tablosu üzerinde senkronizasyon durumunu okuyup yazan depo.
-/// </summary>
+/// <summary>Persists the durable historian replication cursor.</summary>
 public sealed class SqliteSyncStatusRepository : ISyncStatusRepository
 {
     private readonly ISqliteConnectionFactory _connectionFactory;
+    private readonly SemaphoreSlim _schemaGate = new(1, 1);
+    private volatile bool _schemaReady;
 
     public SqliteSyncStatusRepository(ISqliteConnectionFactory connectionFactory)
     {
@@ -18,19 +18,15 @@ public sealed class SqliteSyncStatusRepository : ISyncStatusRepository
 
     public async Task<SyncStatusRecord?> GetAsync(string tableName, CancellationToken cancellationToken = default)
     {
+        await EnsureSchemaAsync(cancellationToken);
         using var connection = _connectionFactory.CreateConnection();
-
         var row = await connection.QuerySingleOrDefaultAsync<SyncStatusRowDto>(
             """
             SELECT TableName, LastAcknowledgedId, LastAcknowledgedTimestamp, LastSyncAttempt, LastSyncSuccess
-            FROM SyncStatus
-            WHERE TableName = @TableName;
-            """,
-            new { TableName = tableName });
+            FROM SyncStatus WHERE TableName = @TableName;
+            """, new { TableName = tableName });
 
-        if (row is null) return null;
-
-        return new SyncStatusRecord
+        return row is null ? null : new SyncStatusRecord
         {
             TableName = row.TableName,
             LastAcknowledgedId = row.LastAcknowledgedId,
@@ -42,8 +38,8 @@ public sealed class SqliteSyncStatusRepository : ISyncStatusRepository
 
     public async Task UpsertAsync(SyncStatusRecord record, CancellationToken cancellationToken = default)
     {
+        await EnsureSchemaAsync(cancellationToken);
         using var connection = _connectionFactory.CreateConnection();
-
         await connection.ExecuteAsync(
             """
             INSERT INTO SyncStatus (TableName, LastAcknowledgedId, LastAcknowledgedTimestamp, LastSyncAttempt, LastSyncSuccess)
@@ -53,8 +49,29 @@ public sealed class SqliteSyncStatusRepository : ISyncStatusRepository
                 LastAcknowledgedTimestamp = excluded.LastAcknowledgedTimestamp,
                 LastSyncAttempt = excluded.LastSyncAttempt,
                 LastSyncSuccess = excluded.LastSyncSuccess;
-            """,
-            record);
+            """, record);
+    }
+
+    private async Task EnsureSchemaAsync(CancellationToken ct)
+    {
+        if (_schemaReady) return;
+        await _schemaGate.WaitAsync(ct);
+        try
+        {
+            if (_schemaReady) return;
+            using var connection = _connectionFactory.CreateConnection();
+            connection.Open();
+            var columns = (await connection.QueryAsync<string>("SELECT name FROM pragma_table_info('SyncStatus');")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!columns.Contains("LastAcknowledgedId"))
+            {
+                await connection.ExecuteAsync("ALTER TABLE SyncStatus ADD COLUMN LastAcknowledgedId INTEGER NULL;");
+            }
+            _schemaReady = true;
+        }
+        finally
+        {
+            _schemaGate.Release();
+        }
     }
 
     private sealed class SyncStatusRowDto
