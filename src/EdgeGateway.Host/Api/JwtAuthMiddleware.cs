@@ -15,6 +15,7 @@ namespace EdgeGateway.Host.Api;
 public sealed class JwtAuthMiddleware
 {
     private readonly RequestDelegate _next;
+    private readonly ILogger<JwtAuthMiddleware> _logger;
     private readonly byte[] _key;
     private readonly string _issuer;
     private readonly string _audience;
@@ -22,6 +23,7 @@ public sealed class JwtAuthMiddleware
     public JwtAuthMiddleware(RequestDelegate next, IConfiguration configuration, ILogger<JwtAuthMiddleware> logger)
     {
         _next = next;
+        _logger = logger;
         var secret = configuration["Jwt:Secret"];
         if (string.IsNullOrWhiteSpace(secret)) throw new InvalidOperationException("Jwt:Secret must be configured.");
         _key = Encoding.UTF8.GetBytes(secret);
@@ -69,8 +71,29 @@ public sealed class JwtAuthMiddleware
                 return;
             }
         }
-        catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
+        catch (SecurityTokenExpiredException)
         {
+            _logger.LogDebug(
+                "JWT validation rejected. Path: {Path}, Reason: ExpiredToken",
+                context.Request.Path);
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        catch (SecurityTokenException ex)
+        {
+            _logger.LogDebug(
+                "JWT validation rejected. Path: {Path}, Reason: {Reason}",
+                context.Request.Path,
+                ex.GetType().Name);
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        catch (ArgumentException ex)
+        {
+            _logger.LogDebug(
+                "JWT validation rejected. Path: {Path}, Reason: {Reason}",
+                context.Request.Path,
+                ex.GetType().Name);
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
