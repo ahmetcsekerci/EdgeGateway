@@ -1,5 +1,6 @@
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Host.Adapters;
+using EdgeGateway.Host.Api;
 using EdgeGateway.Infrastructure.Sqlite;
 using Microsoft.AspNetCore.SignalR;
 
