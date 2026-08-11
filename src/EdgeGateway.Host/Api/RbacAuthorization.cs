@@ -1,30 +1,10 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EdgeGateway.Host.Api;
 
-// ===================================================================
-// SCADA Role-Based Access Control (RBAC)
-// ===================================================================
-//
-// Role hierarchy (least → most privileged):
-//   viewer     — Read-only access to dashboards, live telemetry, alarm console.
-//                Cannot acknowledge alarms, write tags, modify config, or import tags.
-//   operator   — Full process control: acknowledge alarms, write tag values (SBO),
-//                import discovered tags, view all dashboards.
-//   supervisor — Operator + config management: adapter config, deadband/retention
-//                settings, SMTP config, alarm rule CRUD.
-//   admin      — Full platform access: user management, JWT secret rotation,
-//                purge overrides, AI model configuration, DB migration triggers.
-//
-// Each role INHERITS all permissions of lower roles. This is enforced by
-// the RequireRoleAttribute which checks the numeric role level against the
-// minimum required level.
-
-/// <summary>Numeric role level. Higher = more privilege.</summary>
 public enum RbacRoleLevel : int
 {
     Viewer = 0,
@@ -33,7 +13,6 @@ public enum RbacRoleLevel : int
     Admin = 300
 }
 
-/// <summary>Role name constants used in JWT claims and configuration.</summary>
 public static class RbacRoles
 {
     public const string Admin = "admin";
@@ -41,32 +20,21 @@ public static class RbacRoles
     public const string Operator = "operator";
     public const string Viewer = "viewer";
 
-    /// <summary>Convert a role string to its numeric level. Unknown roles map to Viewer.</summary>
-    public static RbacRoleLevel ToLevel(string? role)
+    public static RbacRoleLevel ToLevel(string? role) => role?.Trim().ToLowerInvariant() switch
     {
-        return role?.ToLowerInvariant() switch
-        {
-            Admin => RbacRoleLevel.Admin,
-            Supervisor => RbacRoleLevel.Supervisor,
-            Operator => RbacRoleLevel.Operator,
-            Viewer => RbacRoleLevel.Viewer,
-            _ => RbacRoleLevel.Viewer
-        };
-    }
+        Admin => RbacRoleLevel.Admin,
+        Supervisor => RbacRoleLevel.Supervisor,
+        Operator => RbacRoleLevel.Operator,
+        Viewer => RbacRoleLevel.Viewer,
+        _ => RbacRoleLevel.Viewer
+    };
 
-    /// <summary>All valid role names for validation.</summary>
     public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
     {
         Admin, Supervisor, Operator, Viewer
     };
 }
 
-/// <summary>
-/// AOT-compatible authorization policy names.
-/// In production, this integrates with ASP.NET Core's built-in
-/// <c>[Authorize(Policy = "...")]</c> attribute. For Native AOT the
-/// policy names are compile-time constants.
-/// </summary>
 public static class RbacPolicies
 {
     public const string RequireAdmin = "RequireAdmin";
@@ -75,99 +43,133 @@ public static class RbacPolicies
     public const string RequireViewer = "RequireViewer";
 }
 
-/// <summary>
-/// AOT-compatible authorization handler that checks the "role" claim
-/// against the minimum required role level. This avoids reflection-based
-/// policy evaluation which would fail under Native AOT.
-/// </summary>
-public sealed class RbacRequirement : IAuthorizationRequirement
+public sealed class RbacRequirement(RbacRoleLevel minimumLevel) : IAuthorizationRequirement
 {
-    public RbacRoleLevel MinimumLevel { get; }
-
-    public RbacRequirement(RbacRoleLevel minimumLevel)
-    {
-        MinimumLevel = minimumLevel;
-    }
+    public RbacRoleLevel MinimumLevel { get; } = minimumLevel;
 }
 
 public sealed class RbacAuthorizationHandler : AuthorizationHandler<RbacRequirement>
 {
-    protected override Task HandleRequirementAsync(
-        AuthorizationHandlerContext context,
-        RbacRequirement requirement)
+    protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, RbacRequirement requirement)
     {
-        if (context.User.Identity?.IsAuthenticated != true)
+        if (context.User.Identity?.IsAuthenticated == true)
         {
-            return Task.CompletedTask;
+            var role = context.User.FindFirstValue("role") ?? context.User.FindFirstValue(ClaimTypes.Role);
+            if (RbacRoles.ToLevel(role) >= requirement.MinimumLevel)
+                context.Succeed(requirement);
         }
-
-        var roleClaim = context.User.FindFirstValue("role")
-            ?? context.User.FindFirstValue(ClaimTypes.Role);
-        var userLevel = RbacRoles.ToLevel(roleClaim);
-
-        if (userLevel >= requirement.MinimumLevel)
-        {
-            context.Succeed(requirement);
-        }
-
         return Task.CompletedTask;
     }
 }
 
 /// <summary>
-/// Extension methods to register and configure RBAC authorization
-/// in the ASP.NET Core DI container.
+/// Native ASP.NET authorization policy for the complete HTTP API. This replaces the
+/// old middleware that independently parsed and validated JWTs. Authentication now has
+/// one source of truth: JwtBearerHandler configured in Program.cs.
 /// </summary>
-public static class RbacServiceCollectionExtensions
+public sealed class ApiAccessRequirement : IAuthorizationRequirement;
+
+public static class ApiAccessPolicy
 {
-    /// <summary>
-    /// Registers RBAC authorization policies and the custom handler.
-    /// Call this after <c>builder.Services.AddAuthorization()</c>.
-    /// </summary>
-    public static IServiceCollection AddRbacAuthorization(this IServiceCollection services)
+    public static RbacRoleLevel? MinimumRoleFor(string method, PathString path)
     {
-        // Custom handler for role-level-based authorization
-        services.AddSingleton<IAuthorizationHandler, RbacAuthorizationHandler>();
+        var segments = path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments is not { Length: >= 2 } || !segments[0].Equals("api", StringComparison.OrdinalIgnoreCase))
+            return null;
 
-        services.AddAuthorizationBuilder()
-            .AddPolicy(RbacPolicies.RequireAdmin, p =>
-                p.RequireAuthenticatedUser()
-                    .AddRequirements(new RbacRequirement(RbacRoleLevel.Admin)))
-            .AddPolicy(RbacPolicies.RequireSupervisor, p =>
-                p.RequireAuthenticatedUser()
-                    .AddRequirements(new RbacRequirement(RbacRoleLevel.Supervisor)))
-            .AddPolicy(RbacPolicies.RequireOperator, p =>
-                p.RequireAuthenticatedUser()
-                    .AddRequirements(new RbacRequirement(RbacRoleLevel.Operator)))
-            .AddPolicy(RbacPolicies.RequireViewer, p =>
-                p.RequireAuthenticatedUser()
-                    .AddRequirements(new RbacRequirement(RbacRoleLevel.Viewer)));
+        var resource = segments[1];
+        var mutation = HttpMethods.IsPost(method) || HttpMethods.IsPut(method)
+            || HttpMethods.IsDelete(method) || HttpMethods.IsPatch(method);
 
-        return services;
+        if (resource.Equals("auth", StringComparison.OrdinalIgnoreCase)
+            && HttpMethods.IsPost(method) && segments.Length == 3
+            && segments[2].Equals("login", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        if (resource.Equals("private", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Viewer;
+        if (resource.Equals("admin", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Admin;
+
+        if (resource.Equals("tags", StringComparison.OrdinalIgnoreCase))
+        {
+            if (HttpMethods.IsGet(method) && segments.Length >= 3
+                && segments[2].Equals("write-logs", StringComparison.OrdinalIgnoreCase))
+                return RbacRoleLevel.Supervisor;
+
+            if (HttpMethods.IsGet(method) && segments.Length == 5
+                && segments[2].Equals("export", StringComparison.OrdinalIgnoreCase)
+                && segments[3].Equals("history", StringComparison.OrdinalIgnoreCase)
+                && segments[4].Equals("raw", StringComparison.OrdinalIgnoreCase))
+                return RbacRoleLevel.Supervisor;
+
+            if (HttpMethods.IsPost(method) && segments.Length == 4
+                && long.TryParse(segments[2], out _)
+                && (segments[3].Equals("write", StringComparison.OrdinalIgnoreCase)
+                    || segments[3].Equals("select", StringComparison.OrdinalIgnoreCase)))
+                return RbacRoleLevel.Operator;
+
+            if (mutation) return RbacRoleLevel.Supervisor;
+        }
+
+        if (resource.Equals("layouts", StringComparison.OrdinalIgnoreCase) && mutation) return RbacRoleLevel.Admin;
+        if (resource.Equals("config", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
+        if (resource.Equals("adapters", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
+        if (resource.Equals("smtp", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
+        if (resource.Equals("ai", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
+        if (resource.Equals("alarm-rules", StringComparison.OrdinalIgnoreCase)) return mutation ? RbacRoleLevel.Supervisor : RbacRoleLevel.Viewer;
+        if (resource.Equals("alarm-events", StringComparison.OrdinalIgnoreCase)) return mutation ? RbacRoleLevel.Operator : RbacRoleLevel.Viewer;
+        if (resource.Equals("alarms", StringComparison.OrdinalIgnoreCase) && mutation)
+            return segments.Length >= 3 && segments[2].Equals("rules", StringComparison.OrdinalIgnoreCase)
+                ? RbacRoleLevel.Supervisor : RbacRoleLevel.Operator;
+        if (resource.Equals("kiosk-configs", StringComparison.OrdinalIgnoreCase) && mutation) return RbacRoleLevel.Admin;
+        if (resource.Equals("workorders", StringComparison.OrdinalIgnoreCase))
+            return HttpMethods.IsDelete(method) ? RbacRoleLevel.Supervisor : RbacRoleLevel.Operator;
+        if (resource.Equals("notifications", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Viewer;
+        if (resource.Equals("users", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Viewer;
+
+        // Secure by default: new side-effecting API endpoints cannot accidentally be anonymous.
+        return mutation ? RbacRoleLevel.Supervisor : null;
     }
 }
 
-/// <summary>
-/// Provides AOT-compatible role checking for minimal API endpoint filters.
-///
-/// Usage in an endpoint group:
-/// <code>
-/// var admin = app.MapGroup("/api/admin").RequireAuthorization(RbacPolicies.RequireAdmin);
-/// </code>
-///
-/// Or inline in a handler:
-/// <code>
-/// if (!context.User.IsInRole(RbacRoles.Admin)) return Results.Forbid();
-/// </code>
-/// </summary>
-public static class RbacEndpointFilters
+public sealed class ApiAccessAuthorizationHandler : AuthorizationHandler<ApiAccessRequirement>
 {
-    /// <summary>
-    /// Adds <c>RequireAuthorization</c> with the specified policy to all
-    /// endpoints registered on this group builder.
-    /// </summary>
-    public static RouteHandlerBuilder RequireRbac(this RouteHandlerBuilder builder, string policyName)
+    protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, ApiAccessRequirement requirement)
     {
-        return builder.RequireAuthorization(policyName);
+        if (context.Resource is not HttpContext http)
+        {
+            context.Succeed(requirement);
+            return Task.CompletedTask;
+        }
+
+        var minimum = ApiAccessPolicy.MinimumRoleFor(http.Request.Method, http.Request.Path);
+        if (minimum is null)
+        {
+            context.Succeed(requirement);
+            return Task.CompletedTask;
+        }
+
+        if (context.User.Identity?.IsAuthenticated != true) return Task.CompletedTask;
+        var role = context.User.FindFirstValue("role") ?? context.User.FindFirstValue(ClaimTypes.Role);
+        if (RbacRoles.ToLevel(role) >= minimum.Value) context.Succeed(requirement);
+        return Task.CompletedTask;
+    }
+}
+
+public static class RbacServiceCollectionExtensions
+{
+    public static IServiceCollection AddRbacAuthorization(this IServiceCollection services)
+    {
+        services.AddSingleton<IAuthorizationHandler, RbacAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationHandler, ApiAccessAuthorizationHandler>();
+
+        services.AddAuthorization(options =>
+        {
+            options.AddPolicy(RbacPolicies.RequireAdmin, p => p.RequireAuthenticatedUser().AddRequirements(new RbacRequirement(RbacRoleLevel.Admin)));
+            options.AddPolicy(RbacPolicies.RequireSupervisor, p => p.RequireAuthenticatedUser().AddRequirements(new RbacRequirement(RbacRoleLevel.Supervisor)));
+            options.AddPolicy(RbacPolicies.RequireOperator, p => p.RequireAuthenticatedUser().AddRequirements(new RbacRequirement(RbacRoleLevel.Operator)));
+            options.AddPolicy(RbacPolicies.RequireViewer, p => p.RequireAuthenticatedUser().AddRequirements(new RbacRequirement(RbacRoleLevel.Viewer)));
+            options.FallbackPolicy = new AuthorizationPolicyBuilder().AddRequirements(new ApiAccessRequirement()).Build();
+        });
+        return services;
     }
 }
