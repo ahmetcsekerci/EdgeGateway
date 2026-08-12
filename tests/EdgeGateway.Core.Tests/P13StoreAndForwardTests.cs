@@ -69,7 +69,8 @@ public sealed class P13StoreAndForwardTests
         var handler = new StubHandler(_ => throw new InvalidOperationException("network should not be called"));
         using var client = new HttpClient(handler);
         var target = new HttpStoreAndForwardTarget(client, new Uri("https://collector.example/ingest"));
-        var records = Records().Reverse().ToList();
+        var records = Records();
+        records.Reverse();
 
         var result = await target.PushAsync(records);
 
@@ -86,6 +87,7 @@ public sealed class P13StoreAndForwardTests
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
     {
         public int RequestCount { get; private set; }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             RequestCount++;
