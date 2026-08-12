@@ -1,6 +1,7 @@
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Host.Api;
+using EdgeGateway.Host.Workers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -16,6 +17,7 @@ public static class AdapterEndpoints
 
         a.MapGet("/", ListInstances);
         a.MapGet("/diagnostics", GetDiagnostics);
+        a.MapGet("/{id}/commissioning", GetCommissioning);
         a.MapPost("/", CreateInstance);
         a.MapPost("/test", TestConnection);
         a.MapPost("/discover-devices", DiscoverDevices);
@@ -40,6 +42,29 @@ public static class AdapterEndpoints
             .Select(record => AdapterDiagnostics.Create(record, registry.Get(record.Id), now))
             .ToList();
         return Results.Ok(snapshots);
+    }
+
+    private static async Task<IResult> GetCommissioning(
+        AdapterManager manager,
+        IAdapterInstanceRepository adapterRepo,
+        ITagRepository tagRepo,
+        IngestionWorker ingestion,
+        TimeProvider clock,
+        string id,
+        CancellationToken ct)
+    {
+        var record = await adapterRepo.GetByIdAsync(id, ct);
+        if (record is null)
+            return Results.NotFound(new ErrorResponse { Error = $"'{id}' kimlikli adaptör bulunamadı." });
+
+        var status = (await manager.ListWithHealthAsync(ct))
+            .FirstOrDefault(s => string.Equals(s.Instance.Id, id, StringComparison.OrdinalIgnoreCase));
+        var tags = (await tagRepo.GetAllAsync(ct))
+            .Where(t => t.Enabled && !t.IsCalculated && string.Equals(t.AdapterInstance, id, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var liveValues = ingestion.GetLastKnownValues().ToList();
+
+        return Results.Ok(CommissioningAssessment.Create(record, status, tags, liveValues, clock.GetUtcNow()));
     }
 
     private static async Task<IResult> CreateInstance(
