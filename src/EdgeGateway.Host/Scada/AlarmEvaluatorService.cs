@@ -74,6 +74,8 @@ public sealed class AlarmEvaluatorService
 
     /// <summary>RuleId → temizlenme koşulunun art arda kaç kez sağlandığı.</summary>
     private readonly ConcurrentDictionary<string, int> _clearDebounce = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _triggerSince = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _clearSince = new(StringComparer.Ordinal);
 
     /// <summary>Tetikleme için gereken art arda değerlendirme sayısı (varsayılan 2).</summary>
     private const int DefaultDebounceThreshold = 2;
@@ -118,6 +120,8 @@ public sealed class AlarmEvaluatorService
         // değerlendirip aynı e-posta/iş emrini tekrar üretebilir.
         _triggerDebounce.Clear();
         _clearDebounce.Clear();
+        _triggerSince.Clear();
+        _clearSince.Clear();
 
         var openLifecycles = await _repository.GetOpenLifecycleEventsAsync(ct);
         ReplaceOpenEvents(openLifecycles);
@@ -255,6 +259,8 @@ public sealed class AlarmEvaluatorService
 
         if (inAlarm && !hasOpen)
         {
+            var since = _triggerSince.GetOrAdd(rule.Id, value.Timestamp);
+            if ((value.Timestamp - since).TotalSeconds < rule.DelayOnSeconds) return;
             // Raf kontrolü: mevcut olay rafa kaldırılmışsa yeni tetikleme yapılmaz.
             if (await IsShelvedAsync(rule.Id, ct))
             {
@@ -288,6 +294,8 @@ public sealed class AlarmEvaluatorService
 
         if (!inAlarm && hasOpen && ShouldClear(rule, value.Value))
         {
+            var since = _clearSince.GetOrAdd(rule.Id, value.Timestamp);
+            if ((value.Timestamp - since).TotalSeconds < rule.DelayOffSeconds) return;
             // Titreşim önleme: temizlenme koşulu da art arda DebounceThreshold kez
             // sağlanmadan kapatılmaz (gürültüde hemen kapanıp tekrar açılmasını önler).
             var count = _clearDebounce.AddOrUpdate(rule.Id, 1, (_, prev) => prev + 1);
@@ -307,20 +315,22 @@ public sealed class AlarmEvaluatorService
         {
             // Değer normal sınırlarda, alarm yok → tetikleme sayacını sıfırla.
             _triggerDebounce.TryRemove(rule.Id, out _);
+            _triggerSince.TryRemove(rule.Id, out _);
         }
 
         if (!ShouldClear(rule, value.Value))
         {
             // Değer hâlâ temizlenme eşiğini aşmamış → temizlenme sayacını sıfırla.
             _clearDebounce.TryRemove(rule.Id, out _);
+            _clearSince.TryRemove(rule.Id, out _);
         }
     }
 
     /// <summary>Değer alarm koşulunu sağlıyor mu?</summary>
     private static bool IsInAlarm(ScadaAlarmRule rule, double value) => rule.AlarmType switch
     {
-        AlarmTypes.HighHigh or AlarmTypes.High => value > rule.ThresholdValue,
-        AlarmTypes.Low or AlarmTypes.LowLow => value < rule.ThresholdValue,
+        AlarmTypes.HighHigh or AlarmTypes.High => value >= rule.ThresholdValue,
+        AlarmTypes.Low or AlarmTypes.LowLow => value <= rule.ThresholdValue,
         // Dijital eşleşme: kayan nokta toleransıyla karşılaştır.
         AlarmTypes.DigitalMatch => Math.Abs(value - rule.ThresholdValue) < 0.5,
         _ => false
@@ -363,7 +373,9 @@ public sealed class AlarmEvaluatorService
             TriggeredAt = now,
             LastOccurrenceTime = now,
             OccurrenceCount = 1,
+            QualitySnapshot = (int)value.Quality,
         };
+        await _repository.PopulateActivationSnapshotAsync(rule, evt, ct);
 
         var id = await _repository.InsertEventAsync(evt, ct);
         evt.Id = id;

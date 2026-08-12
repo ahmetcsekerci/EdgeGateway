@@ -67,7 +67,6 @@ const DataRoutesPage = lazy(() => import("./pages/DataRoutesPage"));
 const LivePage = lazy(() => import("./pages/LivePage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const ExecutiveDashboard = lazy(() => import("./pages/ExecutiveDashboard"));
-const AlarmCenter = lazy(() => import("./pages/AlarmCenter"));
 const ScadaDesigner = lazy(() => import("./pages/ScadaDesigner"));
 const ScadaAlarmConsole = lazy(() => import("./pages/ScadaAlarmConsole"));
 const KioskRuntime = lazy(() => import("./pages/KioskRuntime"));
@@ -160,7 +159,7 @@ export default function App() {
         }
       >
         <Route index element={view(<ExecutiveDashboard />)} />
-        <Route path="alarms" element={view(<AlarmCenter />)} />
+        <Route path="alarms" element={<Navigate to="/app/operations/alarms" replace />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/app" replace />} />

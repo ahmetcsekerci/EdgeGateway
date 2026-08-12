@@ -86,6 +86,13 @@ export interface ScadaAlarmEvent {
   escalationCount: number;
   /** Son escalate zamanı; null = henüz escalate edilmedi. */
   escalatedAt: string | null;
+  lastOccurrenceTime?: string;
+  occurrenceCount?: number;
+  shelvedUntil?: string | null;
+  shelvedBy?: string | null;
+  shelvedReason?: string | null;
+  messageSnapshot?: string; unitSnapshot?: string; qualitySnapshot?: number | null;
+  assetIdSnapshot?: string | null; semanticRoleSnapshot?: string | null;
 }
 
 export interface ScadaAlarmSummary {
@@ -216,36 +223,36 @@ export const publishScadaTemplate=(id:string)=>req(`/scada/templates/${encodeURI
 
 // ----------------------------------------------------- alarm kuralları
 
-export const getAlarmRules = () => req<ScadaAlarmRule[]>("/alarm-rules");
+export const getAlarmRules = () => req<ScadaAlarmRule[]>("/alarms/definitions");
 
 export const saveAlarmRule = (rule: Partial<ScadaAlarmRule>) =>
-  req<ScadaAlarmRule>("/alarm-rules", {
+  req<ScadaAlarmRule>("/alarms/definitions", {
     method: "POST",
     body: JSON.stringify(rule),
   });
 
 export const deleteAlarmRule = (id: string) =>
-  req<void>(`/alarm-rules/${encodeURIComponent(id)}`, { method: "DELETE" });
+  req<void>(`/alarms/definitions/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 // ----------------------------------------------------- alarm olayları
 
 export const getActiveAlarms = () =>
-  req<ScadaAlarmEvent[]>("/alarm-events/active");
+  req<ScadaAlarmEvent[]>("/alarms/active");
 
 export const getAlarmHistory = (limit = 200) =>
-  req<ScadaAlarmEvent[]>(`/alarm-events/history?limit=${limit}`);
+  req<ScadaAlarmEvent[]>(`/alarms/history?limit=${limit}`);
 
 export const getAlarmSummary = () =>
-  req<ScadaAlarmSummary>("/alarm-events/summary");
+  req<ScadaAlarmSummary>("/alarms/summary");
 
 export const acknowledgeAlarm = (id: number, acknowledgedBy?: string) =>
-  req<ScadaAlarmEvent>(`/alarm-events/${id}/ack`, {
+  req<ScadaAlarmEvent>(`/alarms/${id}/acknowledge`, {
     method: "POST",
     body: JSON.stringify({ acknowledgedBy }),
   });
 
 export const acknowledgeAllAlarms = (acknowledgedBy?: string) =>
-  req<{ acknowledged: number }>("/alarm-events/ack-all", {
+  req<{ acknowledged: number }>("/alarms/acknowledge", {
     method: "POST",
     body: JSON.stringify({ acknowledgedBy }),
   });
@@ -257,7 +264,7 @@ export const shelveAlarm = (
   reason: string,
   userId = "operator",
 ) =>
-  req<{ id: number; shelvedUntil: string }>(`/alarm-events/${id}/shelve`, {
+  req<{ id: number; shelvedUntil: string }>(`/alarms/${id}/shelve`, {
     method: "POST",
     body: JSON.stringify({ durationMinutes, reason, userId }),
   });
