@@ -32,6 +32,7 @@ import {
   type KioskConfig,
   type KioskMode,
   getRuntimeLayouts,
+  getRuntimeSnapshot,
   getKioskConfigs,
   saveKioskConfig,
   deleteKioskConfig,
@@ -54,6 +55,7 @@ import {
 import { useTelemetryConnected } from "@/telemetry/useTelemetry";
 import { telemetryStore } from "@/telemetry/TelemetryStore";
 import { useAuth } from "@/auth/AuthContext";
+import { resolveRuntimeDocument, snapshotTagValues, fitScale } from "@/scada/runtime";
 
 // ── Kiosk Health Monitor ──────────────────────────────────────────────────
 /** Tag'lerden gelen son güncellemenin üzerinden STALE_DURATION_THRESHOLD_MS geçmişse "stale" sayılır. */
@@ -149,7 +151,9 @@ export default function KioskRuntime({ layoutType }: Props) {
         ]);
         if (cancelled) return;
 
-        setLayouts(ls);
+        const snapshots = await Promise.all(ls.map(l=>getRuntimeSnapshot(l.id)));
+        snapshots.forEach(s=>telemetryStore.seed(snapshotTagValues(s)));
+        setLayouts(ls.map((l,i)=>({...l,layoutJson:JSON.stringify(resolveRuntimeDocument(parseLayout(l.layoutJson),snapshots[i]))})));
         setConfigs(cfgs);
         setTags(tg);
 
@@ -576,9 +580,8 @@ function ScreenLayer({
     return { designW: w, designH: h };
   }, [doc.widgets]);
 
-  const scale = size.w > 0 && size.h > 0 ? Math.min(size.w / designW, size.h / designH) : 1;
-  const offsetX = Math.max(0, (size.w - designW * scale) / 2);
-  const offsetY = Math.max(0, (size.h - designH * scale) / 2);
+  const fitted = size.w > 0 && size.h > 0 ? fitScale(size.w,size.h,designW,designH) : {scale:1,offsetX:0,offsetY:0};
+  const {scale,offsetX,offsetY}=fitted;
 
   return (
     <div
@@ -608,18 +611,6 @@ function ScreenLayer({
           transformOrigin: "top left",
         }}
       >
-        {/* Izgara arka plan (Grid Engineering teması). */}
-        {canvas.showGrid && (
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              backgroundImage:
-                "linear-gradient(to right, rgba(148,163,184,.14) 1px, transparent 1px)," +
-                "linear-gradient(to bottom, rgba(148,163,184,.14) 1px, transparent 1px)",
-              backgroundSize: `${canvas.gridSize ?? 10}px ${canvas.gridSize ?? 10}px`,
-            }}
-          />
-        )}
         {[...doc.widgets]
           .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
           .map((w) => {

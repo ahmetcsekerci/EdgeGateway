@@ -157,7 +157,7 @@ internal sealed class AlarmModule() : EdgeModuleBase(EdgeGatewayModules.Alarms, 
 internal sealed class VisualizationModule() : EdgeModuleBase(EdgeGatewayModules.Visualization, "SCADA visualization and live telemetry", ModulePlane.Presentation, [EdgeGatewayModules.Historian,EdgeGatewayModules.Alarms,EdgeGatewayModules.Tags], ["Scada"])
 {
     public override IReadOnlyList<Type> HostedServices => [typeof(TelemetryBroadcaster)];
-    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaLayoutRepository,SqliteScadaLayoutRepository>();s.AddSingleton<IScadaEngineeringRepository,SqliteScadaEngineeringRepository>();s.AddSingleton<KioskConfigRepository>();s.AddSingleton<TelemetryBroadcaster>();s.AddHostedService(p=>p.GetRequiredService<TelemetryBroadcaster>());}
+    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaLayoutRepository,SqliteScadaLayoutRepository>();s.AddSingleton<IScadaEngineeringRepository,SqliteScadaEngineeringRepository>();s.AddSingleton<ScadaRuntimeService>();s.AddSingleton<KioskConfigRepository>();s.AddSingleton<TelemetryBroadcaster>();s.AddHostedService(p=>p.GetRequiredService<TelemetryBroadcaster>());}
     public override void MapEndpoints(WebApplication app){app.MapScadaApi();app.MapScadaEngineeringApi();app.MapHub<EdgeHub>("/hubs/edge").RequireAuthorization(RbacPolicies.RequireViewer);}
 }
 
