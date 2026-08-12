@@ -36,14 +36,14 @@ public static class ApiEndpoints
         tags.MapPut("/{id:long}", UpdateTag);
         tags.MapDelete("/{id:long}", DeleteTag);
         tags.MapPost("/bulk-delete", BulkDeleteTags);
-        tags.MapPost("/bulk-update", BulkUpdateTags);
-        tags.MapPost("/import", ImportTags);
+        tags.MapPost("/bulk-update", PreviewLegacyBulkUpdate);
+        tags.MapPost("/import", PreviewLegacyJsonImport);
         tags.MapGet("/export/excel", ExportTagsToExcel);
         tags.MapGet("/template/excel", GetExcelTemplate);
-        tags.MapPost("/import/excel", ImportTagsFromExcel);
+        tags.MapPost("/import/excel", PreviewLegacyXlsxImport);
         tags.MapGet("/export/csv", ExportTagsToCsv);
         tags.MapGet("/template/csv", GetCsvTemplate);
-        tags.MapPost("/import/csv", ImportTagsFromCsv);
+        tags.MapPost("/import/csv", PreviewLegacyCsvImport);
         tags.MapGet("/export/history/raw", ExportRawHistoryCsv);
         tags.MapPost("/discover", DiscoverTags);
         tags.MapGet("/discover/progress", DiscoveryProgress);
@@ -122,8 +122,10 @@ public static class ApiEndpoints
 
     private static async Task<IResult> AddTag(
         ITagRepository repo,
+        EdgeGateway.Host.Tags.TagEngineeringService engineering,
         EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
         AdapterTagSynchronizer synchronizer,
+        HttpContext context,
         TagDefinition tag,
         CancellationToken ct)
     {
@@ -143,13 +145,18 @@ public static class ApiEndpoints
             }
         }
 
+        var engineeringErrors = await engineering.ValidateAsync(tag, ct);
+        if (engineeringErrors.Count > 0) return Results.BadRequest(new ErrorResponse { Error = string.Join("; ", engineeringErrors) });
+
         var existing = await repo.GetByTagIdAsync(tag.TagId, ct);
         if (existing is not null)
         {
             return Results.Conflict("Bu TagId zaten mevcut.");
         }
 
-        var id = await repo.AddAsync(tag, ct);
+        var plan = await engineering.PlanAsync([tag], "manual", ct);
+        await engineering.ApplyAsync(plan, context.User.Identity?.Name ?? "unknown", "Manual create", ct);
+        var id = (await repo.GetByTagIdAsync(tag.TagId, ct))!.Id!.Value;
 
         await calculated.ReloadAsync(ct);
         if (!tag.IsCalculated) await synchronizer.SynchronizeAsync(ct);
@@ -159,8 +166,10 @@ public static class ApiEndpoints
 
     private static async Task<IResult> UpdateTag(
         ITagRepository repo,
+        EdgeGateway.Host.Tags.TagEngineeringService engineering,
         EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
         AdapterTagSynchronizer synchronizer,
+        HttpContext context,
         long id,
         TagDefinition tag,
         CancellationToken ct)
@@ -181,8 +190,11 @@ public static class ApiEndpoints
         }
 
         tag.Id = id;
-        var ok = await repo.UpdateAsync(tag, ct);
-        if (!ok) return Results.NotFound();
+        var engineeringErrors = await engineering.ValidateAsync(tag, ct);
+        if (engineeringErrors.Count > 0) return Results.BadRequest(new ErrorResponse { Error = string.Join("; ", engineeringErrors) });
+        var plan = await engineering.PlanAsync([tag], "manual", ct);
+        if (!plan.CanApply) return Results.Conflict(plan);
+        await engineering.ApplyAsync(plan, context.User.Identity?.Name ?? "unknown", "Manual update", ct);
 
         await calculated.ReloadAsync(ct);
         if (!tag.IsCalculated) await synchronizer.SynchronizeAsync(ct);
@@ -191,14 +203,15 @@ public static class ApiEndpoints
     }
 
     private static async Task<IResult> DeleteTag(
-        ITagRepository repo,
+        EdgeGateway.Host.Tags.TagEngineeringService engineering,
         EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
         AdapterTagSynchronizer synchronizer,
         long id,
         CancellationToken ct)
     {
-        var ok = await repo.DeleteAsync(id, ct);
-        if (!ok) return Results.NotFound();
+        try { await engineering.DeleteAsync(id, ct); }
+        catch (EdgeGateway.Host.Tags.TagDependencyException ex) { return Results.Conflict(ex.Impact); }
+        catch (KeyNotFoundException) { return Results.NotFound(); }
 
         await calculated.ReloadAsync(ct);
         await synchronizer.SynchronizeAsync(ct);
@@ -237,6 +250,9 @@ public static class ApiEndpoints
 
         return Results.Ok(new BulkDeleteResponse { Deleted = deleted, Requested = request.Ids.Count });
     }
+
+    private static async Task<IResult> PreviewLegacyBulkUpdate(BulkUpdateTagsRequest request, EdgeGateway.Host.Tags.TagEngineeringService engineering, CancellationToken ct)
+    { if (!string.IsNullOrWhiteSpace(request.AdapterInstance)) return Results.BadRequest(new ErrorResponse { Error = "Connection reassignment requires the Tag Engineering reviewed workflow." }); return Results.Ok(await engineering.PlanBulkAsync(new TagBulkPatch { Ids=request.Ids, Enabled=request.Enabled },ct)); }
 
     /// <summary>
     /// POST /api/tags/bulk-update — { "ids": [...], "enabled": true, "adapterInstance": "..." }
@@ -290,6 +306,15 @@ public static class ApiEndpoints
         var count = await repo.BulkUpsertAsync(request.Tags, ct);
         return Results.Ok(count);
     }
+
+    private static async Task<IResult> PreviewLegacyJsonImport(ImportTagsRequest request, EdgeGateway.Host.Tags.TagEngineeringService engineering, CancellationToken ct)
+        => Results.Ok(await engineering.PlanAsync(request.Tags, "JSON import", ct));
+
+    private static async Task<IResult> PreviewLegacyCsvImport(HttpRequest request, EdgeGateway.Host.Tags.TagEngineeringService engineering, CancellationToken ct)
+    { var form=await request.ReadFormAsync(ct);var file=form.Files.FirstOrDefault();if(file is null)return Results.BadRequest("CSV file is required");await using var stream=file.OpenReadStream();return Results.Ok(await engineering.PlanAsync(await engineering.ParseCsvAsync(stream,ct),"CSV import",ct)); }
+
+    private static async Task<IResult> PreviewLegacyXlsxImport(HttpRequest request, EdgeGateway.Host.Tags.TagEngineeringService engineering, CancellationToken ct)
+    { var form=await request.ReadFormAsync(ct);var file=form.Files.FirstOrDefault();if(file is null)return Results.BadRequest("XLSX file is required");await using var stream=file.OpenReadStream();return Results.Ok(await engineering.PlanAsync(await engineering.ParseXlsxAsync(stream,ct),"XLSX import",ct)); }
 
     // ---------------------------------------------------------- Excel
 

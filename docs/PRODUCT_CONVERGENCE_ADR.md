@@ -16,6 +16,8 @@ Keep one deployable runtime with module registration and endpoint mapping bounda
 
 The data plane has no dependency on AI, reporting, the browser, a fleet manager or internet availability. Module dependency and endpoint-authorization architecture tests will enforce this boundary.
 
+C3 establishes `IEdgeModule` plus `ModuleCatalog` as the single executable runtime module model. Active modules are explicitly listed rather than discovered by assembly scanning. The catalog owns validation and deterministic topological composition; modules own product DI, endpoints, and hosted-service metadata. `Program.cs` retains cross-cutting Host and startup orchestration. Foundation-only types are deliberately absent from the catalog, and module registration is technical availability rather than commercial packaging.
+
 ## ADR-4 — Local-first and offline
 
 Acquisition, historian, alarms, authorized control, SCADA runtime, identity and recovery operate locally. Cloud AI and fleet services are optional and must fail independently. Normal runtime requires no internet. Remote management cannot bypass local authorization, HA fencing, audit or control safety.
@@ -45,3 +47,11 @@ Retain fencing epochs and evolve toward `ILeadershipCoordinator` and `IReplicaTr
 ## ADR-9 — Authorization source of truth
 
 ASP.NET Core JwtBearer authentication plus authorization policies is the sole runtime authorization pipeline. `JwtAuthMiddleware` remains test/compatibility code only; `UseJwtAuth()` is a no-op and is not called by runtime composition. Misleading endpoint comments must refer to policies, not the compatibility middleware.
+
+## ADR-10 — Connectivity direction is explicit
+
+Southbound Connections acquire and normalize industrial telemetry; Northbound Data Routes export explicitly selected local Tags. `AdapterInstance` remains the compatible Connection persistence identity, while persistent `DataRoute` is the only outbound route model. Routes consume the durable local historian, are bounded and independently supervised, and cannot invoke the control path. HTTP retains explicit ACK/cursor semantics; MQTT and Sparkplug publish real protocol payloads without turning broker availability into a data-plane dependency.
+
+## ADR-11 — One reviewed Tag engineering mutation pipeline
+
+`TagDefinition` remains canonical. C5 derives mutable engineering paths while retaining stable identity, extends C2 Asset Templates, and references C4 Connections. Manual, bulk, CSV, XLSX, and template changes share centralized validation and a fingerprinted plan. Apply is explicit, transactional, revision-audited, and dependency-protected. Scan Classes represent polling and event-driven acquisition honestly; Historian Policies are engineering hooks, not storage redesign.

@@ -294,6 +294,60 @@ public sealed class SqliteMigrator
 
         CREATE INDEX IF NOT EXISTS IX_notifications_user
             ON notifications (user_id, is_acknowledged, created_at);
+
+        -- C2 canonical industrial asset model. Stable IDs are relationships;
+        -- names and computed display paths are never foreign keys.
+        CREATE TABLE IF NOT EXISTS Sites (
+            Id TEXT PRIMARY KEY, Name TEXT NOT NULL, Description TEXT NOT NULL DEFAULT '',
+            TimeZone TEXT NOT NULL DEFAULT 'UTC', Location TEXT NOT NULL DEFAULT '',
+            Metadata TEXT NOT NULL DEFAULT '{}', CreatedAt TEXT NOT NULL, UpdatedAt TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS AssetTemplates (
+            Id TEXT PRIMARY KEY, Name TEXT NOT NULL, Description TEXT NOT NULL DEFAULT '',
+            AssetType TEXT NOT NULL DEFAULT '', Metadata TEXT NOT NULL DEFAULT '{}',
+            CreatedAt TEXT NOT NULL, UpdatedAt TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS AssetTemplateRoles (
+            Id TEXT PRIMARY KEY, TemplateId TEXT NOT NULL, SemanticRole TEXT NOT NULL,
+            Required INTEGER NOT NULL DEFAULT 0, Description TEXT NOT NULL DEFAULT '',
+            Direction TEXT NOT NULL DEFAULT 'Read', EngineeringUnit TEXT NOT NULL DEFAULT '',
+            DataType TEXT NOT NULL DEFAULT '', UNIQUE(TemplateId, SemanticRole),
+            FOREIGN KEY(TemplateId) REFERENCES AssetTemplates(Id)
+        );
+        CREATE TABLE IF NOT EXISTS Assets (
+            Id TEXT PRIMARY KEY, SiteId TEXT NOT NULL, ParentId TEXT NULL, Name TEXT NOT NULL,
+            Description TEXT NOT NULL DEFAULT '', AssetType TEXT NOT NULL DEFAULT 'Equipment',
+            Criticality TEXT NOT NULL DEFAULT 'Normal', Manufacturer TEXT NOT NULL DEFAULT '',
+            Model TEXT NOT NULL DEFAULT '', SerialNumber TEXT NOT NULL DEFAULT '',
+            PhysicalLocation TEXT NOT NULL DEFAULT '', CommissionedAt TEXT NULL, TemplateId TEXT NULL,
+            Metadata TEXT NOT NULL DEFAULT '{}', CreatedAt TEXT NOT NULL, UpdatedAt TEXT NOT NULL,
+            FOREIGN KEY(SiteId) REFERENCES Sites(Id), FOREIGN KEY(ParentId) REFERENCES Assets(Id),
+            FOREIGN KEY(TemplateId) REFERENCES AssetTemplates(Id)
+        );
+        CREATE INDEX IF NOT EXISTS IX_Assets_Site_Parent ON Assets(SiteId, ParentId);
+        CREATE TABLE IF NOT EXISTS IndustrialDevices (
+            Id TEXT PRIMARY KEY, AssetId TEXT NULL, AdapterInstanceId TEXT NULL, Name TEXT NOT NULL,
+            Description TEXT NOT NULL DEFAULT '', Protocol TEXT NOT NULL DEFAULT '',
+            Manufacturer TEXT NOT NULL DEFAULT '', Model TEXT NOT NULL DEFAULT '',
+            FirmwareVersion TEXT NOT NULL DEFAULT '', EndpointIdentity TEXT NOT NULL DEFAULT '',
+            Metadata TEXT NOT NULL DEFAULT '{}', CreatedAt TEXT NOT NULL, UpdatedAt TEXT NOT NULL,
+            FOREIGN KEY(AssetId) REFERENCES Assets(Id)
+        );
+        CREATE INDEX IF NOT EXISTS IX_IndustrialDevices_Asset ON IndustrialDevices(AssetId);
+        CREATE TABLE IF NOT EXISTS data_routes (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
+            destination TEXT NOT NULL, username TEXT NULL, password TEXT NULL, use_tls INTEGER NOT NULL DEFAULT 0,
+            qos INTEGER NOT NULL DEFAULT 1, retain INTEGER NOT NULL DEFAULT 0, topic_template TEXT NOT NULL,
+            selection_json TEXT NOT NULL DEFAULT '{}', mapping_json TEXT NOT NULL DEFAULT '{}',
+            max_batch_size INTEGER NOT NULL DEFAULT 100, max_backlog INTEGER NOT NULL DEFAULT 10000,
+            retry_seconds INTEGER NOT NULL DEFAULT 5, last_acknowledged_id INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL, configuration_version INTEGER NOT NULL DEFAULT 1,
+            last_success TEXT NULL, last_failure TEXT NULL, last_error TEXT NULL,
+            error_category TEXT NOT NULL DEFAULT 'None', next_retry TEXT NULL,
+            delivered_count INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0,
+            rejected_count INTEGER NOT NULL DEFAULT 0, dead_letter_count INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS IX_data_routes_enabled ON data_routes(enabled, type);
         """;
 
 
@@ -322,6 +376,16 @@ public sealed class SqliteMigrator
         ("Tags", "AdapterInstance", "TEXT NOT NULL DEFAULT ''"),
         ("Tags", "ScanRateMs", "INTEGER NOT NULL DEFAULT 0"),
         ("Tags", "Deadband", "REAL NOT NULL DEFAULT 0"),
+        ("Tags", "AssetId", "TEXT NULL"),
+        ("Tags", "DeviceId", "TEXT NULL"),
+        ("Tags", "SemanticRole", "TEXT NULL"),
+        ("Tags", "CanonicalPath", "TEXT NOT NULL DEFAULT ''"),
+        ("Tags", "ScanClassId", "TEXT NULL"),
+        ("Tags", "HistorianPolicyId", "TEXT NULL"),
+        ("Tags", "StaleAfterMs", "INTEGER NULL"),
+        ("Tags", "Metadata", "TEXT NOT NULL DEFAULT '{}'"),
+        ("Tags", "ConfigurationVersion", "INTEGER NOT NULL DEFAULT 1"),
+        ("Tags", "ConfigurationFingerprint", "TEXT NOT NULL DEFAULT ''"),
 
         // --- Hesaplanan etiketler ve yazma erişimi ---
         ("Tags", "IsCalculated", "INTEGER NOT NULL DEFAULT 0"),
@@ -364,6 +428,7 @@ public sealed class SqliteMigrator
         ("users", "phone", "TEXT NULL"),
         ("users", "manager_id", "INTEGER NULL"),
         ("users", "receive_alarm_emails", "INTEGER NOT NULL DEFAULT 1"),
+        ("work_orders", "asset_id", "TEXT NULL"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>
@@ -379,7 +444,31 @@ public sealed class SqliteMigrator
         }
 
         await ApplyColumnMigrationsAsync(connection, cancellationToken);
+        using var c5 = connection.CreateCommand();
+        c5.CommandText = C5Schema;
+        await c5.ExecuteNonQueryAsync(cancellationToken);
     }
+
+    private const string C5Schema = """
+        CREATE TABLE IF NOT EXISTS ScanClasses(Id TEXT PRIMARY KEY,Name TEXT NOT NULL UNIQUE,IntervalMs INTEGER NULL,TimeoutMs INTEGER NOT NULL,Priority INTEGER NOT NULL,Enabled INTEGER NOT NULL,EventDriven INTEGER NOT NULL,Description TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS HistorianPolicies(Id TEXT PRIMARY KEY,Name TEXT NOT NULL UNIQUE,Mode TEXT NOT NULL,Enabled INTEGER NOT NULL,DeadbandOverride REAL NULL,MinimumIntervalMs INTEGER NULL,QualityAcceptance TEXT NOT NULL,Description TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS TagConfigurationRevisions(Id INTEGER PRIMARY KEY AUTOINCREMENT,BatchId TEXT NOT NULL,TagId TEXT NOT NULL,Actor TEXT NOT NULL,ChangedAt TEXT NOT NULL,Source TEXT NOT NULL,Operation TEXT NOT NULL,PreviousFingerprint TEXT NOT NULL,NewFingerprint TEXT NOT NULL,Summary TEXT NOT NULL,Reason TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS TagEngineeringBatches(Id TEXT PRIMARY KEY,Source TEXT NOT NULL,Actor TEXT NOT NULL,CreatedAt TEXT NOT NULL,Fingerprint TEXT NOT NULL,ChangeCount INTEGER NOT NULL,Summary TEXT NOT NULL,Reason TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS IX_Tags_CanonicalPath ON Tags(CanonicalPath);
+        CREATE INDEX IF NOT EXISTS IX_Tags_EngineeringFilters ON Tags(AssetId,DeviceId,AdapterInstance,Protocol,SemanticRole,Enabled);
+        CREATE INDEX IF NOT EXISTS IX_TagRevisions_TagId ON TagConfigurationRevisions(TagId,ChangedAt);
+        INSERT OR IGNORE INTO ScanClasses VALUES('fast','Fast',250,500,10,1,0,'Fast polling');
+        INSERT OR IGNORE INTO ScanClasses VALUES('normal','Normal',1000,1000,50,1,0,'Default acquisition');
+        INSERT OR IGNORE INTO ScanClasses VALUES('slow','Slow',5000,3000,70,1,0,'Slow-changing process values');
+        INSERT OR IGNORE INTO ScanClasses VALUES('very-slow','VerySlow',30000,5000,90,1,0,'Very slow acquisition');
+        INSERT OR IGNORE INTO ScanClasses VALUES('event-driven','EventDriven',NULL,1000,20,1,1,'Subscription/event driven acquisition');
+        INSERT OR IGNORE INTO HistorianPolicies VALUES('none','None','None',0,NULL,NULL,'None','No history');
+        INSERT OR IGNORE INTO HistorianPolicies VALUES('on-change','OnChange','OnChange',1,NULL,NULL,'GoodAndUncertain','Record changes');
+        INSERT OR IGNORE INTO HistorianPolicies VALUES('periodic','Periodic','Periodic',1,NULL,1000,'GoodOnly','Periodic history');
+        INSERT OR IGNORE INTO HistorianPolicies VALUES('always','Always','Always',1,NULL,NULL,'GoodAndUncertain','Existing behavior');
+        UPDATE Tags SET ScanClassId=CASE WHEN ScanRateMs=0 THEN CASE WHEN lower(Protocol) LIKE '%opc%' THEN 'event-driven' ELSE 'normal' END WHEN ScanRateMs<=250 THEN 'fast' WHEN ScanRateMs<=1000 THEN 'normal' WHEN ScanRateMs<=5000 THEN 'slow' ELSE 'very-slow' END WHERE ScanClassId IS NULL;
+        UPDATE Tags SET HistorianPolicyId='always' WHERE HistorianPolicyId IS NULL;
+        """;
 
     /// <summary>Eksik sütunları tespit edip ekler (idempotent).</summary>
     private static async Task ApplyColumnMigrationsAsync(

@@ -6,16 +6,17 @@
 
 | Capability | Actual state | Runtime evidence / gap | Convergence direction |
 |---|---|---|---|
-| Asset model | NOT IMPLEMENTED | `Incident.AssetId` is an unvalidated string; no persistent industrial hierarchy exists. The organization chart is not an asset model. | C2 canonical Site/IndustrialAsset hierarchy |
-| Device model | PARTIALLY INTEGRATED | Persistent adapter instances represent connections, but there is no canonical Device joined to an asset. | C2/C4 Device + IndustrialConnection |
-| Tags | PARTIALLY INTEGRATED | Persistent `TagDefinition`, API and UI exist; asset/device/semantic-role joining keys do not. | C2/C5 extend without losing tags |
+| Asset model | COMPLETE | Persistent Site/Asset hierarchy, templates, authorized API, engineering workflow, safe hierarchy/deletion and real telemetry/alarm/historian/maintenance/diagnostic aggregation are connected and explicitly owned by the active `assets` module. | C2 complete; C3 composition ownership |
+| Device model | COMPLETE | IndustrialDevice is distinct from AdapterInstance and joins optional Adapter, Asset and Tags; module ownership is explicit while connection redesign remains deferred. | C2 complete; C3 composition ownership; C4 connectivity depth |
+| Tags / Tag Engineering 2.0 | LOCAL COMPLETE — PR CI PENDING | Canonical `TagDefinition` now adds derived paths, reusable Scan/Historian policy, C2 template instantiation, centralized protocol validation, shared CSV/XLSX dry-run/diff, atomic bulk apply, immutable revisions, dependency protection, paged APIs, and reviewed UI. | C5 local qualification |
 | OPC UA client | PARTIALLY INTEGRATED | Southbound adapter, subscriptions and smoke coverage exist; trust workflow and professional browsing/diagnostics are incomplete. | C4 |
 | Modbus TCP | PARTIALLY INTEGRATED | Southbound adapter and smoke coverage exist; grouped scheduling and connection engineering remain incomplete. | C4 |
 | Modbus RTU | PARTIALLY INTEGRATED | Adapter foundation exists; field-grade bus scheduling and integration evidence are incomplete. | C4 |
 | MQTT | PARTIALLY INTEGRATED | Southbound adapter exists; TLS/QoS/topic engineering is not a complete workflow. | C4 |
 | Sparkplug B | PARTIALLY INTEGRATED | Adapter and conformance helpers/tests exist; full lifecycle and safe command integration remain incomplete. | C4 |
-| northbound MQTT | NOT IMPLEMENTED | No explicit persistent DataRoute/publisher workflow. | C4 |
-| northbound HTTP | PARTIALLY INTEGRATED | ACK-validated `HttpStoreAndForwardTarget` is now selected only by explicit `Sync` configuration. No route editor/dead-letter workflow. | C0/C4 |
+| northbound MQTT | COMPLETE | Persistent explicit-selection DataRoute, real MQTT publisher, bounded historian-backed delivery, health/counters, API and engineering UI. | C4 |
+| northbound HTTP | COMPLETE | Canonical DataRoute reuses ACK-validated durable-row delivery; matching ACK is mandatory before persistent cursor advancement, with health and engineering workflow. | C0/C4 |
+| northbound Sparkplug B | COMPLETE | Canonical DataRoute publishes real Tahu-wire scalar NDATA protobuf with explicit selection/mapping and honest bounded at-least-once semantics. | C4 |
 | OPC UA Server | NOT IMPLEMENTED | No northbound normalized namespace server. | C4 design and evidence-gated delivery |
 | store-and-forward | PARTIALLY INTEGRATED | Durable row-ID cursor, retrying HTTP target and credential-redacted health API exist; ACK, last error and retry state survive restart. Routing, quarantine and long-outage operational UX remain. | C0/C4 |
 | historian | PARTIALLY INTEGRATED | SQLite samples preserve row ID, quality and timestamps; tiered retention/aggregates and measured limits are absent. | C9/C19 |

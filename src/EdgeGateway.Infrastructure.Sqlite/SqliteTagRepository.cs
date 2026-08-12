@@ -15,7 +15,7 @@ namespace EdgeGateway.Infrastructure.Sqlite;
 public sealed class SqliteTagRepository : ITagRepository
 {
     private const string SelectColumns =
-        "Id, TagId, Name, Description, Unit, Enabled, " +
+        "Id, TagId, Name, Description, Unit, Enabled, AssetId, DeviceId, SemanticRole, CanonicalPath, ScanClassId, HistorianPolicyId, StaleAfterMs, Metadata, ConfigurationVersion, ConfigurationFingerprint, " +
         "Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, " +
         "IsCalculated, Expression, Writable, " +
         "RawMin, RawMax, ScaledMin, ScaledMax, " +
@@ -23,14 +23,14 @@ public sealed class SqliteTagRepository : ITagRepository
 
     /// <summary>INSERT/UPDATE için ortak parametre listesi.</summary>
     private const string InsertColumns =
-        "TagId, Name, Description, Unit, Enabled, " +
+        "TagId, Name, Description, Unit, Enabled, AssetId, DeviceId, SemanticRole, " +
         "Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, " +
         "IsCalculated, Expression, Writable, " +
         "RawMin, RawMax, ScaledMin, ScaledMax, " +
         "CreatedAt, UpdatedAt";
 
     private const string InsertValues =
-        "@TagId, @Name, @Description, @Unit, @Enabled, " +
+        "@TagId, @Name, @Description, @Unit, @Enabled, @AssetId, @DeviceId, @SemanticRole, " +
         "@Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, " +
         "@IsCalculated, @Expression, @Writable, " +
         "@RawMin, @RawMax, @ScaledMin, @ScaledMax, " +
@@ -104,8 +104,8 @@ public sealed class SqliteTagRepository : ITagRepository
         // parametreleri tespit edemez.
         return await connection.ExecuteScalarAsync<long>(
             """
-            INSERT INTO Tags (TagId, Name, Description, Unit, Enabled, Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, IsCalculated, Expression, Writable, RawMin, RawMax, ScaledMin, ScaledMax, CreatedAt, UpdatedAt)
-            VALUES (@TagId, @Name, @Description, @Unit, @Enabled, @Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, @IsCalculated, @Expression, @Writable, @RawMin, @RawMax, @ScaledMin, @ScaledMax, @CreatedAt, @UpdatedAt);
+            INSERT INTO Tags (TagId, Name, Description, Unit, Enabled, AssetId, DeviceId, SemanticRole, CanonicalPath, ScanClassId, HistorianPolicyId, StaleAfterMs, Metadata, ConfigurationVersion, ConfigurationFingerprint, Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, IsCalculated, Expression, Writable, RawMin, RawMax, ScaledMin, ScaledMax, CreatedAt, UpdatedAt)
+            VALUES (@TagId, @Name, @Description, @Unit, @Enabled, @AssetId, @DeviceId, @SemanticRole, @CanonicalPath, @ScanClassId, @HistorianPolicyId, @StaleAfterMs, @Metadata, @ConfigurationVersion, @ConfigurationFingerprint, @Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, @IsCalculated, @Expression, @Writable, @RawMin, @RawMax, @ScaledMin, @ScaledMax, @CreatedAt, @UpdatedAt);
             SELECT last_insert_rowid();
             """,
             new
@@ -115,6 +115,16 @@ public sealed class SqliteTagRepository : ITagRepository
                 tag.Description,
                 tag.Unit,
                 tag.Enabled,
+                tag.AssetId,
+                tag.DeviceId,
+                tag.SemanticRole,
+                tag.CanonicalPath,
+                tag.ScanClassId,
+                tag.HistorianPolicyId,
+                tag.StaleAfterMs,
+                tag.Metadata,
+                tag.ConfigurationVersion,
+                tag.ConfigurationFingerprint,
                 tag.Address,
                 tag.DataType,
                 tag.Protocol,
@@ -151,6 +161,16 @@ public sealed class SqliteTagRepository : ITagRepository
                 Description = @Description,
                 Unit = @Unit,
                 Enabled = @Enabled,
+                AssetId = @AssetId,
+                DeviceId = @DeviceId,
+                SemanticRole = @SemanticRole,
+                CanonicalPath = @CanonicalPath,
+                ScanClassId = @ScanClassId,
+                HistorianPolicyId = @HistorianPolicyId,
+                StaleAfterMs = @StaleAfterMs,
+                Metadata = @Metadata,
+                ConfigurationVersion = ConfigurationVersion + 1,
+                ConfigurationFingerprint = @ConfigurationFingerprint,
                 Address = @Address,
                 DataType = @DataType,
                 Protocol = @Protocol,
@@ -175,6 +195,15 @@ public sealed class SqliteTagRepository : ITagRepository
                 tag.Description,
                 tag.Unit,
                 tag.Enabled,
+                tag.AssetId,
+                tag.DeviceId,
+                tag.SemanticRole,
+                tag.CanonicalPath,
+                tag.ScanClassId,
+                tag.HistorianPolicyId,
+                tag.StaleAfterMs,
+                tag.Metadata,
+                tag.ConfigurationFingerprint,
                 tag.Address,
                 tag.DataType,
                 tag.Protocol,
@@ -231,6 +260,9 @@ public sealed class SqliteTagRepository : ITagRepository
                     Description = excluded.Description,
                     Unit = excluded.Unit,
                     Enabled = excluded.Enabled,
+                    AssetId = excluded.AssetId,
+                    DeviceId = excluded.DeviceId,
+                    SemanticRole = excluded.SemanticRole,
                     Address = excluded.Address,
                     DataType = excluded.DataType,
                     Protocol = excluded.Protocol,
@@ -290,6 +322,9 @@ public sealed class SqliteTagRepository : ITagRepository
                 tag.Description,
                 tag.Unit,
                 tag.Enabled,
+                tag.AssetId,
+                tag.DeviceId,
+                tag.SemanticRole,
                 tag.Address,
                 tag.DataType,
                 tag.Protocol,
@@ -315,6 +350,9 @@ public sealed class SqliteTagRepository : ITagRepository
             tag.Description,
             tag.Unit,
             tag.Enabled,
+            tag.AssetId,
+            tag.DeviceId,
+            tag.SemanticRole,
             tag.Address,
             tag.DataType,
             tag.Protocol,

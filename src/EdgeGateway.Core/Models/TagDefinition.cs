@@ -7,6 +7,20 @@ namespace EdgeGateway.Core.Models;
 /// </summary>
 public class TagDefinition
 {
+    /// <summary>Optional stable canonical asset relationship.</summary>
+    public string? AssetId { get; set; }
+    /// <summary>Optional stable field-device relationship.</summary>
+    public string? DeviceId { get; set; }
+    /// <summary>Extensible operational meaning, independent of protocol address.</summary>
+    public string? SemanticRole { get; set; }
+    /// <summary>Derived, mutable display/search path. TagId remains identity.</summary>
+    public string CanonicalPath { get; set; } = string.Empty;
+    public string? ScanClassId { get; set; }
+    public string? HistorianPolicyId { get; set; }
+    public int? StaleAfterMs { get; set; }
+    public string Metadata { get; set; } = "{}";
+    public int ConfigurationVersion { get; set; } = 1;
+    public string ConfigurationFingerprint { get; set; } = string.Empty;
     /// <summary>Veritabanı tarafından üretilen satır kimliği (opsiyonel).</summary>
     public long? Id { get; set; }
 
