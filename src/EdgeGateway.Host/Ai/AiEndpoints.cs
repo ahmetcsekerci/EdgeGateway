@@ -24,8 +24,8 @@ public static class AiEndpoints
 
     /// <summary>
     /// AI motorunun durumu — UI, LLM'in yapılandırılıp yapılandırılmadığını
-    /// kullanıcıya dürüstçe göstermek için bunu okur.
-    /// API anahtarının KENDİSİ asla döndürülmez.
+    /// kullanıcıya dürüstçe göstermek için bunu okur. API anahtarının KENDİSİ
+    /// asla döndürülmez. Execution policy de açıkça yayınlanır: AI advisory-only.
     /// </summary>
     private static IResult GetStatus(AiLayoutGeneratorService service)
     {
@@ -81,10 +81,6 @@ public static class AiEndpoints
     // Phase 5.1 — Anomaly Detection
     // ──────────────────────────────────────────
 
-    /// <summary>
-    /// Score a tag value for anomaly using Modified Z-Score.
-    /// POST /api/ai/anomaly/score
-    /// </summary>
     private static IResult ScoreAnomaly(
         AiAnomalyDetector detector,
         AnomalyScoreRequest request)
@@ -96,10 +92,6 @@ public static class AiEndpoints
         return Results.Ok(result);
     }
 
-    /// <summary>
-    /// Get rolling-window statistics for a tag.
-    /// GET /api/ai/anomaly/stats/{tagId}
-    /// </summary>
     private static IResult GetAnomalyStats(
         AiAnomalyDetector detector,
         string tagId)
@@ -111,11 +103,6 @@ public static class AiEndpoints
         return Results.Ok(stats);
     }
 
-    /// <summary>
-    /// Analyze a tag's recent history for anomalies (mean/σ Z-Score) and return the
-    /// scored series plus an AI/heuristic explanation.
-    /// POST /api/ai/anomaly/analyze
-    /// </summary>
     private static async Task<IResult> AnalyzeAnomaly(
         AiAnomalyDetector detector,
         DeepSeekClient deepSeek,
@@ -127,7 +114,6 @@ public static class AiEndpoints
 
         var analysis = await detector.AnalyzeHistoryAsync(request.TagId, request.Limit ?? 100, ct);
 
-        // Best-effort LLM narrative; the deterministic heuristic remains the fallback.
         if (deepSeek.IsConfigured && analysis.SampleCount >= 2)
         {
             try
@@ -148,7 +134,7 @@ public static class AiEndpoints
             }
             catch
             {
-                // Keep the heuristic explanation on any LLM failure.
+                // Keep the deterministic heuristic explanation on any LLM failure.
             }
         }
 
@@ -159,10 +145,6 @@ public static class AiEndpoints
     // Phase 5.2 — Natural Language Tag Query
     // ──────────────────────────────────────────
 
-    /// <summary>
-    /// Translate a natural-language question into a tag query result.
-    /// POST /api/ai/query
-    /// </summary>
     private static async Task<IResult> NaturalLanguageQuery(
         AiNaturalLanguageQueryService queryService,
         NaturalLanguageQueryRequest request,
@@ -179,10 +161,6 @@ public static class AiEndpoints
     // Phase 5.3 — AI Alarm Rationalization
     // ──────────────────────────────────────────
 
-    /// <summary>
-    /// Analyze a batch of active alarms and return AI-powered rationalization.
-    /// POST /api/ai/alarm-rationalization
-    /// </summary>
     private static async Task<IResult> AlarmRationalization(
         AiAlarmRationalizationService rationalizationService,
         AlarmRationalizationRequest request,
@@ -197,15 +175,17 @@ public static class AiEndpoints
 public sealed class AiStatusResponse
 {
     public bool LlmConfigured { get; set; }
-
-    /// <summary>Yalnızca yapılandırılmışsa model adı; anahtar ASLA dönmez.</summary>
     public string? Model { get; set; }
-
     public string Engine { get; set; } = "heuristic";
     public string? Notice { get; set; }
+
+    /// <summary>AI can analyze/recommend only; it cannot execute control actions.</summary>
+    public string ExecutionMode { get; set; } = AiExecutionSafetyPolicy.ExecutionMode;
+    public bool DirectExecutionAllowed { get; set; }
+    public bool HumanApprovalRequired { get; set; } = true;
+    public string HumanControlFlow { get; set; } = AiExecutionSafetyPolicy.HumanControlFlow;
 }
 
-/// <summary>Request for anomaly scoring of a tag value.</summary>
 public sealed class AnomalyScoreRequest
 {
     public string TagId { get; set; } = string.Empty;
@@ -213,19 +193,16 @@ public sealed class AnomalyScoreRequest
     public DateTimeOffset? Timestamp { get; set; }
 }
 
-/// <summary>Request for natural language tag query.</summary>
 public sealed class NaturalLanguageQueryRequest
 {
     public string Question { get; set; } = string.Empty;
 }
 
-/// <summary>Request for AI alarm rationalization.</summary>
 public sealed class AlarmRationalizationRequest
 {
     public int WindowMinutes { get; set; } = 15;
 }
 
-/// <summary>Request for tag history anomaly analysis.</summary>
 public sealed class AnomalyAnalyzeRequest
 {
     public string TagId { get; set; } = string.Empty;

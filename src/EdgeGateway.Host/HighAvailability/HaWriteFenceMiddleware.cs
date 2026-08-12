@@ -1,14 +1,15 @@
 using System.Text.Json;
 using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Api;
 using Microsoft.Extensions.Options;
 
 namespace EdgeGateway.Host.HighAvailability;
 
 /// <summary>
-/// Rejects state-changing API traffic unless the shared HA coordinator still
-/// confirms this exact instance/epoch as the unexpired leader. Read-only traffic
-/// and token issuance remain available on passive nodes.
+/// Rejects unsafe state-changing traffic. AI endpoints are permanently advisory-only;
+/// ordinary mutating API traffic additionally requires the shared HA coordinator to
+/// confirm this exact instance/epoch as the unexpired leader.
 /// </summary>
 public sealed class HaWriteFenceMiddleware
 {
@@ -24,6 +25,26 @@ public sealed class HaWriteFenceMiddleware
         IGatewayLeadership leadership,
         IOptions<HaOptions> options)
     {
+        // P10 safety invariant: an LLM/AI route can analyze and recommend, but it
+        // cannot become an actuator endpoint by accident. Human operators must leave
+        // /api/ai and use the normal JWT + SBO + HA-fenced control path.
+        if (AiExecutionSafetyPolicy.IsDirectExecutionAttempt(context.Request.Path))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            context.Response.Headers["X-EdgeGateway-AI-Execution-Mode"] = AiExecutionSafetyPolicy.ExecutionMode;
+
+            await JsonSerializer.SerializeAsync(
+                context.Response.Body,
+                new ErrorResponse
+                {
+                    Error = "AI endpoints are advisory-only. Operational execution requires an authenticated human operator using the standard Select-Before-Operate control flow.",
+                },
+                EdgeJsonContext.Default.ErrorResponse,
+                context.RequestAborted);
+            return;
+        }
+
         if (IsMutatingApiRequest(context.Request)
             && !context.Request.Path.Equals("/api/auth/login", StringComparison.OrdinalIgnoreCase)
             && leadership.IsEnabled)
