@@ -180,21 +180,83 @@ C3 was merged into `master` and all mandatory GitHub Actions gates passed:
 
 ## C4 — Gateway Connectivity Model
 
-**LOCAL COMPLETE — AWAITING PR CI**
+**COMPLETE**
 
-- C4 commit: the local `C4: converge gateway connectivity and data routing` commit recorded by this change.
-- Bootstrap: official .NET installer completed; SDK 8.0.410 verified in `$HOME/.dotnet`.
-- Pre-C4 baseline: Release build passed; backend 252 passed, 0 failed, 0 skipped; frontend clean install, lint, TypeScript-through-build and production build passed.
-- Final backend: Release build passed; 257 passed, 0 failed, 0 skipped. Focused C4/C0-HTTP/C0-Sparkplug/C3-module suite: 14 passed, 0 failed, 0 skipped.
-- Migration: empty database to latest and representative C3-to-C4 additive upgrade passed, preserving Adapter, Tag, historian and `SyncStatus.LastAcknowledgedId` state.
-- Frontend: clean install, lint, explicit TypeScript project build and production build passed; existing non-fatal lint/Vite warnings remain.
-- Southbound Connections: OPC UA, Modbus TCP, Modbus RTU, MQTT Subscriber and the documented Sparkplug scalar profile remain supported through compatible `AdapterInstance` persistence and live health.
-- Northbound Data Routes: HTTP Store-and-Forward, MQTT Publisher and Sparkplug B Publisher are persistent explicit-selection routes with route-local mappings and isolated health/counters.
-- Guarantees: HTTP is durable and fail-closed on explicit matching ACK. MQTT/Sparkplug use bounded historian-backed, restart-safe at-least-once delivery; duplicate delivery after ambiguous acknowledgement is possible and documented.
-- OPC UA Server: evaluated and intentionally deferred because the current repository lacks production server namespace, authorization, certificate lifecycle and conformance infrastructure.
-- S7/S7+: evaluated and deferred; no certified, secure, legally/operationally qualified path exists in the current dependency and simulator strategy.
-- Non-blocking debt: external hardware qualification for Modbus RTU and broader Sparkplug datasets/templates/conformance remain outside the supported scalar profile.
-- Awaiting PR gates: backend, frontend, industrial protocol integration smoke, and industrial recovery/failure smoke.
+C4 was merged into `master` and all mandatory GitHub Actions gates passed:
+
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
+
+### C4 delivered
+
+- Established an explicit distinction between Southbound Connections and Northbound Data Routes.
+- Preserved existing `AdapterInstance` persistence for installation compatibility while exposing it canonically as the Southbound Connection model.
+- Kept `AdapterInstance`, `IndustrialDevice`, `IndustrialAsset`, `Tag`, and Northbound Data Route as distinct concepts.
+- Preserved and integrated the real southbound runtime paths for OPC UA, Modbus TCP, Modbus RTU, MQTT Subscriber, and the documented scalar Sparkplug B profile.
+- Added a protocol-neutral normalized telemetry contract containing Tag identity, value, quality, gateway/source timestamps, protocol/source information, Connection identity, and optional IndustrialDevice identity.
+- Established a common Connection health vocabulary: `Unknown`, `Healthy`, `Degraded`, `Faulted`, and `Disabled`.
+- Added persistent Northbound Data Routes for HTTP, MQTT, and Sparkplug B.
+- Added explicit Route selectors by Tag, Device, Asset, or Semantic Role and route-local external mappings.
+- Integrated the existing durable HTTP Store-and-Forward implementation into the canonical Northbound Route model without weakening explicit ACK semantics.
+- Preserved fail-closed HTTP cursor advancement: HTTP success alone does not advance durable progress without the expected explicit row ACK.
+- Added a real MQTT Northbound publisher with TLS, credentials, QoS, retain policy, topic mapping, selection, and historian-backed progress.
+- Added a real Sparkplug B protobuf Northbound publisher using NDATA rather than JSON labelled as Sparkplug.
+- Explicitly limited the current Sparkplug Northbound profile to scalar Double NDATA and avoided broader Tahu/conformance claims.
+- Added bounded historian-backed delivery behavior instead of unbounded in-memory queues.
+- Added per-Route health including backlog, oldest pending age, last success/error, retry state, delivered/failed/rejected/dead-letter counters, and redacted destination identity.
+- Added Route-level retry/error classification and poison/dead-letter accounting.
+- Isolated Route failures from Southbound acquisition, Historian, Alarms, SCADA, and unrelated Routes.
+- Ensured Northbound Routes remain outbound telemetry-only and do not bypass `TagWriteService`, control authorization, SBO, interlocks, fencing, or audit.
+- Added `/api/connectivity/connections` and Connection health surfaces while preserving existing `/api/adapters` compatibility.
+- Added authorized `/api/data-routes` CRUD, health, and destination-test surfaces.
+- Added Engineering Data Routes workflows with explicit separation between Connections, Devices, and Data Routes.
+- Added route selection, mapping, delivery configuration, enable/disable, delete, health, backlog, counters, and destination testing in the engineering UI.
+- Integrated Connectivity and Data Route runtime ownership through the existing C3 `IEdgeModule`/`ModuleCatalog` architecture.
+- Added additive `data_routes` persistence while preserving existing synchronization state.
+- Evaluated OPC UA Server support and intentionally deferred it because the current product lacks a production server address-space model, server certificate lifecycle, authorization/audit integration, and conformance harness.
+- Evaluated Siemens S7/S7+ and intentionally deferred implementation because licensing, S7+ security semantics, PLC-family qualification, simulator evidence, and certification implications are not sufficiently resolved.
+- Documented the implemented model and exact protocol maturity in `GATEWAY_CONNECTIVITY_MODEL.md`.
+
+### C4 verified baseline
+
+- .NET SDK 8.0.410: verified.
+- Pre-C4 Release build: passed with 0 errors.
+- Pre-C4 backend baseline: 252 passed, 0 failed, 0 skipped.
+- Final C4 Release build: passed with 0 errors.
+- Final backend suite: 257 passed, 0 failed, 0 skipped.
+- Focused C4 connectivity/store-and-forward/Sparkplug/C3 architecture suite: 14 passed, 0 failed, 0 skipped.
+- Empty-database migration to latest schema: passed.
+- Representative C3-to-C4 additive migration: passed.
+- Existing synchronization state and prior product data were preserved.
+- Frontend clean install: passed.
+- Frontend lint: passed with existing non-fatal warnings.
+- TypeScript validation: passed.
+- Frontend production build: passed.
+- `git diff --check`: passed.
+- GitHub Actions backend: passed.
+- GitHub Actions frontend: passed.
+- Industrial protocol integration smoke: passed.
+- Industrial recovery/failure smoke: passed.
+
+### C4 supported connectivity profile
+
+#### Southbound
+
+- OPC UA Client — active runtime support.
+- Modbus TCP — active runtime support.
+- Modbus RTU — active runtime support; physical hardware qualification remains separate from software/CI qualification.
+- MQTT Subscriber — active runtime support.
+- Sparkplug B Subscriber — active runtime support for the documented current profile.
+
+#### Northbound
+
+- HTTP Store-and-Forward — active, durable, explicit ACK-validated delivery.
+- MQTT Publisher — active runtime support with historian-backed progress.
+- Sparkplug B Publisher — active runtime support for scalar Double NDATA.
+- OPC UA Server — evaluated and intentionally not exposed yet.
+- Siemens S7/S7+ — evaluated and intentionally not supported yet.
 
 ## Known non-blocking convergence debt
 
@@ -208,7 +270,10 @@ C3 was merged into `master` and all mandatory GitHub Actions gates passed:
 - `BackupValidator` is not yet integrated into `BackupEndpoints`; staged restore remains absent.
 - `OperationsAdvisor` overlaps existing AI services but is foundation-only.
 - Fleet heartbeat/configuration contracts have no fleet-management runtime or UI.
-- Deeper connectivity engineering remains deferred to C4.
 - Full Tag Engineering 2.0 remains deferred to C5.
 - Broader Incident and maintenance convergence remains deferred to C11.
-- Browser-rendered module/route E2E coverage remains a future test-harness improvement; C3 composition smoke tests exercise production registration and endpoint metadata without industrial simulators.
+- Browser-rendered module/route E2E coverage remains a future test-harness improvement.
+- Physical Modbus RTU hardware qualification remains outside software-only CI qualification.
+- Broader Sparkplug B dataset, template, property, and conformance coverage beyond the documented scalar profile remains future protocol maturity work.
+- OPC UA Server remains intentionally deferred until a production-grade address-space, certificate, authorization/audit, and conformance model exists.
+- Siemens S7/S7+ remains intentionally deferred pending a production-responsible implementation and qualification path.
