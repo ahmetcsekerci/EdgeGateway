@@ -53,7 +53,7 @@ C1 was merged into `master` and all mandatory GitHub Actions gates passed:
 - Removed the organizational user hierarchy from primary plant navigation while retaining its authorized administrative route.
 - Added consistent page context, active states, collapsed-sidebar tooltips, and narrow-screen-safe header behavior.
 - Documented personas, route aliases, and the role visibility matrix in `PRODUCT_INFORMATION_ARCHITECTURE.md`.
-- C2 was not started.
+- C2 was not started as part of C1.
 
 ### C1 verified baseline
 
@@ -69,13 +69,54 @@ C1 was merged into `master` and all mandatory GitHub Actions gates passed:
 
 ## C2 — Canonical Industrial Asset Model
 
-**LOCAL COMPLETE — AWAITING PR CI**
+**COMPLETE**
 
-C2 adds the persistent Site/Asset/IndustrialDevice backbone, additive Tag semantic relationships, reusable semantic Asset Templates, authorized APIs, safe hierarchy/deletion services, Engineering Asset Model workflows, and Asset-scoped real telemetry, active alarm, historian, maintenance, and diagnostics correlation. Local backend, migration, frontend, and diff qualification passed; GitHub Actions backend/frontend and both industrial smoke gates remain required before COMPLETE.
+C2 was merged into `master` and all mandatory GitHub Actions gates passed:
+
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
+
+### C2 delivered
+
+- Added the persistent canonical `Site → IndustrialAsset → IndustrialDevice → Tag` backbone.
+- Added flexible hierarchical Assets with stable IDs, extensible asset types, safe move/reparent behavior, and dependency-protected deletion.
+- Kept `AdapterInstance`, `IndustrialDevice`, and `IndustrialAsset` as distinct product concepts.
+- Extended the existing Tag model non-destructively with nullable `AssetId`, `DeviceId`, and extensible `SemanticRole`.
+- Added persistent reusable Asset Templates with required/optional semantic roles, expected direction, unit, datatype, and completeness validation.
+- Added nullable Asset association to Work Orders while preserving existing records.
+- Added authorized Site, Asset, Device, and Asset Template API surfaces.
+- Added Engineering → Asset Model workflows for Site/Asset engineering, hierarchy management, Device association, Template configuration, and Tag semantic mapping.
+- Extended the existing Tags workflow with Asset, Device, and Semantic Role assignments.
+- Added Asset operational detail using real Asset-scoped telemetry, alarm correlation, historian samples, Work Orders, Devices, and diagnostic Adapter context.
+- Preserved existing pre-C2 Tags and other representative production data through additive SQLite migrations.
+- Documented the canonical industrial model in `INDUSTRIAL_ASSET_MODEL.md`.
+
+### C2 verified baseline
+
+- .NET SDK 8.0.410: verified.
+- Pre-C2 Release build: passed.
+- Pre-C2 backend baseline: 244 passed, 0 failed, 0 skipped.
+- Final C2 Release build: passed with 0 errors.
+- Final backend suite: 247 passed, 0 failed, 0 skipped.
+- Empty-database migration to latest schema: passed.
+- Representative C1-to-C2 additive migration: passed.
+- Existing Tags, SCADA layouts, users, and representative configuration survived migration.
+- C2 industrial asset regression tests: passed.
+- Frontend dependency install: passed.
+- Frontend lint: passed with existing non-fatal Fast Refresh/hook-analysis warnings.
+- TypeScript validation: passed.
+- Frontend production build: passed.
+- `git diff --check`: passed.
+- GitHub Actions backend: passed.
+- GitHub Actions frontend: passed.
+- Industrial protocol integration smoke: passed.
+- Industrial recovery/failure smoke: passed.
 
 ## Known non-blocking convergence debt
 
-- Rendered navigation and browser-history behavior need future Playwright E2E coverage; C1 intentionally did not install a new test framework.
+- Rendered navigation and browser-history behavior need future Playwright E2E coverage.
 - The existing sidebar is collapsible and tablet-safe but does not yet provide a dedicated mobile drawer.
 - Settings still combines gateway configuration, retention, backups, SMTP, approvals, and users; later domain phases can split these only when real destination workflows exist.
 - The management dashboard retains its specialized layout while sharing canonical links back into the product.
@@ -85,4 +126,7 @@ C2 adds the persistent Site/Asset/IndustrialDevice backbone, additive Tag semant
 - `BackupValidator` is not yet integrated into `BackupEndpoints`; staged restore remains absent.
 - `OperationsAdvisor` overlaps existing AI services but is foundation-only.
 - Fleet heartbeat/configuration contracts have no fleet-management runtime or UI.
+- Deeper connectivity engineering remains deferred to C4.
+- Full Tag Engineering 2.0 remains deferred to C5.
+- Broader Incident and maintenance convergence remains deferred to C11.
 - `Program.cs` remains a large composition root; modular extraction is deferred to C3.
