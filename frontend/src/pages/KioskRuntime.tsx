@@ -31,7 +31,7 @@ import {
   type ScadaLayout,
   type KioskConfig,
   type KioskMode,
-  getLayouts,
+  getRuntimeLayouts,
   getKioskConfigs,
   saveKioskConfig,
   deleteKioskConfig,
@@ -143,7 +143,7 @@ export default function KioskRuntime({ layoutType }: Props) {
       setError(null);
       try {
         const [ls, cfgs, tg] = await Promise.all([
-          getLayouts(layoutType),
+          getRuntimeLayouts(layoutType),
           getKioskConfigs(layoutType),
           getTags().catch(() => [] as TagDefinition[]),
         ]);

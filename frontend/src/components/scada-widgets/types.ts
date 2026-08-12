@@ -27,7 +27,10 @@ export type WidgetType =
   | "trend"
   | "dial"
   | "alarmBadge"
-  | "statusMatrix";
+  | "statusMatrix"
+  | "rectangle" | "ellipse" | "line" | "text" | "navigation"
+  | "fan" | "compressor" | "chiller" | "heatExchanger" | "sensor" | "electrical"
+  | "symbolInstance" | "faceplateInstance";
 
 /** Değer aralığına göre renk kuralı. En yüksek eşleşen kazanır. */
 export interface ColorThreshold {
@@ -71,6 +74,11 @@ export interface WidgetBinding {
 
   /** Çoklu etiket kullanan widget'lar (trend, statusMatrix, barChart). */
   tagIds?: string[];
+  /** Canonical semantic binding survives concrete Tag rebinding. */
+  assetId?: string;
+  semanticRole?: string;
+  resolvedTagId?: string;
+  qualityFallback?: "Unknown" | "Bad" | "Hidden";
 }
 
 /** Tuval üzerindeki tek bir widget. */
@@ -92,6 +100,15 @@ export interface WidgetModel {
   color?: string;
 
   binding?: WidgetBinding;
+  name?: string;
+  groupId?: string;
+  locked?: boolean;
+  hiddenInEditor?: boolean;
+  visibleInRuntime?: boolean;
+  templateId?: string;
+  templateRevision?: number;
+  assetId?: string;
+  dynamic?: Record<string, unknown>;
 }
 
 /** Tuval genel ayarları (arka plan, ızgara). */
@@ -100,6 +117,9 @@ export interface CanvasSettings {
   backgroundImage?: string;
   gridSize?: number;
   showGrid?: boolean;
+  snapToGrid?: boolean;
+  width?: number;
+  height?: number;
 }
 
 /** layout_json içinde serileştirilen kök yapı. */
@@ -115,6 +135,9 @@ export const DEFAULT_CANVAS: Required<CanvasSettings> = {
   backgroundImage: "",
   gridSize: 10,
   showGrid: true,
+  snapToGrid: true,
+  width: 1920,
+  height: 1080,
 };
 
 /**
@@ -135,7 +158,7 @@ export function parseLayout(json: string | null | undefined): LayoutDocument {
     if (parsed && typeof parsed === "object") {
       const doc = parsed as LayoutDocument;
       return {
-        widgets: Array.isArray(doc.widgets) ? doc.widgets : [],
+        widgets: Array.isArray(doc.widgets) ? doc.widgets.map(w=>w.binding?.resolvedTagId?{...w,binding:{...w.binding,tagId:w.binding.resolvedTagId}}:w) : [],
         canvas: { ...DEFAULT_CANVAS, ...(doc.canvas ?? {}) },
       };
     }

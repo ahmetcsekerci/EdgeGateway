@@ -29,6 +29,7 @@ interface DragState {
   origY: number;
   origW: number;
   origH: number;
+  origins: Record<string,{x:number;y:number}>;
 }
 
 interface PanState {
@@ -44,6 +45,8 @@ interface Props {
   designMode: boolean;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  selectedIds?: string[];
+  onSelectionChange?: (ids: string[]) => void;
   onChange: (widgets: WidgetModel[]) => void;
   /** Palet öğesi tuvale bırakıldığında. */
   onDropWidget?: (type: string, x: number, y: number) => void;
@@ -64,6 +67,8 @@ export default function DesignerCanvas({
   designMode,
   selectedId,
   onSelect,
+  selectedIds = selectedId ? [selectedId] : [],
+  onSelectionChange,
   onChange,
   onDropWidget,
 }: Props) {
@@ -81,10 +86,11 @@ export default function DesignerCanvas({
   // ── Snap to grid ──────────────────────
   const snap = useCallback(
     (v: number) => {
+      if (!settings.snapToGrid) return v;
       const g = settings.gridSize || 1;
       return Math.round(v / g) * g;
     },
-    [settings.gridSize],
+    [settings.gridSize,settings.snapToGrid],
   );
 
   // ── Widget drag (pointer level) ───────
@@ -100,15 +106,8 @@ export default function DesignerCanvas({
 
       onChange(
         widgets.map((w) => {
+          if (st.mode==="move"&&st.origins[w.id]) return {...w,x:Math.max(0,snap(st.origins[w.id].x+dx)),y:Math.max(0,snap(st.origins[w.id].y+dy))};
           if (w.id !== st.id) return w;
-
-          if (st.mode === "move") {
-            return {
-              ...w,
-              x: Math.max(0, snap(st.origX + dx)),
-              y: Math.max(0, snap(st.origY + dy)),
-            };
-          }
 
           return {
             ...w,
@@ -141,7 +140,10 @@ export default function DesignerCanvas({
     e.preventDefault();
     e.stopPropagation();
 
-    onSelect(widget.id);
+    const additive=e.ctrlKey||e.metaKey||e.shiftKey;
+    const next=additive?(selectedIds.includes(widget.id)?selectedIds.filter(x=>x!==widget.id):[...selectedIds,widget.id]):(widget.groupId?widgets.filter(x=>x.groupId===widget.groupId).map(x=>x.id):[widget.id]);
+    onSelectionChange?.(next); onSelect(next.at(-1)??null);
+    if(widget.locked)return;
     dragRef.current = {
       mode,
       id: widget.id,
@@ -151,6 +153,7 @@ export default function DesignerCanvas({
       origY: widget.y,
       origW: widget.w,
       origH: widget.h,
+      origins:Object.fromEntries(widgets.filter(w=>next.includes(w.id)&&!w.locked).map(w=>[w.id,{x:w.x,y:w.y}])),
     };
     setDragging(true);
   };
@@ -353,9 +356,11 @@ export default function DesignerCanvas({
           {[...widgets]
             .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
             .map((widget) => {
-              const def = getWidgetDefinition(widget.type);
+              if (designMode && widget.hiddenInEditor) return null;
+              if (!designMode && widget.visibleInRuntime === false) return null;
+              const def = getWidgetDefinition(widget.type as never);
               const Component = def?.component;
-              const selected = designMode && selectedId === widget.id;
+              const selected = designMode && selectedIds.includes(widget.id);
 
               return (
                 <div

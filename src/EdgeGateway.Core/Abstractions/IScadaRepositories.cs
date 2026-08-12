@@ -22,6 +22,24 @@ public interface IScadaLayoutRepository
     Task<bool> SetDefaultAsync(string id, CancellationToken ct = default);
 }
 
+public interface IScadaEngineeringRepository
+{
+    Task<List<ScadaScreen>> GetScreensAsync(CancellationToken ct=default);
+    Task<ScadaScreen?> GetScreenAsync(string id,CancellationToken ct=default);
+    Task<ScadaScreenRevision?> GetDraftAsync(string id,CancellationToken ct=default);
+    Task<ScadaScreenRevision?> GetPublishedAsync(string id,CancellationToken ct=default);
+    Task<List<ScadaScreenRevision>> GetRevisionsAsync(string id,CancellationToken ct=default);
+    Task<ScadaScreen> SaveDraftAsync(ScadaScreen screen,string document,string actor,string summary,CancellationToken ct=default);
+    Task<ScadaValidationResult> ValidateAsync(string id,CancellationToken ct=default);
+    Task<ScadaScreenRevision> PublishAsync(string id,string actor,string summary,CancellationToken ct=default);
+    Task<ScadaScreenRevision> RollbackAsync(string id,int revision,string actor,CancellationToken ct=default);
+    Task<List<ScadaTemplate>> GetTemplatesAsync(string? kind=null,CancellationToken ct=default);
+    Task<ScadaTemplate> SaveTemplateAsync(ScadaTemplate template,string actor,CancellationToken ct=default);
+    Task<ScadaTemplateRevision> PublishTemplateAsync(string id,string actor,CancellationToken ct=default);
+    Task<ScadaPackage> ExportAsync(CancellationToken ct=default);
+    Task<ScadaValidationResult> ImportAsync(ScadaPackage package,bool dryRun,CancellationToken ct=default);
+}
+
 /// <summary>SCADA alarm kuralı ve olay kalıcılığı.</summary>
 public interface IScadaAlarmRepository
 {

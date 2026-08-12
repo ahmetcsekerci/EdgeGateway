@@ -1,5 +1,15 @@
 # Product Capability Matrix
 
+## C6 addition — SCADA Engineering Studio 2.0
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Draft/Validated/Published screens, immutable revisions, atomic publish and rollback | COMPLETE (local; PR CI pending) | C6 screen/revision persistence, runtime-only Published API and lifecycle tests |
+| Multi-select, align/distribute, group, lock/hide, Layers, z-order, grid, zoom/pan, copy and bounded undo | COMPLETE (local; PR CI pending) | Studio toolbar/canvas/Layers and deterministic Vitest suite |
+| Symbol/Faceplate Templates and pinned versions | COMPLETE (local; PR CI pending) | Template/revision persistence and version-isolation tests |
+| Asset + SemanticRole and direct Tag binding | COMPLETE (local; PR CI pending) | Canonical Tags lookup and concrete Tag rebind regression |
+| Validation and versioned import/export | COMPLETE (local; PR CI pending) | Authoritative validator and compatibility/dry-run tests |
+
 **Audit baseline:** `149d322` (current master-equivalent merge), inspected 2026-08-12.
 
 **Rule:** a user-facing capability is `COMPLETE` only when domain, persistence, application workflow, authorized API, UI, observability, and automated tests are connected. Tests alone do not prove runtime integration.

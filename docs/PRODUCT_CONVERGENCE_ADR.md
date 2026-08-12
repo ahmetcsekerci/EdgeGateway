@@ -1,5 +1,9 @@
 # Product Convergence Architecture Decisions
 
+## ADR-C6 — Published configuration is an immutable pointer (Accepted)
+
+SCADA runtime reads only a screen's Published revision. Draft and Validated revisions are engineering data and cannot be requested through the runtime route. Publish atomically advances a pointer after authoritative validation; rollback creates a new publication from an old payload. Published screens pin Symbol/Faceplate revisions. Asset-bound instances retain `AssetId + SemanticRole`, resolving the current canonical Tag instead of persisting protocol addresses. The visualization Module owns this surface and control commands remain in the existing Tag write/SBO boundary.
+
 Status: **Accepted for convergence** (2026-08-12)
 
 ## ADR-1 — Canonical industrial asset model

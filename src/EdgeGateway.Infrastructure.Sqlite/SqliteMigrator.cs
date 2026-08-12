@@ -447,7 +447,23 @@ public sealed class SqliteMigrator
         using var c5 = connection.CreateCommand();
         c5.CommandText = C5Schema;
         await c5.ExecuteNonQueryAsync(cancellationToken);
+        using var c6 = connection.CreateCommand();
+        c6.CommandText = C6Schema;
+        await c6.ExecuteNonQueryAsync(cancellationToken);
     }
+
+    private const string C6Schema = """
+        CREATE TABLE IF NOT EXISTS scada_screens(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',type TEXT NOT NULL,canvas_width INTEGER NOT NULL DEFAULT 1920,canvas_height INTEGER NOT NULL DEFAULT 1080,lifecycle TEXT NOT NULL DEFAULT 'Draft',draft_revision INTEGER NOT NULL DEFAULT 1,published_revision INTEGER NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,published_at TEXT NULL,published_by TEXT NULL,metadata_json TEXT NOT NULL DEFAULT '{}');
+        CREATE TABLE IF NOT EXISTS scada_screen_revisions(screen_id TEXT NOT NULL,revision INTEGER NOT NULL,lifecycle TEXT NOT NULL,document_json TEXT NOT NULL,fingerprint TEXT NOT NULL,changed_by TEXT NOT NULL,change_summary TEXT NOT NULL,changed_at TEXT NOT NULL,previous_published_revision INTEGER NULL,PRIMARY KEY(screen_id,revision),FOREIGN KEY(screen_id) REFERENCES scada_screens(id));
+        CREATE TABLE IF NOT EXISTS scada_templates(id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL,draft_revision INTEGER NOT NULL,published_revision INTEGER NULL,document_json TEXT NOT NULL,updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS scada_template_revisions(template_id TEXT NOT NULL,revision INTEGER NOT NULL,kind TEXT NOT NULL,document_json TEXT NOT NULL,fingerprint TEXT NOT NULL,changed_by TEXT NOT NULL,changed_at TEXT NOT NULL,PRIMARY KEY(template_id,revision),FOREIGN KEY(template_id) REFERENCES scada_templates(id));
+        CREATE INDEX IF NOT EXISTS IX_scada_revisions_screen ON scada_screen_revisions(screen_id,revision DESC);
+        CREATE INDEX IF NOT EXISTS IX_scada_templates_kind ON scada_templates(kind,name);
+        INSERT OR IGNORE INTO scada_screens(id,name,description,type,canvas_width,canvas_height,lifecycle,draft_revision,published_revision,created_at,updated_at,published_at,published_by,metadata_json)
+          SELECT id,name,'Migrated C5 layout',type,1920,1080,'Published',1,1,updated_at,updated_at,updated_at,'legacy-migration','{}' FROM scada_layouts;
+        INSERT OR IGNORE INTO scada_screen_revisions(screen_id,revision,lifecycle,document_json,fingerprint,changed_by,change_summary,changed_at,previous_published_revision)
+          SELECT id,1,'Published',CASE WHEN substr(ltrim(layout_json),1,1)='[' THEN '{"widgets":'||layout_json||'}' ELSE layout_json END,lower(hex(randomblob(32))),'legacy-migration','Initial published revision migrated from C5',updated_at,NULL FROM scada_layouts;
+        """;
 
     private const string C5Schema = """
         CREATE TABLE IF NOT EXISTS ScanClasses(Id TEXT PRIMARY KEY,Name TEXT NOT NULL UNIQUE,IntervalMs INTEGER NULL,TimeoutMs INTEGER NOT NULL,Priority INTEGER NOT NULL,Enabled INTEGER NOT NULL,EventDriven INTEGER NOT NULL,Description TEXT NOT NULL);
