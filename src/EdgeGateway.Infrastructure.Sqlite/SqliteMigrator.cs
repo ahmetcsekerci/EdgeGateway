@@ -396,10 +396,13 @@ public sealed class SqliteMigrator
         // --- Phase 2.5: Alarm Shelving & Suppression ---
         ("alarm_events", "shelved_until", "TEXT NULL"),
         ("alarm_events", "shelved_by", "TEXT NULL"),
+        ("alarm_events", "shelved_at", "TEXT NULL"),
         ("alarm_events", "shelved_reason", "TEXT NULL"),
         ("alarm_rules", "suppress_until", "TEXT NULL"),
         ("alarm_rules", "suppress_reason", "TEXT NULL"),
         ("alarm_rules", "suppressed_by", "TEXT NULL"),
+        ("alarm_rules", "suppressed_at", "TEXT NULL"),
+        ("alarm_rules", "suppression_source", "TEXT NULL"),
 
         // --- Phase 5: Alarm → İş emri otomatik tetiği ---
         ("alarm_rules", "auto_create_work_order", "INTEGER NOT NULL DEFAULT 0"),

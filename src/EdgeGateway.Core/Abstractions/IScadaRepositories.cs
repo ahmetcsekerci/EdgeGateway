@@ -63,6 +63,7 @@ public interface IScadaAlarmRepository
     Task<List<ScadaAlarmEvent>> GetOpenLifecycleEventsAsync(CancellationToken ct = default);
 
     Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default);
+    Task PopulateActivationSnapshotAsync(ScadaAlarmRule rule, ScadaAlarmEvent evt, CancellationToken ct = default);
 
     /// <summary>
     /// Toplu alarm olayı ekleme — tüm olaylar tek bir işlem (transaction)

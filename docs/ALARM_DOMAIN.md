@@ -8,9 +8,9 @@ The canonical API is `/api/alarms`: `definitions`, `active`, `history`, `summary
 
 ## Definition, binding, conditions, and severity
 
-A definition has stable ID, Tag binding, name, severity, alarm type, threshold, deadband, enabled state, notification/work-order policy, on/off delays, suppression state, timestamps and C8 metadata columns for description, Asset/SemanticRole, priority, message, acknowledgement/latching policy, configuration version and archive state. Direct `TagId` is the evaluated binding. Asset and SemanticRole are canonical C2/C5 context and never PLC, adapter or Connection addresses. Semantic binding metadata is available for engineering/migration; runtime resolution continues through canonical Tags.
+A definition has stable ID, Tag binding, name, severity, alarm type, threshold, deadband, enabled state, notification/work-order policy, on/off delays, suppression state, timestamps and C8 metadata columns for description, Asset/SemanticRole, priority, message, acknowledgement/latching policy, configuration version and archive state. Direct `TagId` is the evaluated binding. Asset and SemanticRole are canonical C2/C5 context and never PLC, adapter or Connection addresses. Definitions may omit TagId and bind by AssetId + SemanticRole; each rule reload resolves the current enabled canonical C2/C5 Tag, so a concrete Tag rebind needs no definition rewrite. Direct TagId remains supported.
 
-Supported conditions remain HighHigh, High, Low, LowLow and DigitalMatch. High conditions activate above their threshold and return at or below `threshold - deadband`; Low is symmetric at `threshold + deadband`. DigitalMatch uses the established tolerance. A two-sample debounce and configured `DelayOnSeconds`/`DelayOffSeconds` prevent chatter. Severity is one deterministic vocabulary: Info, Warning, Critical; repository ordering puts Critical first, then Warning, then Info and newest occurrences.
+Supported conditions remain HighHigh, High, Low, LowLow and DigitalMatch. High conditions activate at or above their threshold and return at or below `threshold - deadband`; Low activates at or below its threshold and is symmetric at `threshold + deadband`. DigitalMatch uses the established tolerance. A two-sample debounce and configured `DelayOnSeconds`/`DelayOffSeconds` prevent chatter. Severity is one deterministic vocabulary: Info, Warning, Critical; repository ordering puts Critical first, then Warning, then Info and newest occurrences.
 
 ## Quality and evaluation ownership
 
@@ -33,9 +33,9 @@ A returned-but-unacknowledged occurrence remains visible and keeps its stable ID
 
 Acknowledgement accepts only a persisted occurrence, uses conditional state transitions, records UTC time and the authenticated JWT actor, and is idempotent. Concurrent requests converge on the persisted state; acknowledgement never changes the measured process condition. Operator authorization applies to acknowledgement.
 
-Shelving is occurrence-scoped, temporary and bounded by endpoint validation. It records actor, reason and expiry. It does not delete history or disable evaluation. Manual unshelve and automatic expiry restore visibility; expiry is checked on the background lifecycle pass and survives restart because shelf data is persisted.
+Shelving is occurrence-scoped, temporary and bounded by endpoint validation. It records actor, reason, shelving time and expiry. It does not delete history or disable evaluation. Manual unshelve and automatic expiry restore visibility; expiry is checked on the background lifecycle pass and survives restart because shelf data is persisted.
 
-Suppression is definition-scoped and prevents new occurrence generation during an explicit bounded engineering/maintenance window. It records actor, reason and expiry and remains visible on the definition. Unsuppression is explicit or automatic at expiry. Disabled means the definition is absent from evaluator cache; shelved means an existing occurrence is temporarily deferred; suppressed means an enabled definition intentionally prevents generation. These states never alias one another.
+Suppression is definition-scoped and prevents new occurrence generation during an explicit bounded engineering/maintenance window. It records actor, source, suppression time, reason and expiry and remains visible on the definition. Unsuppression is explicit or automatic at expiry. Disabled means the definition is absent from evaluator cache; shelved means an existing occurrence is temporarily deferred; suppressed means an enabled definition intentionally prevents generation. These states never alias one another.
 
 ## History, live updates, notifications, and consumers
 

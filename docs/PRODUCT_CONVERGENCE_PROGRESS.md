@@ -598,6 +598,23 @@ C7 was merged into `master` and all mandatory GitHub Actions gates passed:
 
 ## C8 — Single Professional Alarm Domain
 
+**C8 — LOCAL COMPLETE — AWAITING PR CI**
+
+Follow-up commit `ce79f82` after architectural baseline `b6e8ba4` closes the mandatory C8 gaps: the canonical evaluator now has deterministic lifecycle, inclusive High/Low hysteresis, DelayOn/DelayOff, quality, duplicate/restart, acknowledgement race, shelf/expiry, suppression, immutable activation snapshot, Asset/SemanticRole rebinding, archive safety, ownership, API/RBAC, scale, migration and client reconciliation coverage. `alarm_rules` / `alarm_events` remain the sole runtime truth; the legacy engine and escalation writer remain unregistered.
+
+- Bootstrap: Microsoft .NET SDK 8.0.410 verified.
+- Final Release build: passed (0 errors; existing analyzer/obsolete API warnings only).
+- Final backend suite: 315 passed, 0 failed, 0 skipped.
+- Focused C8 suite: 36 passed, 0 failed, 0 skipped.
+- Explicit migration qualification: 3 passed, 0 failed, 0 skipped.
+- Frontend: 31 tests across 3 files passed; clean install, lint, TypeScript and production build passed.
+- Pre-C8 baseline: 279 backend tests and 24 frontend tests passed.
+- Canonical lifecycle: Normal → ActiveUnack; independent acknowledgement and process return; ClearedAck rearms a new stable occurrence identity.
+- Migration: empty and representative dual-domain C7 databases upgrade additively and idempotently; acknowledgement and unrelated Asset/Tag data remain preserved.
+- Operator convergence: `/api/alarms`, SCADA widgets, Faceplate context, alarm console, Asset/reporting consumers and SignalR deltas use canonical occurrences.
+- Authorization: Viewer reads, Operator acknowledges/shelves, Supervisor engineers definitions and suppression; authenticated actor metadata is persisted.
+- External gates awaiting PR: GitHub Actions backend/frontend plus industrial protocol integration and industrial recovery/failure smoke.
+- Non-mandatory debt: compatibility CLR/table names remain until a separately versioned wire-contract retirement; browser E2E remains outside the current Vitest harness; physical industrial qualification remains in required PR CI.
 **IN PROGRESS — NOT LOCAL COMPLETE**
 
 The current C8 change establishes `alarm_rules` / `alarm_events` and `AlarmEvaluatorService` as the only registered runtime alarm truth, adds the canonical `/api/alarms` family, removes the legacy evaluator/escalation worker from composition, redirects the duplicate executive alarm workflow, and additively imports `AlarmRule` / `AlarmInstance` records with deterministic provenance. The pre-C8 baseline was 279 backend and 24 frontend tests; the current branch qualifies at 281 backend tests and 24 frontend tests, including two focused convergence/migration tests.

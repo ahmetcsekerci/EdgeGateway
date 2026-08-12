@@ -13,14 +13,14 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
 {
     private const string RuleColumns =
         "id, tag_id, name, severity, alarm_type, threshold_value, deadband, " +
-        "is_enabled, notify_email, suppress_until, suppress_reason, suppressed_by, created_at, updated_at, " +
-        "auto_create_work_order, delay_on_seconds, delay_off_seconds";
+        "is_enabled, notify_email, suppress_until, suppress_reason, suppressed_by, suppressed_at, suppression_source, created_at, updated_at, " +
+        "auto_create_work_order, delay_on_seconds, delay_off_seconds, description, message, asset_id, semantic_role, priority, ack_required, latched, configuration_version, archived_at";
 
     private const string EventColumns =
         "id, rule_id, tag_id, rule_name, severity, alarm_type, state, " +
         "value_at_trigger, threshold_value, triggered_at, cleared_at, " +
-        "acknowledged_at, acknowledged_by, shelved_until, shelved_by, shelved_reason, " +
-        "last_occurrence_time, occurrence_count";
+        "acknowledged_at, acknowledged_by, shelved_until, shelved_by, shelved_reason, shelved_at, " +
+        "last_occurrence_time, occurrence_count, message_snapshot, unit_snapshot, quality_snapshot, asset_id_snapshot, semantic_role_snapshot";
 
     private readonly ISqliteConnectionFactory _db;
 
@@ -34,7 +34,10 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
 
     /// <inheritdoc />
     public Task<List<ScadaAlarmRule>> GetEnabledRulesAsync(CancellationToken ct = default) =>
-        QueryRulesAsync($"SELECT {RuleColumns} FROM alarm_rules WHERE is_enabled = 1", ct);
+        QueryRulesAsync($"""
+            SELECT {RuleColumns.Replace("tag_id", "CASE WHEN trim(tag_id)<>'' THEN tag_id ELSE COALESCE((SELECT t.TagId FROM Tags t WHERE t.AssetId=alarm_rules.asset_id AND t.SemanticRole=alarm_rules.semantic_role AND t.Enabled=1 ORDER BY t.Id LIMIT 1),'') END", StringComparison.Ordinal)}
+            FROM alarm_rules WHERE is_enabled = 1 AND archived_at IS NULL
+            """, ct);
 
     private async Task<List<ScadaAlarmRule>> QueryRulesAsync(string sql, CancellationToken ct)
     {
@@ -87,11 +90,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             INSERT INTO alarm_rules
                 (id, tag_id, name, severity, alarm_type, threshold_value, deadband,
                  is_enabled, notify_email, suppress_until, suppress_reason, suppressed_by,
-                 created_at, updated_at, auto_create_work_order, delay_on_seconds, delay_off_seconds)
+                 created_at, updated_at, auto_create_work_order, delay_on_seconds, delay_off_seconds, description, message, asset_id, semantic_role, priority, ack_required, latched, configuration_version, archived_at)
             VALUES
                 (@Id, @TagId, @Name, @Severity, @AlarmType, @Threshold, @Deadband,
                  @IsEnabled, @NotifyEmail, NULL, NULL, NULL,
-                 @CreatedAt, @UpdatedAt, @AutoCreateWorkOrder, @DelayOn, @DelayOff)
+                 @CreatedAt, @UpdatedAt, @AutoCreateWorkOrder, @DelayOn, @DelayOff, @Description, @Message, @AssetId, @SemanticRole, @Priority, @AckRequired, @Latched, @ConfigurationVersion, @ArchivedAt)
             ON CONFLICT(id) DO UPDATE SET
                 tag_id = excluded.tag_id,
                 name = excluded.name,
@@ -104,6 +107,10 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 auto_create_work_order = excluded.auto_create_work_order,
                 delay_on_seconds = excluded.delay_on_seconds,
                 delay_off_seconds = excluded.delay_off_seconds,
+                description = excluded.description, message = excluded.message,
+                asset_id = excluded.asset_id, semantic_role = excluded.semantic_role, priority = excluded.priority,
+                ack_required = excluded.ack_required, latched = excluded.latched,
+                configuration_version = alarm_rules.configuration_version + 1, archived_at = excluded.archived_at,
                 updated_at = excluded.updated_at
             """;
         cmd.Parameters.AddWithValue("@Id", rule.Id);
@@ -118,6 +125,15 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.Parameters.AddWithValue("@AutoCreateWorkOrder", rule.AutoCreateWorkOrder ? 1 : 0);
         cmd.Parameters.AddWithValue("@DelayOn", Math.Max(0, rule.DelayOnSeconds));
         cmd.Parameters.AddWithValue("@DelayOff", Math.Max(0, rule.DelayOffSeconds));
+        cmd.Parameters.AddWithValue("@Description", rule.Description);
+        cmd.Parameters.AddWithValue("@Message", rule.Message);
+        cmd.Parameters.AddWithValue("@AssetId", (object?)rule.AssetId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@SemanticRole", (object?)rule.SemanticRole ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Priority", rule.Priority);
+        cmd.Parameters.AddWithValue("@AckRequired", rule.AcknowledgementRequired ? 1 : 0);
+        cmd.Parameters.AddWithValue("@Latched", rule.Latched ? 1 : 0);
+        cmd.Parameters.AddWithValue("@ConfigurationVersion", Math.Max(1, rule.ConfigurationVersion));
+        cmd.Parameters.AddWithValue("@ArchivedAt", (object?)IsoOrNull(rule.ArchivedAt) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@CreatedAt", Iso(rule.CreatedAt));
         cmd.Parameters.AddWithValue("@UpdatedAt", Iso(rule.UpdatedAt));
 
@@ -134,8 +150,13 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         using var conn = _db.CreateConnection();
         conn.Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "DELETE FROM alarm_rules WHERE id = @Id";
+        cmd.CommandText = """
+            UPDATE alarm_rules SET is_enabled=0, archived_at=@At, updated_at=@At
+            WHERE id=@Id AND EXISTS(SELECT 1 FROM alarm_events WHERE rule_id=@Id);
+            DELETE FROM alarm_rules WHERE id=@Id AND NOT EXISTS(SELECT 1 FROM alarm_events WHERE rule_id=@Id);
+            """;
         cmd.Parameters.AddWithValue("@Id", id);
+        cmd.Parameters.AddWithValue("@At", Iso(DateTimeOffset.UtcNow));
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
     }
 
@@ -166,6 +187,16 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             ORDER BY triggered_at DESC
             """, ct);
 
+    public async Task PopulateActivationSnapshotAsync(ScadaAlarmRule rule, ScadaAlarmEvent evt, CancellationToken ct = default)
+    {
+        evt.MessageSnapshot = string.IsNullOrWhiteSpace(rule.Message) ? (string.IsNullOrWhiteSpace(rule.Description) ? rule.Name : rule.Description) : rule.Message;
+        evt.AssetIdSnapshot = rule.AssetId; evt.SemanticRoleSnapshot = rule.SemanticRole;
+        using var conn = _db.CreateConnection(); conn.Open(); using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT Unit,AssetId,SemanticRole FROM Tags WHERE TagId=@Tag AND Enabled=1 LIMIT 1";
+        cmd.Parameters.AddWithValue("@Tag", evt.TagId); using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (await reader.ReadAsync(ct)) { evt.UnitSnapshot=reader.GetString(0); evt.AssetIdSnapshot=reader.IsDBNull(1)?evt.AssetIdSnapshot:reader.GetString(1); evt.SemanticRoleSnapshot=reader.IsDBNull(2)?evt.SemanticRoleSnapshot:reader.GetString(2); }
+    }
+
     /// <inheritdoc />
     public async Task<long> InsertEventAsync(ScadaAlarmEvent evt, CancellationToken ct = default)
     {
@@ -176,11 +207,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             INSERT INTO alarm_events
                 (rule_id, tag_id, rule_name, severity, alarm_type, state,
                  value_at_trigger, threshold_value, triggered_at, cleared_at,
-                 acknowledged_at, acknowledged_by, last_occurrence_time, occurrence_count)
+                 acknowledged_at, acknowledged_by, last_occurrence_time, occurrence_count, message_snapshot, unit_snapshot, quality_snapshot, asset_id_snapshot, semantic_role_snapshot)
             VALUES
                 (@RuleId, @TagId, @RuleName, @Severity, @AlarmType, @State,
                  @ValueAtTrigger, @ThresholdValue, @TriggeredAt, @ClearedAt,
-                 @AcknowledgedAt, @AcknowledgedBy, @LastOccurrenceTime, @OccurrenceCount);
+                 @AcknowledgedAt, @AcknowledgedBy, @LastOccurrenceTime, @OccurrenceCount, @MessageSnapshot, @UnitSnapshot, @QualitySnapshot, @AssetIdSnapshot, @SemanticRoleSnapshot);
             SELECT last_insert_rowid();
             """;
         cmd.Parameters.AddWithValue("@RuleId", evt.RuleId);
@@ -197,6 +228,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         cmd.Parameters.AddWithValue("@AcknowledgedBy", (object?)evt.AcknowledgedBy ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@LastOccurrenceTime", Iso(evt.LastOccurrenceTime == default ? evt.TriggeredAt : evt.LastOccurrenceTime));
         cmd.Parameters.AddWithValue("@OccurrenceCount", evt.OccurrenceCount);
+        cmd.Parameters.AddWithValue("@MessageSnapshot", evt.MessageSnapshot);
+        cmd.Parameters.AddWithValue("@UnitSnapshot", evt.UnitSnapshot);
+        cmd.Parameters.AddWithValue("@QualitySnapshot", (object?)evt.QualitySnapshot ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@AssetIdSnapshot", (object?)evt.AssetIdSnapshot ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@SemanticRoleSnapshot", (object?)evt.SemanticRoleSnapshot ?? DBNull.Value);
 
         var id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
         evt.Id = id;
@@ -218,11 +254,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 INSERT INTO alarm_events
                     (rule_id, tag_id, rule_name, severity, alarm_type, state,
                      value_at_trigger, threshold_value, triggered_at, cleared_at,
-                     acknowledged_at, acknowledged_by, last_occurrence_time, occurrence_count)
+                     acknowledged_at, acknowledged_by, last_occurrence_time, occurrence_count, message_snapshot, unit_snapshot, quality_snapshot, asset_id_snapshot, semantic_role_snapshot)
                 VALUES
                     (@RuleId, @TagId, @RuleName, @Severity, @AlarmType, @State,
                      @ValueAtTrigger, @ThresholdValue, @TriggeredAt, @ClearedAt,
-                     @AcknowledgedAt, @AcknowledgedBy, @LastOccurrenceTime, @OccurrenceCount);
+                     @AcknowledgedAt, @AcknowledgedBy, @LastOccurrenceTime, @OccurrenceCount, @MessageSnapshot, @UnitSnapshot, @QualitySnapshot, @AssetIdSnapshot, @SemanticRoleSnapshot);
                 SELECT last_insert_rowid();
                 """;
 
@@ -240,6 +276,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             var pAcknowledgedBy = cmd.Parameters.Add("@AcknowledgedBy", SqliteType.Text);
             var pLastOccurrenceTime = cmd.Parameters.Add("@LastOccurrenceTime", SqliteType.Text);
             var pOccurrenceCount = cmd.Parameters.Add("@OccurrenceCount", SqliteType.Integer);
+            var pMessageSnapshot = cmd.Parameters.Add("@MessageSnapshot", SqliteType.Text);
+            var pUnitSnapshot = cmd.Parameters.Add("@UnitSnapshot", SqliteType.Text);
+            var pQualitySnapshot = cmd.Parameters.Add("@QualitySnapshot", SqliteType.Integer);
+            var pAssetIdSnapshot = cmd.Parameters.Add("@AssetIdSnapshot", SqliteType.Text);
+            var pSemanticRoleSnapshot = cmd.Parameters.Add("@SemanticRoleSnapshot", SqliteType.Text);
 
             foreach (var evt in events)
             {
@@ -257,6 +298,10 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
                 pAcknowledgedBy.Value = (object?)evt.AcknowledgedBy ?? DBNull.Value;
                 pLastOccurrenceTime.Value = Iso(evt.LastOccurrenceTime == default ? evt.TriggeredAt : evt.LastOccurrenceTime);
                 pOccurrenceCount.Value = evt.OccurrenceCount;
+                pMessageSnapshot.Value = evt.MessageSnapshot; pUnitSnapshot.Value = evt.UnitSnapshot;
+                pQualitySnapshot.Value = (object?)evt.QualitySnapshot ?? DBNull.Value;
+                pAssetIdSnapshot.Value = (object?)evt.AssetIdSnapshot ?? DBNull.Value;
+                pSemanticRoleSnapshot.Value = (object?)evt.SemanticRoleSnapshot ?? DBNull.Value;
 
                 var id = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
                 evt.Id = id;
@@ -408,18 +453,17 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
     /// <inheritdoc />
     public async Task<ScadaAlarmEvent?> AcknowledgeAsync(long id, string? acknowledgedBy, CancellationToken ct = default)
     {
-        var evt = await GetEventByIdAsync(id, ct);
-        if (evt is null || !AlarmStates.IsUnacknowledged(evt.State))
-        {
-            return evt; // Yoksa veya zaten onaylıysa değişiklik yok.
-        }
-
-        evt.State = AlarmStates.IsActive(evt.State) ? AlarmStates.ActiveAck : AlarmStates.ClearedAck;
-        evt.AcknowledgedAt = DateTimeOffset.UtcNow;
-        evt.AcknowledgedBy = string.IsNullOrWhiteSpace(acknowledgedBy) ? "operator" : acknowledgedBy;
-
-        await UpdateEventStateAsync(evt, ct);
-        return evt;
+        using var conn = _db.CreateConnection(); conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE alarm_events SET state=CASE state WHEN 'ActiveUnack' THEN 'ActiveAck' ELSE 'ClearedAck' END,
+              acknowledged_at=@At, acknowledged_by=@By
+            WHERE id=@Id AND state IN ('ActiveUnack','ClearedUnack')
+            """;
+        cmd.Parameters.AddWithValue("@Id", id); cmd.Parameters.AddWithValue("@At", Iso(DateTimeOffset.UtcNow));
+        cmd.Parameters.AddWithValue("@By", string.IsNullOrWhiteSpace(acknowledgedBy) ? "operator" : acknowledgedBy);
+        await cmd.ExecuteNonQueryAsync(ct);
+        return await GetEventByIdAsync(id, ct);
     }
 
     /// <inheritdoc />
@@ -513,12 +557,11 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         NotifyEmail = r.GetInt32(8) != 0,
         SuppressUntil = ParseTsOrNull(r, 9),
         SuppressReason = r.IsDBNull(10) ? null : r.GetString(10),
-        SuppressedBy = r.IsDBNull(11) ? null : r.GetString(11),
-        CreatedAt = ParseTs(r.GetString(12)),
-        UpdatedAt = ParseTs(r.GetString(13)),
-        AutoCreateWorkOrder = !r.IsDBNull(14) && r.GetInt32(14) != 0,
-        DelayOnSeconds = r.GetInt32(15),
-        DelayOffSeconds = r.GetInt32(16),
+        SuppressedBy = r.IsDBNull(11) ? null : r.GetString(11), SuppressedAt=ParseTsOrNull(r,12), SuppressionSource=r.IsDBNull(13)?null:r.GetString(13),
+        CreatedAt = ParseTs(r.GetString(14)), UpdatedAt = ParseTs(r.GetString(15)),
+        AutoCreateWorkOrder = !r.IsDBNull(16) && r.GetInt32(16) != 0, DelayOnSeconds = r.GetInt32(17), DelayOffSeconds = r.GetInt32(18),
+        Description = r.GetString(19), Message = r.GetString(20), AssetId = r.IsDBNull(21) ? null : r.GetString(21), SemanticRole = r.IsDBNull(22) ? null : r.GetString(22),
+        Priority = r.GetInt32(23), AcknowledgementRequired = r.GetInt32(24) != 0, Latched = r.GetInt32(25) != 0, ConfigurationVersion = r.GetInt32(26), ArchivedAt = ParseTsOrNull(r, 27),
     };
 
     private static ScadaAlarmEvent MapEvent(SqliteDataReader r) => new()
@@ -538,9 +581,10 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
         AcknowledgedBy = r.IsDBNull(12) ? null : r.GetString(12),
         ShelvedUntil = ParseTsOrNull(r, 13),
         ShelvedBy = r.IsDBNull(14) ? null : r.GetString(14),
-        ShelvedReason = r.IsDBNull(15) ? null : r.GetString(15),
-        LastOccurrenceTime = !r.IsDBNull(16) ? ParseTs(r.GetString(16)) : ParseTs(r.GetString(9)), // Fallback to TriggeredAt
-        OccurrenceCount = r.IsDBNull(17) ? 1 : r.GetInt32(17),
+        ShelvedReason = r.IsDBNull(15) ? null : r.GetString(15), ShelvedAt=ParseTsOrNull(r,16),
+        LastOccurrenceTime = !r.IsDBNull(17) ? ParseTs(r.GetString(17)) : ParseTs(r.GetString(9)), OccurrenceCount = r.IsDBNull(18) ? 1 : r.GetInt32(18),
+        MessageSnapshot = r.GetString(19), UnitSnapshot = r.GetString(20), QualitySnapshot = r.IsDBNull(21) ? null : r.GetInt32(21),
+        AssetIdSnapshot = r.IsDBNull(22) ? null : r.GetString(22), SemanticRoleSnapshot = r.IsDBNull(23) ? null : r.GetString(23),
     };
 
     // ==================== Shelving / Suppression ====================
@@ -555,11 +599,13 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             UPDATE alarm_events SET
                 shelved_until = @Until,
                 shelved_by = @By,
+                shelved_at = @At,
                 shelved_reason = @Reason
             WHERE id = @Id
             """;
         cmd.Parameters.AddWithValue("@Id", eventId);
         cmd.Parameters.AddWithValue("@Until", Iso(until));
+        cmd.Parameters.AddWithValue("@At", Iso(DateTimeOffset.UtcNow));
         cmd.Parameters.AddWithValue("@By", (object?)shelvedBy ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@Reason", (object?)reason ?? DBNull.Value);
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
@@ -647,12 +693,13 @@ public sealed class SqliteScadaAlarmRepository : IScadaAlarmRepository
             UPDATE alarm_rules SET
                 suppress_until = @Until,
                 suppress_reason = @Reason,
-                suppressed_by = @By,
+                suppressed_by = @By, suppressed_at=@At, suppression_source='Operator',
                 updated_at = @UpdatedAt
             WHERE id = @Id
             """;
         cmd.Parameters.AddWithValue("@Id", ruleId);
         cmd.Parameters.AddWithValue("@Until", Iso(until));
+        cmd.Parameters.AddWithValue("@At", Iso(DateTimeOffset.UtcNow));
         cmd.Parameters.AddWithValue("@Reason", (object?)reason ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@By", (object?)suppressedBy ?? DBNull.Value);
         cmd.Parameters.AddWithValue("@UpdatedAt", Iso(DateTimeOffset.UtcNow));

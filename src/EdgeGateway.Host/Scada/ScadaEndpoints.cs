@@ -93,6 +93,9 @@ public static class ScadaEndpoints
         kiosk.MapDelete("/{id}", DeleteKioskConfig);
     }
 
+    public static int NormalizeShelfDurationMinutes(int minutes) => Math.Clamp(minutes, 1, 1440);
+    public static int NormalizeSuppressionDurationMinutes(int minutes) => Math.Clamp(minutes, 1, 10080);
+
     // ======================================================= Kontrol (yazma)
 
     /// <summary>
@@ -368,9 +371,9 @@ public static class ScadaEndpoints
         ScadaAlarmRule rule,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(rule.TagId))
+        if (string.IsNullOrWhiteSpace(rule.TagId) && (string.IsNullOrWhiteSpace(rule.AssetId) || string.IsNullOrWhiteSpace(rule.SemanticRole)))
         {
-            return Results.BadRequest(new ErrorResponse { Error = "TagId zorunludur." });
+            return Results.BadRequest(new ErrorResponse { Error = "TagId or AssetId + SemanticRole is required." });
         }
 
         if (!AlarmSeverities.IsValid(rule.Severity))
@@ -498,7 +501,7 @@ public static class ScadaEndpoints
         ShelveRequest request,
         CancellationToken ct)
     {
-        var duration = Math.Clamp(request.DurationMinutes, 1, 1440); // 1dk - 24sa
+        var duration = NormalizeShelfDurationMinutes(request.DurationMinutes); // 1dk - 24sa
         var until = DateTimeOffset.UtcNow.AddMinutes(duration);
 
         var actor = JwtIdentity.ResolveUser(context.User);
@@ -556,7 +559,7 @@ public static class ScadaEndpoints
         SuppressRequest request,
         CancellationToken ct)
     {
-        var duration = Math.Clamp(request.DurationMinutes, 1, 10080); // 1dk - 7 gün
+        var duration = NormalizeSuppressionDurationMinutes(request.DurationMinutes); // 1dk - 7 gün
         var until = DateTimeOffset.UtcNow.AddMinutes(duration);
 
         var actor = JwtIdentity.ResolveUser(context.User);

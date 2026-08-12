@@ -142,6 +142,15 @@ public sealed class ScadaAlarmRule
     public string TagId { get; set; } = string.Empty;
 
     public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public string? AssetId { get; set; }
+    public string? SemanticRole { get; set; }
+    public int Priority { get; set; } = 500;
+    public bool AcknowledgementRequired { get; set; } = true;
+    public bool Latched { get; set; }
+    public int ConfigurationVersion { get; set; } = 1;
+    public DateTimeOffset? ArchivedAt { get; set; }
 
     /// <summary><see cref="AlarmSeverities"/>.</summary>
     public string Severity { get; set; } = AlarmSeverities.Warning;
@@ -190,6 +199,8 @@ public sealed class ScadaAlarmRule
     /// gövdesinden değil JWT principal'ından türetilir.
     /// </summary>
     public string? SuppressedBy { get; set; }
+    public DateTimeOffset? SuppressedAt { get; set; }
+    public string? SuppressionSource { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -218,6 +229,11 @@ public sealed class ScadaAlarmEvent
 
     public double ValueAtTrigger { get; set; }
     public double ThresholdValue { get; set; }
+    public string MessageSnapshot { get; set; } = string.Empty;
+    public string UnitSnapshot { get; set; } = string.Empty;
+    public int? QualitySnapshot { get; set; }
+    public string? AssetIdSnapshot { get; set; }
+    public string? SemanticRoleSnapshot { get; set; }
 
     public DateTimeOffset TriggeredAt { get; set; }
     public DateTimeOffset? ClearedAt { get; set; }
@@ -255,6 +271,7 @@ public sealed class ScadaAlarmEvent
 
     /// <summary>Rafa kaldıran kullanıcı / operatör kimliği.</summary>
     public string? ShelvedBy { get; set; }
+    public DateTimeOffset? ShelvedAt { get; set; }
 
     /// <summary>Rafa kaldırma sebebi (denetim için).</summary>
     public string? ShelvedReason { get; set; }

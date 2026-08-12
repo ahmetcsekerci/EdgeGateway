@@ -1,3 +1,10 @@
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Host.Alarm;
+using EdgeGateway.Host.Api;
+using EdgeGateway.Host.Config;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using EdgeGateway.Host.Modules;
 using EdgeGateway.Host.Scada;
 using EdgeGateway.Infrastructure.Sqlite;
@@ -60,4 +67,29 @@ public sealed class C8AlarmConvergenceTests
         Assert.Equal(new[] { typeof(AlarmEvaluatorBootstrap) }, module.HostedServices);
         Assert.DoesNotContain(module.HostedServices, t => t.Name.Contains("Escalation", StringComparison.Ordinal));
     }
+    [Theory]
+    [InlineData("GET", "/api/alarms/definitions", RbacRoleLevel.Viewer)]
+    [InlineData("GET", "/api/alarms/active", RbacRoleLevel.Viewer)]
+    [InlineData("GET", "/api/alarms/history", RbacRoleLevel.Viewer)]
+    [InlineData("GET", "/api/alarms/summary", RbacRoleLevel.Viewer)]
+    [InlineData("POST", "/api/alarms/9/acknowledge", RbacRoleLevel.Operator)]
+    [InlineData("POST", "/api/alarms/9/shelve", RbacRoleLevel.Operator)]
+    [InlineData("POST", "/api/alarms/9/unshelve", RbacRoleLevel.Operator)]
+    [InlineData("POST", "/api/alarms/definitions/r/suppress", RbacRoleLevel.Supervisor)]
+    [InlineData("POST", "/api/alarms/definitions", RbacRoleLevel.Supervisor)]
+    public void Canonical_api_has_server_side_role_boundaries(string method,string path,RbacRoleLevel expected)
+        => Assert.Equal(expected, ApiAccessPolicy.MinimumRoleFor(method,path));
+
+    [Fact]
+    public void Production_composition_does_not_register_legacy_alarm_engine_or_escalation_worker()
+    {
+        var builder=WebApplication.CreateSlimBuilder(); builder.Configuration["Sync:Enabled"]="false";
+        builder.Services.AddSignalR(); builder.Services.AddSingleton(new RuntimeConfig()); builder.Services.AddSingleton(TimeProvider.System);
+        var catalog=builder.AddEdgeGatewayModules(); using var app=builder.Build(); catalog.MapEndpoints(app);
+        Assert.Null(app.Services.GetService<IAlarmEngine>());
+        Assert.DoesNotContain(catalog.Modules.SelectMany(x=>x.HostedServices),x=>x==typeof(AlarmEscalationService)||x==typeof(AlarmEngine));
+        var routes=((IEndpointRouteBuilder)app).DataSources.SelectMany(x=>x.Endpoints).OfType<RouteEndpoint>().Select(x=>x.RoutePattern.RawText).ToArray();
+        Assert.Contains("/api/alarms/active",routes); Assert.Contains("/api/alarms/history",routes); Assert.Contains("/api/alarms/definitions",routes);
+    }
+
 }

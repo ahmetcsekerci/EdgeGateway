@@ -329,8 +329,8 @@ public sealed class AlarmEvaluatorService
     /// <summary>Değer alarm koşulunu sağlıyor mu?</summary>
     private static bool IsInAlarm(ScadaAlarmRule rule, double value) => rule.AlarmType switch
     {
-        AlarmTypes.HighHigh or AlarmTypes.High => value > rule.ThresholdValue,
-        AlarmTypes.Low or AlarmTypes.LowLow => value < rule.ThresholdValue,
+        AlarmTypes.HighHigh or AlarmTypes.High => value >= rule.ThresholdValue,
+        AlarmTypes.Low or AlarmTypes.LowLow => value <= rule.ThresholdValue,
         // Dijital eşleşme: kayan nokta toleransıyla karşılaştır.
         AlarmTypes.DigitalMatch => Math.Abs(value - rule.ThresholdValue) < 0.5,
         _ => false
@@ -373,7 +373,9 @@ public sealed class AlarmEvaluatorService
             TriggeredAt = now,
             LastOccurrenceTime = now,
             OccurrenceCount = 1,
+            QualitySnapshot = (int)value.Quality,
         };
+        await _repository.PopulateActivationSnapshotAsync(rule, evt, ct);
 
         var id = await _repository.InsertEventAsync(evt, ct);
         evt.Id = id;
