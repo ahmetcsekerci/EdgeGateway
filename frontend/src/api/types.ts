@@ -37,6 +37,13 @@ export interface TagDefinition {
   assetId?: string | null;
   deviceId?: string | null;
   semanticRole?: string | null;
+  canonicalPath?: string;
+  scanClassId?: string | null;
+  historianPolicyId?: string | null;
+  staleAfterMs?: number | null;
+  metadata?: string;
+  configurationVersion?: number;
+  configurationFingerprint?: string;
   id?: number | null;
   tagId: string;
   name: string;

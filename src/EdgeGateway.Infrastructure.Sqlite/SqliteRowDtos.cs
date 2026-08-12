@@ -38,6 +38,13 @@ public sealed class TagRowDto
     public string? AssetId { get; set; }
     public string? DeviceId { get; set; }
     public string? SemanticRole { get; set; }
+    public string CanonicalPath { get; set; } = string.Empty;
+    public string? ScanClassId { get; set; }
+    public string? HistorianPolicyId { get; set; }
+    public int? StaleAfterMs { get; set; }
+    public string Metadata { get; set; } = "{}";
+    public int ConfigurationVersion { get; set; }
+    public string ConfigurationFingerprint { get; set; } = string.Empty;
 
     // Protokol eşlemesi: bu alanlar olmadan içe aktarılan etiket hiçbir
     // adaptöre bağlanamaz (abonelik kurulmaz, telemetri akmaz).
@@ -74,6 +81,13 @@ public sealed class TagRowDto
         AssetId = AssetId,
         DeviceId = DeviceId,
         SemanticRole = SemanticRole,
+        CanonicalPath = CanonicalPath,
+        ScanClassId = ScanClassId,
+        HistorianPolicyId = HistorianPolicyId,
+        StaleAfterMs = StaleAfterMs,
+        Metadata = Metadata,
+        ConfigurationVersion = ConfigurationVersion,
+        ConfigurationFingerprint = ConfigurationFingerprint,
         Address = Address,
         DataType = DataType,
         Protocol = Protocol,

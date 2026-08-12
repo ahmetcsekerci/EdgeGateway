@@ -15,7 +15,7 @@ namespace EdgeGateway.Infrastructure.Sqlite;
 public sealed class SqliteTagRepository : ITagRepository
 {
     private const string SelectColumns =
-        "Id, TagId, Name, Description, Unit, Enabled, AssetId, DeviceId, SemanticRole, " +
+        "Id, TagId, Name, Description, Unit, Enabled, AssetId, DeviceId, SemanticRole, CanonicalPath, ScanClassId, HistorianPolicyId, StaleAfterMs, Metadata, ConfigurationVersion, ConfigurationFingerprint, " +
         "Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, " +
         "IsCalculated, Expression, Writable, " +
         "RawMin, RawMax, ScaledMin, ScaledMax, " +
@@ -104,8 +104,8 @@ public sealed class SqliteTagRepository : ITagRepository
         // parametreleri tespit edemez.
         return await connection.ExecuteScalarAsync<long>(
             """
-            INSERT INTO Tags (TagId, Name, Description, Unit, Enabled, AssetId, DeviceId, SemanticRole, Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, IsCalculated, Expression, Writable, RawMin, RawMax, ScaledMin, ScaledMax, CreatedAt, UpdatedAt)
-            VALUES (@TagId, @Name, @Description, @Unit, @Enabled, @AssetId, @DeviceId, @SemanticRole, @Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, @IsCalculated, @Expression, @Writable, @RawMin, @RawMax, @ScaledMin, @ScaledMax, @CreatedAt, @UpdatedAt);
+            INSERT INTO Tags (TagId, Name, Description, Unit, Enabled, AssetId, DeviceId, SemanticRole, CanonicalPath, ScanClassId, HistorianPolicyId, StaleAfterMs, Metadata, ConfigurationVersion, ConfigurationFingerprint, Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband, IsCalculated, Expression, Writable, RawMin, RawMax, ScaledMin, ScaledMax, CreatedAt, UpdatedAt)
+            VALUES (@TagId, @Name, @Description, @Unit, @Enabled, @AssetId, @DeviceId, @SemanticRole, @CanonicalPath, @ScanClassId, @HistorianPolicyId, @StaleAfterMs, @Metadata, @ConfigurationVersion, @ConfigurationFingerprint, @Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband, @IsCalculated, @Expression, @Writable, @RawMin, @RawMax, @ScaledMin, @ScaledMax, @CreatedAt, @UpdatedAt);
             SELECT last_insert_rowid();
             """,
             new
@@ -118,6 +118,13 @@ public sealed class SqliteTagRepository : ITagRepository
                 tag.AssetId,
                 tag.DeviceId,
                 tag.SemanticRole,
+                tag.CanonicalPath,
+                tag.ScanClassId,
+                tag.HistorianPolicyId,
+                tag.StaleAfterMs,
+                tag.Metadata,
+                tag.ConfigurationVersion,
+                tag.ConfigurationFingerprint,
                 tag.Address,
                 tag.DataType,
                 tag.Protocol,
@@ -157,6 +164,13 @@ public sealed class SqliteTagRepository : ITagRepository
                 AssetId = @AssetId,
                 DeviceId = @DeviceId,
                 SemanticRole = @SemanticRole,
+                CanonicalPath = @CanonicalPath,
+                ScanClassId = @ScanClassId,
+                HistorianPolicyId = @HistorianPolicyId,
+                StaleAfterMs = @StaleAfterMs,
+                Metadata = @Metadata,
+                ConfigurationVersion = ConfigurationVersion + 1,
+                ConfigurationFingerprint = @ConfigurationFingerprint,
                 Address = @Address,
                 DataType = @DataType,
                 Protocol = @Protocol,
@@ -184,6 +198,12 @@ public sealed class SqliteTagRepository : ITagRepository
                 tag.AssetId,
                 tag.DeviceId,
                 tag.SemanticRole,
+                tag.CanonicalPath,
+                tag.ScanClassId,
+                tag.HistorianPolicyId,
+                tag.StaleAfterMs,
+                tag.Metadata,
+                tag.ConfigurationFingerprint,
                 tag.Address,
                 tag.DataType,
                 tag.Protocol,
