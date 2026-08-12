@@ -8,7 +8,7 @@
 |---|---|---|---|
 | Asset model | COMPLETE | Persistent Site/Asset hierarchy, templates, authorized API, engineering workflow, safe hierarchy/deletion and real telemetry/alarm/historian/maintenance/diagnostic aggregation are connected and explicitly owned by the active `assets` module. | C2 complete; C3 composition ownership |
 | Device model | COMPLETE | IndustrialDevice is distinct from AdapterInstance and joins optional Adapter, Asset and Tags; module ownership is explicit while connection redesign remains deferred. | C2 complete; C3 composition ownership; C4 connectivity depth |
-| Tags | COMPLETE | Existing `TagDefinition` is additively linked by nullable AssetId, DeviceId and extensible SemanticRole; legacy tags survive unchanged and acquisition composition is owned by `tags`. | C2 semantic joining; C3 composition ownership; C5 engineering depth |
+| Tags / Tag Engineering 2.0 | LOCAL COMPLETE — PR CI PENDING | Canonical `TagDefinition` now adds derived paths, reusable Scan/Historian policy, C2 template instantiation, centralized protocol validation, shared CSV/XLSX dry-run/diff, atomic bulk apply, immutable revisions, dependency protection, paged APIs, and reviewed UI. | C5 local qualification |
 | OPC UA client | PARTIALLY INTEGRATED | Southbound adapter, subscriptions and smoke coverage exist; trust workflow and professional browsing/diagnostics are incomplete. | C4 |
 | Modbus TCP | PARTIALLY INTEGRATED | Southbound adapter and smoke coverage exist; grouped scheduling and connection engineering remain incomplete. | C4 |
 | Modbus RTU | PARTIALLY INTEGRATED | Adapter foundation exists; field-grade bus scheduling and integration evidence are incomplete. | C4 |

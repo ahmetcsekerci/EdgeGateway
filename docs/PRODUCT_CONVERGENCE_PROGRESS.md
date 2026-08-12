@@ -277,3 +277,21 @@ C4 was merged into `master` and all mandatory GitHub Actions gates passed:
 - Broader Sparkplug B dataset, template, property, and conformance coverage beyond the documented scalar profile remains future protocol maturity work.
 - OPC UA Server remains intentionally deferred until a production-grade address-space, certificate, authorization/audit, and conformance model exists.
 - Siemens S7/S7+ remains intentionally deferred pending a production-responsible implementation and qualification path.
+## C5 — Tag Engineering 2.0
+
+**LOCAL COMPLETE — AWAITING PR CI**
+
+### C5 delivered and locally qualified
+
+- Completion commit: the C5 completion commit containing this record (see repository history).
+- .NET bootstrap: official `dotnet-install.sh` installed and verified SDK 8.0.410 in `$HOME/.dotnet`.
+- Pre-C5 baseline: Release build passed; complete backend suite 257 passed, 0 failed, 0 skipped; frontend clean install, lint, TypeScript, and production build passed with existing non-fatal warnings.
+- Final backend: Release build passed; complete suite 268 passed, 0 failed, 0 skipped.
+- Focused C5/C2/C3/C4/RBAC/migration suite: 77 passed, 0 failed, 0 skipped; direct C5 suite 11 passed, 0 failed, 0 skipped.
+- Migration: empty database to latest and representative pre-C5/C4 data upgrades passed; Tags, Assets, Devices, Connections, Data Routes, historian/alarm/SCADA/user/work-order/sync tables remain additive and preserved.
+- Frontend: `npm ci`, lint, standalone TypeScript validation, and production build passed; existing Fast Refresh/hook warnings and npm audit dependency advisories remain non-blocking.
+- CSV/XLSX: deterministic export and bounded parsing feed one validation/change-plan pipeline with dry-run, field diff, transactional apply, and formula-injection defenses.
+- Template/bulk/import: deterministic C2 Asset Template instantiation, multi-select bulk preview, conflict blocking, explicit reviewed apply, rollback, revision, and batch audit are active.
+- Scale test: a bounded 1,000-Tag import plan completed as a no-mutation dry run; API pages are capped at 250 and imports at 10,000 rows/10 MiB.
+- Non-blocking debt: live connectivity testing belongs to C15; broader historian storage policy execution belongs to C9; browser E2E harness coverage remains future work.
+- Awaiting external PR gates: GitHub Actions backend, frontend, industrial protocol integration smoke, and industrial recovery/failure smoke. C5 is not marked COMPLETE before those gates.

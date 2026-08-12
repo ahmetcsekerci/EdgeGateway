@@ -51,3 +51,7 @@ ASP.NET Core JwtBearer authentication plus authorization policies is the sole ru
 ## ADR-10 — Connectivity direction is explicit
 
 Southbound Connections acquire and normalize industrial telemetry; Northbound Data Routes export explicitly selected local Tags. `AdapterInstance` remains the compatible Connection persistence identity, while persistent `DataRoute` is the only outbound route model. Routes consume the durable local historian, are bounded and independently supervised, and cannot invoke the control path. HTTP retains explicit ACK/cursor semantics; MQTT and Sparkplug publish real protocol payloads without turning broker availability into a data-plane dependency.
+
+## ADR-11 — One reviewed Tag engineering mutation pipeline
+
+`TagDefinition` remains canonical. C5 derives mutable engineering paths while retaining stable identity, extends C2 Asset Templates, and references C4 Connections. Manual, bulk, CSV, XLSX, and template changes share centralized validation and a fingerprinted plan. Apply is explicit, transactional, revision-audited, and dependency-protected. Scan Classes represent polling and event-driven acquisition honestly; Historian Policies are engineering hooks, not storage redesign.

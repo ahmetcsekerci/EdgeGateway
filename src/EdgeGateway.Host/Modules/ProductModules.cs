@@ -17,6 +17,7 @@ using EdgeGateway.Host.Scada;
 using EdgeGateway.Host.Workers;
 using EdgeGateway.Infrastructure.Retention;
 using EdgeGateway.Infrastructure.Sqlite;
+using EdgeGateway.Host.Tags;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -131,9 +132,9 @@ internal sealed class TagModule() : EdgeModuleBase(EdgeGatewayModules.Tags, "Tag
         s.AddSingleton<ITagRepository,SqliteTagRepository>(); s.AddSingleton<IMonitoringService,SqliteMonitoringService>();
         s.AddSingleton<ITagFilter>(new DeadbandFilter(c.GetValue<double?>("Filters:Deadband") ?? RuntimeConfigStore.Load().Deadband));
         s.AddSingleton<CalculatedTagEvaluator>(); s.AddHostedService<CalculatedTagBootstrap>(); s.AddSingleton<TagWriteService>(); s.AddSingleton<SboTokenStore>();
-        s.AddSingleton<IngestionWorker>(); s.AddHostedService(p=>p.GetRequiredService<IngestionWorker>()); s.AddSingleton<ExcelService>(); s.AddSingleton<CsvService>();
+        s.AddSingleton<IngestionWorker>(); s.AddHostedService(p=>p.GetRequiredService<IngestionWorker>()); s.AddSingleton<ExcelService>(); s.AddSingleton<CsvService>(); s.AddSingleton<TagEngineeringService>();
     }
-    public override void MapEndpoints(WebApplication app) => app.MapEdgeGatewayApi();
+    public override void MapEndpoints(WebApplication app) { app.MapEdgeGatewayApi(); app.MapTagEngineering(); }
 }
 
 internal sealed class HistorianModule() : EdgeModuleBase(EdgeGatewayModules.Historian, "Historian, retention and optional store-and-forward", ModulePlane.Data, [EdgeGatewayModules.Tags], ["Workers/DataSync", "Scada/History"])

@@ -379,6 +379,13 @@ public sealed class SqliteMigrator
         ("Tags", "AssetId", "TEXT NULL"),
         ("Tags", "DeviceId", "TEXT NULL"),
         ("Tags", "SemanticRole", "TEXT NULL"),
+        ("Tags", "CanonicalPath", "TEXT NOT NULL DEFAULT ''"),
+        ("Tags", "ScanClassId", "TEXT NULL"),
+        ("Tags", "HistorianPolicyId", "TEXT NULL"),
+        ("Tags", "StaleAfterMs", "INTEGER NULL"),
+        ("Tags", "Metadata", "TEXT NOT NULL DEFAULT '{}'"),
+        ("Tags", "ConfigurationVersion", "INTEGER NOT NULL DEFAULT 1"),
+        ("Tags", "ConfigurationFingerprint", "TEXT NOT NULL DEFAULT ''"),
 
         // --- Hesaplanan etiketler ve yazma erişimi ---
         ("Tags", "IsCalculated", "INTEGER NOT NULL DEFAULT 0"),
@@ -437,7 +444,31 @@ public sealed class SqliteMigrator
         }
 
         await ApplyColumnMigrationsAsync(connection, cancellationToken);
+        using var c5 = connection.CreateCommand();
+        c5.CommandText = C5Schema;
+        await c5.ExecuteNonQueryAsync(cancellationToken);
     }
+
+    private const string C5Schema = """
+        CREATE TABLE IF NOT EXISTS ScanClasses(Id TEXT PRIMARY KEY,Name TEXT NOT NULL UNIQUE,IntervalMs INTEGER NULL,TimeoutMs INTEGER NOT NULL,Priority INTEGER NOT NULL,Enabled INTEGER NOT NULL,EventDriven INTEGER NOT NULL,Description TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS HistorianPolicies(Id TEXT PRIMARY KEY,Name TEXT NOT NULL UNIQUE,Mode TEXT NOT NULL,Enabled INTEGER NOT NULL,DeadbandOverride REAL NULL,MinimumIntervalMs INTEGER NULL,QualityAcceptance TEXT NOT NULL,Description TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS TagConfigurationRevisions(Id INTEGER PRIMARY KEY AUTOINCREMENT,BatchId TEXT NOT NULL,TagId TEXT NOT NULL,Actor TEXT NOT NULL,ChangedAt TEXT NOT NULL,Source TEXT NOT NULL,Operation TEXT NOT NULL,PreviousFingerprint TEXT NOT NULL,NewFingerprint TEXT NOT NULL,Summary TEXT NOT NULL,Reason TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS TagEngineeringBatches(Id TEXT PRIMARY KEY,Source TEXT NOT NULL,Actor TEXT NOT NULL,CreatedAt TEXT NOT NULL,Fingerprint TEXT NOT NULL,ChangeCount INTEGER NOT NULL,Summary TEXT NOT NULL,Reason TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS IX_Tags_CanonicalPath ON Tags(CanonicalPath);
+        CREATE INDEX IF NOT EXISTS IX_Tags_EngineeringFilters ON Tags(AssetId,DeviceId,AdapterInstance,Protocol,SemanticRole,Enabled);
+        CREATE INDEX IF NOT EXISTS IX_TagRevisions_TagId ON TagConfigurationRevisions(TagId,ChangedAt);
+        INSERT OR IGNORE INTO ScanClasses VALUES('fast','Fast',250,500,10,1,0,'Fast polling');
+        INSERT OR IGNORE INTO ScanClasses VALUES('normal','Normal',1000,1000,50,1,0,'Default acquisition');
+        INSERT OR IGNORE INTO ScanClasses VALUES('slow','Slow',5000,3000,70,1,0,'Slow-changing process values');
+        INSERT OR IGNORE INTO ScanClasses VALUES('very-slow','VerySlow',30000,5000,90,1,0,'Very slow acquisition');
+        INSERT OR IGNORE INTO ScanClasses VALUES('event-driven','EventDriven',NULL,1000,20,1,1,'Subscription/event driven acquisition');
+        INSERT OR IGNORE INTO HistorianPolicies VALUES('none','None','None',0,NULL,NULL,'None','No history');
+        INSERT OR IGNORE INTO HistorianPolicies VALUES('on-change','OnChange','OnChange',1,NULL,NULL,'GoodAndUncertain','Record changes');
+        INSERT OR IGNORE INTO HistorianPolicies VALUES('periodic','Periodic','Periodic',1,NULL,1000,'GoodOnly','Periodic history');
+        INSERT OR IGNORE INTO HistorianPolicies VALUES('always','Always','Always',1,NULL,NULL,'GoodAndUncertain','Existing behavior');
+        UPDATE Tags SET ScanClassId=CASE WHEN ScanRateMs=0 THEN CASE WHEN lower(Protocol) LIKE '%opc%' THEN 'event-driven' ELSE 'normal' END WHEN ScanRateMs<=250 THEN 'fast' WHEN ScanRateMs<=1000 THEN 'normal' WHEN ScanRateMs<=5000 THEN 'slow' ELSE 'very-slow' END WHERE ScanClassId IS NULL;
+        UPDATE Tags SET HistorianPolicyId='always' WHERE HistorianPolicyId IS NULL;
+        """;
 
     /// <summary>Eksik sütunları tespit edip ekler (idempotent).</summary>
     private static async Task ApplyColumnMigrationsAsync(

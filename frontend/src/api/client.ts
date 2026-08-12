@@ -68,7 +68,7 @@ export function isAuthenticated(): boolean {
 
 // ---- Core Request ----
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${BASE}${path}`;
   const token = getToken();
 
@@ -82,8 +82,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const res = await fetch(url, {
-    headers,
     ...init,
+    headers,
   });
 
   if (res.status === 401) {
@@ -522,4 +522,13 @@ export async function getOeeDashboard(
 
 export async function getDiagnostics(): Promise<DiagnosticsSnapshot> {
   return request<DiagnosticsSnapshot>("/diagnostics");
+}
+
+export async function download(path: string, fileName: string): Promise<void> {
+  const token = getToken();
+  const response = await fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!response.ok) throw new Error(`Download failed (${response.status})`);
+  const url = URL.createObjectURL(await response.blob());
+  const anchor = document.createElement("a"); anchor.href = url; anchor.download = fileName; anchor.click();
+  URL.revokeObjectURL(url);
 }

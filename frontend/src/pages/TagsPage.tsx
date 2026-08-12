@@ -6,7 +6,8 @@ import {
   updateTag,
   deleteTag,
   bulkDeleteTags,
-  bulkUpdateTags,
+  request,
+  download,
 } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
 import { listAdapters, type AdapterInstanceRecord } from "@/api/adapters";
@@ -75,26 +76,6 @@ const DATA_TYPE_OPTIONS = [
   "string",
 ];
 
-// --------- Excel Template ---------
-const TEMPLATE_HEADERS = [
-  "tagId",
-  "name",
-  "description",
-  "address",
-  "unit",
-  "dataType",
-  "protocol",
-  "adapterInstance",
-  "scanRateMs",
-  "deadband",
-  "rawMin",
-  "rawMax",
-  "scaledMin",
-  "scaledMax",
-  "writable",
-  "enabled",
-];
-
 // --------- Component ---------
 export default function TagsPage() {
   const navigate = useNavigate();
@@ -123,6 +104,7 @@ export default function TagsPage() {
   >("all");
   const [page, setPage] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [engineeringPlan, setEngineeringPlan] = useState<any>(null);
 
   // Toplu seçim (satır id'lerine göre) + toplu silme onayı.
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -352,9 +334,9 @@ export default function TagsPage() {
     setBulkBusy(true);
     setError(null);
     try {
-      await bulkUpdateTags(ids, changes);
+      const plan = await request<any>("/tag-engineering/bulk/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, ...changes }) });
+      setEngineeringPlan(plan);
       clearSelection();
-      await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Bulk update failed");
     } finally {
@@ -362,111 +344,39 @@ export default function TagsPage() {
     }
   };
 
-  // --------- Excel Import ---------
+  // --------- Reviewed CSV/XLSX engineering pipeline ---------
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const format = file.name.toLowerCase().endsWith(".csv") ? "csv" : "xlsx";
+    setSaving(true);
     try {
-      const XLSX = await import("xlsx");
-      const wb = await file.arrayBuffer();
-      const workbook = XLSX.read(wb, { type: "array" });
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-        defval: "",
+      const plan = await request<any>(`/tag-engineering/imports/${format}/preview`, {
+        method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" },
       });
-
-      const imported: TagDefinition[] = rows.map((r) => {
-        const tagId = String(r.tagId || "").trim();
-        const protocol = String(r.protocol || "opcua").toLowerCase();
-        return {
-          tagId,
-          name: String(r.name || ""),
-          description: String(r.description || ""),
-          // Adres bos ise TagId adres olarak kullanilir (OPC UA NodeId sik sik ayni).
-          address: String(r.address || tagId),
-          unit: String(r.unit || ""),
-          dataType: String(r.dataType || "float"),
-          protocol,
-          adapterInstance: String(r.adapterInstance || `${protocol}-primary`),
-          scanRateMs:
-            r.scanRateMs !== "" && r.scanRateMs != null
-              ? Number(r.scanRateMs)
-              : 0,
-          deadband:
-            r.deadband !== "" && r.deadband != null ? Number(r.deadband) : 0,
-          // Ölçekleme (raw → engineering) — boş hücreler null olarak içe aktarılır.
-          rawMin: r.rawMin !== "" && r.rawMin != null ? Number(r.rawMin) : null,
-          rawMax: r.rawMax !== "" && r.rawMax != null ? Number(r.rawMax) : null,
-          scaledMin:
-            r.scaledMin !== "" && r.scaledMin != null ? Number(r.scaledMin) : null,
-          scaledMax:
-            r.scaledMax !== "" && r.scaledMax != null ? Number(r.scaledMax) : null,
-          enabled: String(r.enabled ?? "true").toLowerCase() !== "false",
-          isCalculated: false,
-          expression: "",
-          writable: String(r.writable ?? "false").toLowerCase() === "true",
-        };
-      });
-
-      setSaving(true);
-      let ok = 0;
-      let fail = 0;
-      for (const t of imported) {
-        if (!t.tagId) {
-          fail++;
-          continue;
-        }
-        try {
-          await createTag(t);
-          ok++;
-        } catch (err) {
-          console.error(`Import failed for tag '${t.tagId}':`, err);
-          fail++;
-        }
-      }
-      await load();
-      setSaving(false);
-      if (fail) setError(`${ok} imported, ${fail} failed. See console for details.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Excel parse failed");
-    } finally {
-      if (fileRef.current) fileRef.current.value = "";
-    }
+      setEngineeringPlan(plan);
+    } catch (err) { setError(err instanceof Error ? err.message : "Import validation failed"); }
+    finally { setSaving(false); if (fileRef.current) fileRef.current.value = ""; }
   };
 
-  // --------- Excel Export ---------
-  const handleExport = async () => {
-    const XLSX = await import("xlsx");
-    const data = filtered.map((t) => ({
-      tagId: t.tagId,
-      name: t.name,
-      description: t.description,
-      address: t.address,
-      unit: t.unit,
-      dataType: t.dataType,
-      protocol: t.protocol,
-      adapterInstance: t.adapterInstance,
-      scanRateMs: t.scanRateMs,
-      deadband: t.deadband,
-      rawMin: t.rawMin ?? "",
-      rawMax: t.rawMax ?? "",
-      scaledMin: t.scaledMin ?? "",
-      scaledMax: t.scaledMax ?? "",
-      writable: t.writable,
-      enabled: t.enabled,
-    }));
-    const ws = XLSX.utils.json_to_sheet(data, { header: TEMPLATE_HEADERS });
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Tags");
-    XLSX.writeFile(wb, "edgegateway_tags.xlsx");
+  const applyEngineeringPlan = async () => {
+    if (!engineeringPlan?.canApply || !confirm("Apply the reviewed Tag change plan atomically?")) return;
+    setSaving(true);
+    try {
+      await request("/tag-engineering/imports/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan: engineeringPlan, reason: "Reviewed in Engineering UI" }) });
+      setEngineeringPlan(null); await load();
+    } catch (err) { setError(err instanceof Error ? err.message : "Transactional apply failed"); }
+    finally { setSaving(false); }
   };
 
-  const downloadTemplate = async () => {
-    const XLSX = await import("xlsx");
-    const ws = XLSX.utils.aoa_to_sheet([TEMPLATE_HEADERS]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Template");
-    XLSX.writeFile(wb, "tag_import_template.xlsx");
+  const handleExport = (format: "csv" | "xlsx") => download(`/tag-engineering/export/${format}`, `tags.${format}`).catch((e) => setError(String(e)));
+
+  const previewTemplate = async () => {
+    const assetId = prompt("Asset stable ID"); const templateId = prompt("AssetTemplate stable ID");
+    if (!assetId || !templateId) return;
+    const deviceId = prompt("Device stable ID (optional)") || null; const connectionId = prompt("Southbound Connection ID") || null;
+    try { setEngineeringPlan(await request<any>("/tag-engineering/templates/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assetId, templateId, deviceId, connectionId, protocol: prompt("Protocol", "OpcUa") || "OpcUa", addressBindings: {} }) })); }
+    catch (err) { setError(err instanceof Error ? err.message : "Template preview failed"); }
   };
 
   // --------- render ---------
@@ -477,13 +387,13 @@ export default function TagsPage() {
         <h2 className="text-xl font-semibold text-white">Tag Management</h2>
         <div className="flex gap-2 flex-wrap">
           <button
-            onClick={downloadTemplate}
+            onClick={() => handleExport("csv")}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 border border-gray-700"
           >
-            <Download size={14} /> Template
+            <Download size={14} /> CSV schema
           </button>
           <label className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 border border-gray-700 cursor-pointer">
-            <Upload size={14} /> Import Excel
+            <Upload size={14} /> Import CSV/XLSX
             <input
               type="file"
               accept=".xlsx,.xls,.csv"
@@ -493,10 +403,13 @@ export default function TagsPage() {
             />
           </label>
           <button
-            onClick={handleExport}
+            onClick={() => handleExport("xlsx")}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700 border border-gray-700"
           >
-            <Download size={14} /> Export
+            <Download size={14} /> Export XLSX
+          </button>
+          <button onClick={previewTemplate} className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-gray-800 text-gray-300 border border-gray-700">
+            <FolderTree size={14} /> Instantiate Asset Template
           </button>
           <button
             onClick={() => setDiscoveryOpen(true)}
@@ -523,6 +436,14 @@ export default function TagsPage() {
       </div>
 
       {/* Error */}
+      {engineeringPlan && (
+        <section className="rounded-lg border border-cyan-800 bg-slate-950 p-4 space-y-3">
+          <div className="flex justify-between"><div><h3 className="font-semibold text-cyan-200">Import preview — no changes applied</h3><p className="text-xs text-gray-400">Create / Update / Unchanged / Conflict / Invalid with field-level differences.</p></div><button onClick={() => setEngineeringPlan(null)}><X size={16}/></button></div>
+          <div className="max-h-64 overflow-auto text-xs space-y-1">{engineeringPlan.items?.map((item: any) => <div key={item.row} className="rounded bg-gray-900 p-2"><b>{item.kind}</b> · row {item.row} · {item.proposed?.canonicalPath || item.proposed?.tagId}<div className="text-gray-400">{item.differences?.map((d:any) => `${d.field}: ${d.previous ?? "∅"} → ${d.next ?? "∅"}`).join("; ")}{item.errors?.join("; ")}</div></div>)}</div>
+          <button disabled={!engineeringPlan.canApply || saving} onClick={applyEngineeringPlan} className="rounded bg-cyan-700 px-3 py-2 text-xs disabled:opacity-40">Confirm transactional apply</button>
+        </section>
+      )}
+
       {error && (
         <div className="px-4 py-2 rounded bg-red-900/40 border border-red-800 text-red-300 text-sm flex items-center justify-between">
           <span>{error}</span>
