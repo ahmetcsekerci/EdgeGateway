@@ -1,12 +1,15 @@
-using EdgeGateway.Core.Abstractions;
-using EdgeGateway.Host.Api;
 using System.Text.Json;
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Host.Ai;
+using EdgeGateway.Host.Api;
+using Microsoft.Extensions.Options;
 
 namespace EdgeGateway.Host.HighAvailability;
 
 /// <summary>
-/// Rejects state-changing API traffic on a passive or not-yet-elected instance.
-/// Read-only UI/diagnostic traffic and token issuance remain available.
+/// Rejects unsafe state-changing traffic. AI endpoints are permanently advisory-only;
+/// ordinary mutating API traffic additionally requires the shared HA coordinator to
+/// confirm this exact instance/epoch as the unexpired leader.
 /// </summary>
 public sealed class HaWriteFenceMiddleware
 {
@@ -17,32 +20,61 @@ public sealed class HaWriteFenceMiddleware
         _next = next;
     }
 
-    public async Task InvokeAsync(HttpContext context, IGatewayLeadership leadership)
+    public async Task InvokeAsync(
+        HttpContext context,
+        IGatewayLeadership leadership,
+        IOptions<HaOptions> options)
     {
-        if (IsMutatingApiRequest(context.Request)
-            && !context.Request.Path.Equals("/api/auth/login", StringComparison.OrdinalIgnoreCase)
-            && leadership.IsEnabled
-            && (!leadership.IsReady || !leadership.IsLeader))
+        // P10 safety invariant: an LLM/AI route can analyze and recommend, but it
+        // cannot become an actuator endpoint by accident. Human operators must leave
+        // /api/ai and use the normal JWT + SBO + HA-fenced control path.
+        if (AiExecutionSafetyPolicy.IsDirectExecutionAttempt(context.Request.Path))
         {
-            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
             context.Response.ContentType = "application/json; charset=utf-8";
-            context.Response.Headers["X-EdgeGateway-Role"] = "Passive";
-            if (!string.IsNullOrWhiteSpace(leadership.LeaderInstanceId))
-            {
-                context.Response.Headers["X-EdgeGateway-Leader"] = leadership.LeaderInstanceId;
-            }
+            context.Response.Headers["X-EdgeGateway-AI-Execution-Mode"] = AiExecutionSafetyPolicy.ExecutionMode;
 
             await JsonSerializer.SerializeAsync(
                 context.Response.Body,
                 new ErrorResponse
                 {
-                    Error = leadership.IsReady
-                        ? "This gateway instance is passive; send the request to the active instance."
-                        : "Gateway leadership election is not ready; retry after an active instance is elected.",
+                    Error = "AI endpoints are advisory-only. Operational execution requires an authenticated human operator using the standard Select-Before-Operate control flow.",
                 },
                 EdgeJsonContext.Default.ErrorResponse,
                 context.RequestAborted);
             return;
+        }
+
+        if (IsMutatingApiRequest(context.Request)
+            && !context.Request.Path.Equals("/api/auth/login", StringComparison.OrdinalIgnoreCase)
+            && leadership.IsEnabled)
+        {
+            var fence = await HaLeaseFence.ValidateAsync(
+                leadership,
+                options.Value,
+                context.RequestAborted);
+
+            if (!fence.IsValid)
+            {
+                context.Response.StatusCode = StatusCodes.Status409Conflict;
+                context.Response.ContentType = "application/json; charset=utf-8";
+                context.Response.Headers["X-EdgeGateway-Role"] = "Fenced";
+                context.Response.Headers["X-EdgeGateway-Epoch"] = fence.Epoch.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!string.IsNullOrWhiteSpace(fence.LeaderInstanceId))
+                {
+                    context.Response.Headers["X-EdgeGateway-Leader"] = fence.LeaderInstanceId;
+                }
+
+                await JsonSerializer.SerializeAsync(
+                    context.Response.Body,
+                    new ErrorResponse
+                    {
+                        Error = $"HA write fence rejected this operation ({fence.Reason}). Retry through the current active instance.",
+                    },
+                    EdgeJsonContext.Default.ErrorResponse,
+                    context.RequestAborted);
+                return;
+            }
         }
 
         await _next(context);

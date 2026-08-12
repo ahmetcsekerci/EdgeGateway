@@ -1,241 +1,255 @@
+using System.Buffers.Binary;
 using System.Text;
-using System.Text.Json;
 
 namespace EdgeGateway.Host.Adapters;
 
 /// <summary>
-/// Lightweight Sparkplug B payload encoder/decoder for IIoT telemetry.
-/// Sparkplug B defines NBIRTH, NDATA, DBIRTH, DDATA message types for
-/// MQTT-based industrial data exchange (Eclipse Tahu specification).
-/// 
-/// Uses Google Protocol Buffers wire format (simplified) for compact payloads.
+/// Sparkplug B v3 payload codec using the official Eclipse Tahu protobuf wire layout.
+/// The implementation deliberately supports the scalar metric subset used by the gateway
+/// (Double plus metric definitions) without introducing reflection-based protobuf runtime code.
 /// </summary>
 public static class SparkplugBEncoder
 {
-    // Sparkplug B namespace constants
     public const string Namespace = "spBv1.0";
 
-    // Message type identifiers per Sparkplug B spec
     public enum MessageType : byte
     {
-        NBIRTH = 0,   // Node Birth — node comes online
-        NDEATH = 1,   // Node Death — node goes offline
-        NDATA = 2,    // Node Data — periodic telemetry from node
-        NCMD = 3,     // Node Command
-        DBIRTH = 4,   // Device Birth — device comes online
-        DDEATH = 5,   // Device Death — device goes offline
-        DDATA = 6,    // Device Data — periodic telemetry from device
-        DCMD = 7,     // Device Command
-        STATE = 8     // State message
+        NBIRTH = 0, NDEATH = 1, NDATA = 2, NCMD = 3,
+        DBIRTH = 4, DDEATH = 5, DDATA = 6, DCMD = 7, STATE = 8
     }
 
-    // ---- Topic structure helpers ----
+    // Sparkplug specification DataType enumeration.
+    private const uint DoubleDataType = 10;
 
-    /// <summary>
-    /// Builds Sparkplug B MQTT topic: namespace/group_id/message_type/edge_node_id[/device_id]
-    /// </summary>
-    public static string BuildTopic(
-        string groupId,
-        MessageType messageType,
-        string edgeNodeId,
-        string? deviceId = null)
+    public static string BuildTopic(string groupId, MessageType messageType, string edgeNodeId, string? deviceId = null)
     {
-        var typeStr = messageType switch
-        {
-            MessageType.NBIRTH => "NBIRTH",
-            MessageType.NDEATH => "NDEATH",
-            MessageType.NDATA => "NDATA",
-            MessageType.NCMD => "NCMD",
-            MessageType.DBIRTH => "DBIRTH",
-            MessageType.DDEATH => "DDEATH",
-            MessageType.DDATA => "DDATA",
-            MessageType.DCMD => "DCMD",
-            MessageType.STATE => "STATE",
-            _ => "NDATA"
-        };
-
-        var topic = $"{Namespace}/{groupId}/{typeStr}/{edgeNodeId}";
-        if (!string.IsNullOrEmpty(deviceId))
-        {
-            topic += $"/{deviceId}";
-        }
-        return topic;
+        ArgumentException.ThrowIfNullOrWhiteSpace(groupId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(edgeNodeId);
+        var topic = $"{Namespace}/{groupId}/{messageType}/{edgeNodeId}";
+        return string.IsNullOrWhiteSpace(deviceId) ? topic : $"{topic}/{deviceId}";
     }
 
-    // ---- Encoding (Payload creation) ----
-
-    /// <summary>
-    /// Encodes a Sparkplug B metric value into the payload format.
-    /// Simple key=value JSON for lightweight transmission.
-    /// </summary>
-    public static byte[] EncodeMetricValue(string metricName, double value, DateTimeOffset timestamp)
-    {
-        var metric = new
+    public static byte[] EncodeMetricValue(string metricName, double value, DateTimeOffset timestamp) =>
+        EncodePayload(timestamp, 0, [new MetricValue
         {
-            name = metricName,
-            value = value,
-            timestamp = timestamp.ToUnixTimeMilliseconds(),
-            dataType = "Double"
-        };
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(metric));
-    }
+            MetricName = metricName,
+            Value = value,
+            Timestamp = timestamp,
+            DataType = "Double"
+        }]);
 
-    /// <summary>
-    /// Encodes an NDATA/DDATA payload containing multiple metric values.
-    /// Payload format: JSON array of {name, value, timestamp, dataType} objects.
-    /// </summary>
-    public static byte[] EncodeDataPayload(
-        string edgeNodeId,
-        string? deviceId,
-        long sequenceNumber,
+    public static byte[] EncodeDataPayload(string edgeNodeId, string? deviceId, long sequenceNumber,
         IReadOnlyList<MetricValue> metrics)
     {
-        var payload = new
-        {
-            edgeNodeId = edgeNodeId,
-            deviceId = deviceId,
-            sequence = sequenceNumber,
-            timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            metrics = metrics.Select(m => new
-            {
-                name = m.MetricName,
-                value = m.Value,
-                timestamp = m.Timestamp.ToUnixTimeMilliseconds(),
-                dataType = m.DataType
-            }).ToArray()
-        };
-
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload));
+        _ = edgeNodeId;
+        _ = deviceId;
+        return EncodePayload(DateTimeOffset.UtcNow, sequenceNumber, metrics);
     }
 
-    /// <summary>
-    /// Encodes a NBIRTH/DBIRTH (birth certificate) payload.
-    /// Contains node/device metadata and metric definitions.
-    /// </summary>
-    public static byte[] EncodeBirthPayload(
-        string edgeNodeId,
-        string? deviceId,
-        long sequenceNumber,
+    public static byte[] EncodeBirthPayload(string edgeNodeId, string? deviceId, long sequenceNumber,
         IReadOnlyList<MetricDefinition> metricDefinitions)
     {
-        var payload = new
+        _ = edgeNodeId;
+        _ = deviceId;
+        using var payload = new MemoryStream();
+        WriteVarintField(payload, 1, (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        foreach (var definition in metricDefinitions)
         {
-            edgeNodeId = edgeNodeId,
-            deviceId = deviceId,
-            sequence = sequenceNumber,
-            timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            bdSeq = sequenceNumber,
-            metrics = metricDefinitions.Select(m => new
-            {
-                name = m.MetricName,
-                dataType = m.DataType,
-                minValue = m.MinValue,
-                maxValue = m.MaxValue,
-                unit = m.Unit,
-                description = m.Description
-            }).ToArray()
-        };
-
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload));
+            using var metric = new MemoryStream();
+            WriteStringField(metric, 1, definition.MetricName);
+            WriteVarintField(metric, 4, MapDataType(definition.DataType));
+            WriteBytesField(payload, 2, metric.ToArray());
+        }
+        WriteVarintField(payload, 3, unchecked((ulong)sequenceNumber));
+        return payload.ToArray();
     }
 
-    // ---- Decoding (Payload parsing) ----
-
-    /// <summary>
-    /// Decodes a Sparkplug B payload and extracts metric values.
-    /// Supports both JSON (modern) and simplified key=value text formats.
-    /// </summary>
     public static IReadOnlyList<MetricValue> DecodePayload(byte[] payload)
     {
-        var text = Encoding.UTF8.GetString(payload);
-        var results = new List<MetricValue>();
-
-        // Try JSON array or object format first
-        try
+        ArgumentNullException.ThrowIfNull(payload);
+        var result = new List<MetricValue>();
+        var offset = 0;
+        while (offset < payload.Length)
         {
-            using var doc = JsonDocument.Parse(text);
-            var root = doc.RootElement;
-
-            // Check if it's a wrapped payload with "metrics" array
-            if (root.TryGetProperty("metrics", out var metricsArray) &&
-                metricsArray.ValueKind == JsonValueKind.Array)
+            var key = ReadVarint(payload, ref offset);
+            var field = (int)(key >> 3);
+            var wire = (int)(key & 7);
+            if (field == 2 && wire == 2)
             {
-                foreach (var metric in metricsArray.EnumerateArray())
-                {
-                    results.Add(ParseMetricElement(metric));
-                }
-                return results;
+                var metricBytes = ReadLengthDelimited(payload, ref offset);
+                var metric = DecodeMetric(metricBytes);
+                if (metric is not null) result.Add(metric);
             }
-
-            // Plain JSON object with single metric
-            if (root.ValueKind == JsonValueKind.Object)
+            else
             {
-                results.Add(ParseMetricElement(root));
-                return results;
+                SkipField(payload, ref offset, wire);
             }
         }
-        catch (JsonException)
-        {
-            // Fall through to simple text parsing
-        }
-
-        // Simple key=value format (e.g., "temperature=25.5")
-        return ParseSimpleKeyValue(text);
+        return result;
     }
 
-    // ---- Helper parsing methods ----
-
-    private static MetricValue ParseMetricElement(JsonElement element)
+    private static byte[] EncodePayload(DateTimeOffset timestamp, long sequenceNumber, IReadOnlyList<MetricValue> metrics)
     {
-        var name = element.TryGetProperty("name", out var n) ? n.GetString() ?? "unknown" : "unknown";
-        var value = element.TryGetProperty("value", out var v) ? v.GetDouble() : 0.0;
-        var timestampMs = element.TryGetProperty("timestamp", out var ts) ? ts.GetInt64() : 0;
-        var dataType = element.TryGetProperty("dataType", out var dt) ? dt.GetString() ?? "Double" : "Double";
+        using var payload = new MemoryStream();
+        WriteVarintField(payload, 1, (ulong)timestamp.ToUnixTimeMilliseconds());
+        foreach (var value in metrics)
+        {
+            using var metric = new MemoryStream();
+            WriteStringField(metric, 1, value.MetricName);
+            WriteVarintField(metric, 3, (ulong)value.Timestamp.ToUnixTimeMilliseconds());
+            WriteVarintField(metric, 4, MapDataType(value.DataType));
+            WriteDoubleField(metric, 13, value.Value);
+            WriteBytesField(payload, 2, metric.ToArray());
+        }
+        WriteVarintField(payload, 3, unchecked((ulong)sequenceNumber));
+        return payload.ToArray();
+    }
 
+    private static MetricValue? DecodeMetric(ReadOnlySpan<byte> metric)
+    {
+        var offset = 0;
+        string? name = null;
+        double value = 0;
+        long timestampMs = 0;
+        uint dataType = DoubleDataType;
+        var hasValue = false;
+
+        while (offset < metric.Length)
+        {
+            var key = ReadVarint(metric, ref offset);
+            var field = (int)(key >> 3);
+            var wire = (int)(key & 7);
+            switch (field)
+            {
+                case 1 when wire == 2:
+                    name = Encoding.UTF8.GetString(ReadLengthDelimited(metric, ref offset));
+                    break;
+                case 3 when wire == 0:
+                    timestampMs = checked((long)ReadVarint(metric, ref offset));
+                    break;
+                case 4 when wire == 0:
+                    dataType = checked((uint)ReadVarint(metric, ref offset));
+                    break;
+                case 13 when wire == 1:
+                    EnsureAvailable(metric, offset, 8);
+                    var bits = BinaryPrimitives.ReadInt64LittleEndian(metric.Slice(offset, 8));
+                    value = BitConverter.Int64BitsToDouble(bits);
+                    offset += 8;
+                    hasValue = true;
+                    break;
+                default:
+                    SkipField(metric, ref offset, wire);
+                    break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(name) || !hasValue) return null;
         return new MetricValue
         {
             MetricName = name,
             Value = value,
-            Timestamp = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs),
-            DataType = dataType
+            Timestamp = timestampMs > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(timestampMs) : DateTimeOffset.UtcNow,
+            DataType = MapDataType(dataType)
         };
     }
 
-    private static IReadOnlyList<MetricValue> ParseSimpleKeyValue(string text)
+    private static uint MapDataType(string? dataType) => dataType?.Trim().ToLowerInvariant() switch
     {
-        var results = new List<MetricValue>();
-        var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        "float" => 9,
+        "boolean" or "bool" => 11,
+        "string" => 12,
+        "datetime" => 13,
+        _ => DoubleDataType
+    };
 
-        foreach (var line in lines)
+    private static string MapDataType(uint dataType) => dataType switch
+    {
+        9 => "Float",
+        11 => "Boolean",
+        12 => "String",
+        13 => "DateTime",
+        _ => "Double"
+    };
+
+    private static void WriteKey(Stream stream, int field, int wire) => WriteVarint(stream, (ulong)((field << 3) | wire));
+
+    private static void WriteVarintField(Stream stream, int field, ulong value)
+    {
+        WriteKey(stream, field, 0);
+        WriteVarint(stream, value);
+    }
+
+    private static void WriteStringField(Stream stream, int field, string value) =>
+        WriteBytesField(stream, field, Encoding.UTF8.GetBytes(value ?? string.Empty));
+
+    private static void WriteBytesField(Stream stream, int field, byte[] value)
+    {
+        WriteKey(stream, field, 2);
+        WriteVarint(stream, (ulong)value.Length);
+        stream.Write(value);
+    }
+
+    private static void WriteDoubleField(Stream stream, int field, double value)
+    {
+        WriteKey(stream, field, 1);
+        Span<byte> bytes = stackalloc byte[8];
+        BinaryPrimitives.WriteInt64LittleEndian(bytes, BitConverter.DoubleToInt64Bits(value));
+        stream.Write(bytes);
+    }
+
+    private static void WriteVarint(Stream stream, ulong value)
+    {
+        while (value >= 0x80)
         {
-            var eq = line.IndexOf('=');
-            if (eq <= 0) continue;
-
-            var name = line[..eq].Trim();
-            var valueStr = line[(eq + 1)..].Trim();
-
-            if (double.TryParse(valueStr,
-                    System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    out var value))
-            {
-                results.Add(new MetricValue
-                {
-                    MetricName = name,
-                    Value = value,
-                    Timestamp = DateTimeOffset.UtcNow,
-                    DataType = "Double"
-                });
-            }
+            stream.WriteByte((byte)(value | 0x80));
+            value >>= 7;
         }
+        stream.WriteByte((byte)value);
+    }
 
-        return results;
+    private static ulong ReadVarint(ReadOnlySpan<byte> input, ref int offset)
+    {
+        ulong value = 0;
+        for (var shift = 0; shift < 64; shift += 7)
+        {
+            EnsureAvailable(input, offset, 1);
+            var b = input[offset++];
+            value |= (ulong)(b & 0x7f) << shift;
+            if ((b & 0x80) == 0) return value;
+        }
+        throw new FormatException("Malformed protobuf varint.");
+    }
+
+    private static ReadOnlySpan<byte> ReadLengthDelimited(ReadOnlySpan<byte> input, ref int offset)
+    {
+        var length = checked((int)ReadVarint(input, ref offset));
+        EnsureAvailable(input, offset, length);
+        var slice = input.Slice(offset, length);
+        offset += length;
+        return slice;
+    }
+
+    private static void SkipField(ReadOnlySpan<byte> input, ref int offset, int wire)
+    {
+        switch (wire)
+        {
+            case 0: _ = ReadVarint(input, ref offset); break;
+            case 1: EnsureAvailable(input, offset, 8); offset += 8; break;
+            case 2:
+                var length = checked((int)ReadVarint(input, ref offset));
+                EnsureAvailable(input, offset, length); offset += length; break;
+            case 5: EnsureAvailable(input, offset, 4); offset += 4; break;
+            default: throw new FormatException($"Unsupported protobuf wire type {wire}.");
+        }
+    }
+
+    private static void EnsureAvailable(ReadOnlySpan<byte> input, int offset, int count)
+    {
+        if (offset < 0 || count < 0 || offset + count > input.Length)
+            throw new FormatException("Truncated Sparkplug protobuf payload.");
     }
 }
 
-// ---- Supporting DTOs ----
-
-/// <summary>A single Sparkplug B metric point.</summary>
 public sealed class MetricValue
 {
     public string MetricName { get; set; } = string.Empty;
@@ -244,7 +258,6 @@ public sealed class MetricValue
     public string DataType { get; set; } = "Double";
 }
 
-/// <summary>Definition of a metric for birth certificates (NBIRTH/DBIRTH).</summary>
 public sealed class MetricDefinition
 {
     public string MetricName { get; set; } = string.Empty;
