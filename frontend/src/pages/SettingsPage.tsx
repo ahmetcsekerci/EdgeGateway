@@ -25,6 +25,7 @@ import SmtpSettingsCard from "@/components/SmtpSettingsCard";
 import ApprovalSettingsCard from "@/components/ApprovalSettingsCard";
 import UserManagement from "./UserManagement";
 import { useAuth } from "@/auth/AuthContext";
+import { Link } from "react-router-dom";
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B";
@@ -162,7 +163,10 @@ export default function SettingsPage() {
         )}
       </div>
 
-      {tab === "users" && hasRole("admin") && <UserManagement />}
+      {tab === "users" && hasRole("admin") && <div className="space-y-4">
+        <div className="flex justify-end"><Link to="/app/system/users/org-chart" className="text-sm text-industrial-400 hover:text-industrial-300">View user organization hierarchy</Link></div>
+        <UserManagement />
+      </div>}
 
       {tab === "general" && (
         <>
