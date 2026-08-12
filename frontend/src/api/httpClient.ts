@@ -3,14 +3,16 @@ const TOKEN_KEY = "edgegateway_token";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 export class ApiError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly path: string,
-    message: string,
-    public readonly details?: unknown,
-  ) {
+  readonly status: number;
+  readonly path: string;
+  readonly details?: unknown;
+
+  constructor(status: number, path: string, message: string, details?: unknown) {
     super(message);
     this.name = "ApiError";
+    this.status = status;
+    this.path = path;
+    this.details = details;
   }
 }
 
