@@ -429,6 +429,28 @@ public sealed class SqliteMigrator
         ("users", "manager_id", "INTEGER NULL"),
         ("users", "receive_alarm_emails", "INTEGER NOT NULL DEFAULT 1"),
         ("work_orders", "asset_id", "TEXT NULL"),
+
+        // --- C8: canonical alarm metadata and deterministic legacy provenance ---
+        ("alarm_rules", "description", "TEXT NOT NULL DEFAULT ''"),
+        ("alarm_rules", "asset_id", "TEXT NULL"),
+        ("alarm_rules", "semantic_role", "TEXT NULL"),
+        ("alarm_rules", "priority", "INTEGER NOT NULL DEFAULT 500"),
+        ("alarm_rules", "delay_on_seconds", "INTEGER NOT NULL DEFAULT 0"),
+        ("alarm_rules", "delay_off_seconds", "INTEGER NOT NULL DEFAULT 0"),
+        ("alarm_rules", "message", "TEXT NOT NULL DEFAULT ''"),
+        ("alarm_rules", "ack_required", "INTEGER NOT NULL DEFAULT 1"),
+        ("alarm_rules", "latched", "INTEGER NOT NULL DEFAULT 0"),
+        ("alarm_rules", "configuration_version", "INTEGER NOT NULL DEFAULT 1"),
+        ("alarm_rules", "archived_at", "TEXT NULL"),
+        ("alarm_rules", "legacy_source", "TEXT NULL"),
+        ("alarm_rules", "legacy_source_id", "TEXT NULL"),
+        ("alarm_events", "asset_id_snapshot", "TEXT NULL"),
+        ("alarm_events", "semantic_role_snapshot", "TEXT NULL"),
+        ("alarm_events", "message_snapshot", "TEXT NOT NULL DEFAULT ''"),
+        ("alarm_events", "unit_snapshot", "TEXT NOT NULL DEFAULT ''"),
+        ("alarm_events", "quality_snapshot", "INTEGER NULL"),
+        ("alarm_events", "legacy_source", "TEXT NULL"),
+        ("alarm_events", "legacy_source_id", "TEXT NULL"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>
@@ -450,8 +472,45 @@ public sealed class SqliteMigrator
         using var c6 = connection.CreateCommand();
         c6.CommandText = C6Schema;
         await c6.ExecuteNonQueryAsync(cancellationToken);
+        using var c8 = connection.CreateCommand();
+        c8.CommandText = C8Schema;
+        await c8.ExecuteNonQueryAsync(cancellationToken);
     }
 
+
+    private const string C8Schema = """
+        CREATE UNIQUE INDEX IF NOT EXISTS IX_alarm_rules_legacy_source ON alarm_rules(legacy_source,legacy_source_id) WHERE legacy_source IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS IX_alarm_events_legacy_source ON alarm_events(legacy_source,legacy_source_id) WHERE legacy_source IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS IX_alarm_events_tag_time ON alarm_events(tag_id,triggered_at DESC);
+        CREATE INDEX IF NOT EXISTS IX_alarm_rules_asset_role ON alarm_rules(asset_id,semantic_role,is_enabled);
+
+        -- AlarmRules/AlarmInstances were the original alarm engine. C8 imports them
+        -- into alarm_rules/alarm_events, which are now the only runtime truth.
+        INSERT OR IGNORE INTO alarm_rules
+          (id,tag_id,name,severity,alarm_type,threshold_value,deadband,is_enabled,created_at,updated_at,
+           description,delay_on_seconds,message,legacy_source,legacy_source_id)
+        SELECT 'legacy-alarmrule-'||Id,TagId,Name,
+          CASE WHEN Severity<=0 THEN 'Info' WHEN Severity>=2 THEN 'Critical' ELSE 'Warning' END,
+          CASE Operator WHEN 'LessThan' THEN 'Low' WHEN 'LessThanOrEqual' THEN 'Low' WHEN 'Equals' THEN 'DigitalMatch' ELSE 'High' END,
+          Threshold,abs(Hysteresis),Enabled,CreatedAt,UpdatedAt,Description,max(0,DelaySeconds),
+          CASE WHEN trim(Description)<>'' THEN Description ELSE Name END,'AlarmRule',CAST(Id AS TEXT)
+        FROM AlarmRules;
+
+        INSERT OR IGNORE INTO alarm_events
+          (rule_id,tag_id,rule_name,severity,alarm_type,state,value_at_trigger,threshold_value,triggered_at,
+           cleared_at,acknowledged_at,acknowledged_by,last_occurrence_time,occurrence_count,message_snapshot,
+           legacy_source,legacy_source_id)
+        SELECT 'legacy-alarmrule-'||i.RuleId,i.TagId,i.RuleName,
+          CASE WHEN i.Severity<=0 THEN 'Info' WHEN i.Severity>=2 THEN 'Critical' ELSE 'Warning' END,
+          COALESCE((SELECT alarm_type FROM alarm_rules r WHERE r.id='legacy-alarmrule-'||i.RuleId),'High'),
+          CASE WHEN i.ClearedAt IS NOT NULL AND i.AcknowledgedAt IS NOT NULL THEN 'ClearedAck'
+               WHEN i.ClearedAt IS NOT NULL THEN 'ClearedUnack'
+               WHEN i.AcknowledgedAt IS NOT NULL OR i.State='Acknowledged' THEN 'ActiveAck'
+               ELSE 'ActiveUnack' END,
+          i.TriggerValue,i.ThresholdValue,i.OccurredAt,i.ClearedAt,i.AcknowledgedAt,i.AcknowledgedBy,
+          COALESCE(i.ClearedAt,i.OccurredAt),1,i.RuleName,'AlarmInstance',CAST(i.Id AS TEXT)
+        FROM AlarmInstances i;
+        """;
     private const string C6Schema = """
         CREATE TABLE IF NOT EXISTS scada_screens(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',type TEXT NOT NULL,canvas_width INTEGER NOT NULL DEFAULT 1920,canvas_height INTEGER NOT NULL DEFAULT 1080,lifecycle TEXT NOT NULL DEFAULT 'Draft',draft_revision INTEGER NOT NULL DEFAULT 1,published_revision INTEGER NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,published_at TEXT NULL,published_by TEXT NULL,metadata_json TEXT NOT NULL DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS scada_screen_revisions(screen_id TEXT NOT NULL,revision INTEGER NOT NULL,lifecycle TEXT NOT NULL,document_json TEXT NOT NULL,fingerprint TEXT NOT NULL,changed_by TEXT NOT NULL,change_summary TEXT NOT NULL,changed_at TEXT NOT NULL,previous_published_revision INTEGER NULL,PRIMARY KEY(screen_id,revision),FOREIGN KEY(screen_id) REFERENCES scada_screens(id));

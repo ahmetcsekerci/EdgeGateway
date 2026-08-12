@@ -149,8 +149,8 @@ internal sealed class HistorianModule() : EdgeModuleBase(EdgeGatewayModules.Hist
 
 internal sealed class AlarmModule() : EdgeModuleBase(EdgeGatewayModules.Alarms, "Alarm evaluation and notification", ModulePlane.Data, [EdgeGatewayModules.Historian], ["Alarm", "Notifications"])
 {
-    public override IReadOnlyList<Type> HostedServices => [typeof(AlarmEvaluatorBootstrap),typeof(AlarmEscalationService)];
-    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IAlarmEngine,AlarmEngine>();s.AddSingleton<IScadaAlarmRepository,SqliteScadaAlarmRepository>();s.AddSingleton<ISmtpSettingsRepository,SqliteSmtpSettingsRepository>();s.AddSingleton<SmtpNotificationService>();s.AddSingleton<AlarmEvaluatorService>();s.AddHostedService<AlarmEvaluatorBootstrap>();s.AddHostedService<AlarmEscalationService>();s.AddSingleton<INotificationRepository,SqliteNotificationRepository>();}
+    public override IReadOnlyList<Type> HostedServices => [typeof(AlarmEvaluatorBootstrap)];
+    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaAlarmRepository,SqliteScadaAlarmRepository>();s.AddSingleton<ISmtpSettingsRepository,SqliteSmtpSettingsRepository>();s.AddSingleton<SmtpNotificationService>();s.AddSingleton<AlarmEvaluatorService>();s.AddHostedService<AlarmEvaluatorBootstrap>();s.AddSingleton<INotificationRepository,SqliteNotificationRepository>();}
     public override void MapEndpoints(WebApplication app)=>app.MapNotificationApi();
 }
 

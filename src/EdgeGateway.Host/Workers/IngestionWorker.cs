@@ -42,7 +42,6 @@ public sealed class IngestionWorker : BackgroundService
     private Dictionary<string, double> _tagDeadbands = new(StringComparer.Ordinal);
     private DateTime _lastTagRefresh = DateTime.MinValue;
     private static readonly TimeSpan TagRefreshInterval = TimeSpan.FromSeconds(30);
-    private readonly IAlarmEngine _alarmEngine;
     private readonly AlarmEvaluatorService _scadaAlarms;
     private readonly CalculatedTagEvaluator _calculated;
     private readonly TelemetryBroadcaster _broadcaster;
@@ -119,7 +118,6 @@ public sealed class IngestionWorker : BackgroundService
         ITagFilter tagFilter,
         ITagRepository tags,
         ISqliteBatchWriter batchWriter,
-        IAlarmEngine alarmEngine,
         AlarmEvaluatorService scadaAlarms,
         CalculatedTagEvaluator calculated,
         TelemetryBroadcaster broadcaster,
@@ -130,7 +128,6 @@ public sealed class IngestionWorker : BackgroundService
         _tagFilter = tagFilter;
         _tags = tags;
         _batchWriter = batchWriter;
-        _alarmEngine = alarmEngine;
         _scadaAlarms = scadaAlarms;
         _calculated = calculated;
         _broadcaster = broadcaster;
@@ -300,7 +297,6 @@ public sealed class IngestionWorker : BackgroundService
 
         _broadcaster.Enqueue(tagValue);
         await _scadaAlarms.EvaluateAsync(tagValue, ct);
-        await _alarmEngine.EvaluateAsync(tagValue, ct);
 
         return true;
     }

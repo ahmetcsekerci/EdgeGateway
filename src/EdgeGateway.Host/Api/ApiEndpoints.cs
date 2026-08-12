@@ -63,18 +63,6 @@ public static class ApiEndpoints
         config.MapPut("/deadband", UpdateDeadband);
         config.MapPut("/retention", UpdateRetention);
 
-        var alarms = app.MapGroup("/api/alarms");
-        alarms.MapGet("/rules", GetAllAlarmRules);
-        alarms.MapGet("/rules/{id:long}", GetAlarmRuleById);
-        alarms.MapPost("/rules", AddAlarmRule);
-        alarms.MapPut("/rules/{id:long}", UpdateAlarmRule);
-        alarms.MapDelete("/rules/{id:long}", DeleteAlarmRule);
-        alarms.MapGet("/active", GetActiveAlarms);
-        alarms.MapGet("/history", GetAlarmHistory);
-        alarms.MapGet("/summary", GetAlarmSummaryEndpoint);
-        alarms.MapPost("/acknowledge", AcknowledgeAlarms);
-        alarms.MapGet("/{id:long}", GetAlarmById);
-        alarms.MapPost("/{id:long}/acknowledge", AcknowledgeAlarm);
 
         // KPI endpoints for executive dashboard (public, no auth required)
         var kpi = app.MapGroup("/api/kpi");
@@ -714,9 +702,9 @@ public static class ApiEndpoints
         return ok ? Results.NoContent() : Results.NotFound();
     }
 
-    private static async Task<IResult> GetActiveAlarms(IAlarmEngine engine, CancellationToken ct)
+    private static async Task<IResult> GetActiveAlarms(IScadaAlarmRepository repository, CancellationToken ct)
     {
-        var alarms = await engine.GetActiveAlarmsAsync(ct);
+        var alarms = await repository.GetActiveEventsAsync(ct);
         return Results.Ok(alarms.ToList());
     }
 
@@ -1045,12 +1033,12 @@ public static class ApiEndpoints
 
     private static async Task<IResult> GetDashboardSummary(
         IMonitoringService monitoring,
-        IAlarmEngine alarmEngine,
+        IScadaAlarmRepository alarmRepository,
         IngestionWorker worker,
         CancellationToken ct)
     {
         var status = await monitoring.GetGatewayStatusAsync(ct);
-        var alarmSummary = await alarmEngine.GetAlarmSummaryAsync(ct);
+        var alarmSummary = await alarmRepository.GetSummaryAsync(ct);
 
         return Results.Ok(new DashboardSummaryResponse
         {
@@ -1066,9 +1054,9 @@ public static class ApiEndpoints
         });
     }
 
-    private static async Task<IResult> GetAlarmSummaryEndpoint(IAlarmEngine alarmEngine, CancellationToken ct)
+    private static async Task<IResult> GetAlarmSummaryEndpoint(IScadaAlarmRepository alarmRepository, CancellationToken ct)
     {
-        var summary = await alarmEngine.GetAlarmSummaryAsync(ct);
+        var summary = await alarmRepository.GetSummaryAsync(ct);
         return Results.Ok(summary);
     }
 
