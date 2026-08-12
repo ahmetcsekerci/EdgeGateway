@@ -22,7 +22,8 @@ public sealed class SqliteSyncStatusRepository : ISyncStatusRepository
         using var connection = _connectionFactory.CreateConnection();
         var row = await connection.QuerySingleOrDefaultAsync<SyncStatusRowDto>(
             """
-            SELECT TableName, LastAcknowledgedId, LastAcknowledgedTimestamp, LastSyncAttempt, LastSyncSuccess
+            SELECT TableName, LastAcknowledgedId, LastAcknowledgedTimestamp, LastSyncAttempt,
+                   LastSyncSuccess, LastError, RetryState
             FROM SyncStatus WHERE TableName = @TableName;
             """, new { TableName = tableName });
 
@@ -33,6 +34,8 @@ public sealed class SqliteSyncStatusRepository : ISyncStatusRepository
             LastAcknowledgedTimestamp = SqliteTimestampParser.ParseOrDefault(row.LastAcknowledgedTimestamp),
             LastSyncAttempt = SqliteTimestampParser.ParseOrDefault(row.LastSyncAttempt),
             LastSyncSuccess = row.LastSyncSuccess,
+            LastError = row.LastError,
+            RetryState = row.RetryState,
         };
     }
 
@@ -42,13 +45,17 @@ public sealed class SqliteSyncStatusRepository : ISyncStatusRepository
         using var connection = _connectionFactory.CreateConnection();
         await connection.ExecuteAsync(
             """
-            INSERT INTO SyncStatus (TableName, LastAcknowledgedId, LastAcknowledgedTimestamp, LastSyncAttempt, LastSyncSuccess)
-            VALUES (@TableName, @LastAcknowledgedId, @LastAcknowledgedTimestamp, @LastSyncAttempt, @LastSyncSuccess)
+            INSERT INTO SyncStatus (TableName, LastAcknowledgedId, LastAcknowledgedTimestamp, LastSyncAttempt,
+                                    LastSyncSuccess, LastError, RetryState)
+            VALUES (@TableName, @LastAcknowledgedId, @LastAcknowledgedTimestamp, @LastSyncAttempt,
+                    @LastSyncSuccess, @LastError, @RetryState)
             ON CONFLICT(TableName) DO UPDATE SET
                 LastAcknowledgedId = excluded.LastAcknowledgedId,
                 LastAcknowledgedTimestamp = excluded.LastAcknowledgedTimestamp,
                 LastSyncAttempt = excluded.LastSyncAttempt,
-                LastSyncSuccess = excluded.LastSyncSuccess;
+                LastSyncSuccess = excluded.LastSyncSuccess,
+                LastError = excluded.LastError,
+                RetryState = excluded.RetryState;
             """, record);
     }
 
@@ -66,6 +73,14 @@ public sealed class SqliteSyncStatusRepository : ISyncStatusRepository
             {
                 await connection.ExecuteAsync("ALTER TABLE SyncStatus ADD COLUMN LastAcknowledgedId INTEGER NULL;");
             }
+            if (!columns.Contains("LastError"))
+            {
+                await connection.ExecuteAsync("ALTER TABLE SyncStatus ADD COLUMN LastError TEXT NULL;");
+            }
+            if (!columns.Contains("RetryState"))
+            {
+                await connection.ExecuteAsync("ALTER TABLE SyncStatus ADD COLUMN RetryState TEXT NOT NULL DEFAULT 'Waiting';");
+            }
             _schemaReady = true;
         }
         finally
@@ -81,5 +96,7 @@ public sealed class SqliteSyncStatusRepository : ISyncStatusRepository
         public string? LastAcknowledgedTimestamp { get; set; }
         public string? LastSyncAttempt { get; set; }
         public bool LastSyncSuccess { get; set; }
+        public string? LastError { get; set; }
+        public string RetryState { get; set; } = "Waiting";
     }
 }

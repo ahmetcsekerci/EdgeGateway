@@ -2,47 +2,49 @@
 
 Updated: 2026-08-12
 
-## Completed phases
+## C0 — Master Recovery & Convergence Audit
 
-None. C0 code and audit work is prepared, but this environment lacks both the .NET SDK and Docker, so the hard green gate cannot be truthfully declared complete.
+**LOCAL COMPLETE — AWAITING PR CI**
 
-## Current phase
+- Local C0 commit: this commit (`C0: establish trustworthy product convergence baseline`); the exact SHA is recorded in the PR handoff because a commit cannot contain its own hash.
+- .NET SDK: 8.0.410.
+- Restore: passed.
+- Release build: passed with 0 errors (existing warnings remain).
+- Backend tests: 244 passed, 0 failed, 0 skipped.
+- Frontend dependency install: passed.
+- Frontend lint: passed with no errors; pre-existing Fast Refresh and hook-analysis warnings remain.
+- Frontend production build: passed.
+- Migration coverage: empty database to latest schema and legacy `SyncStatus` upgrade passed; durable cursor, last error, and retry state are covered.
+- Architecture/security coverage: ModuleCatalog/boundary, JWT/RBAC, control safety, OT-security, and secret-redaction tests passed as part of the complete suite.
+- Docker Compose configuration and both required smoke jobs remain enabled in `.github/workflows/ci.yml`.
 
-**C0 — Master Recovery & Convergence Audit**
+External PR gates awaiting execution:
 
-Completed within C0:
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
 
-- created the convergence branch;
-- repaired P16–P24 xUnit convention through one test-project global import;
-- audited and classified required capabilities and P16–P24 foundations;
-- recorded convergence architecture decisions;
-- changed synchronization composition to explicit, validated configuration;
-- disabled the worker entirely when synchronization is disabled;
-- exposed synchronization health at `GET /api/monitoring/sync`;
-- removed the misleading runtime `UseJwtAuth()` call.
+## C1
 
-## Last green commit
+**NOT STARTED**
 
-Unknown. Baseline commit `149d322` is the current master-equivalent checkout, but its backend CI was reported red and cannot be independently validated locally in this container.
+No C1 implementation was included in this phase.
 
-## Remaining C0 gate work
+## C0 audit outputs
 
-1. Run restore, Release build and the complete backend suite in a .NET 8 SDK environment.
-2. Fix any compile/test failures without suppressing tests.
-3. Run both Docker industrial smoke suites.
-4. Push and verify all four GitHub Actions jobs; do not begin C1 until green.
-5. Continue README claim-by-claim corrections based on observed test/runtime evidence.
+- `PRODUCT_CAPABILITY_MATRIX.md` records actual product integration depth and P16–P24 foundation status.
+- `PRODUCT_CONVERGENCE_ADR.md` records the accepted convergence boundaries.
+- The README now distinguishes runtime workflows from incident, reliability, fleet, Operations Advisor, backup-validation, restore, and higher-level HA foundations.
+- Store-and-forward is fail-closed, uses durable row IDs and explicit upstream ACKs, and persists restart-safe operational health without exposing target credentials.
 
-## Remaining roadmap
+## Known non-blocking convergence debt
 
-C1 through C23 remain in the order defined by the product-convergence roadmap. No later phase has been started.
-
-## Known blockers
-
-- `dotnet` is not installed in the execution container.
-- `docker`/`docker compose` are not installed in the execution container.
-- No Git remote is configured, so pushing, querying GitHub Actions, branch protection and remote PR creation are unavailable from Git.
-
-## Architecture decisions
-
-See `PRODUCT_CONVERGENCE_ADR.md`: canonical asset hierarchy, one alarm truth, modular monolith, local-first operation, advisory-only AI, evidence-led SQLite limits, staged HA support, fail-closed synchronization and native ASP.NET Core authorization.
+- `AlarmRule`/`AlarmInstance` and `ScadaAlarmRule`/`ScadaAlarmEvent` remain duplicated pending planned convergence.
+- `AssetId` references have no canonical persistent industrial Asset model.
+- Several Core foundations are intentionally not registered as runtime product features.
+- Workspace/navigation concepts are not yet a coherent persistent operator workspace workflow.
+- `BackupValidator` is not yet integrated into `BackupEndpoints`; staged restore remains absent.
+- `OperationsAdvisor` overlaps existing AI services but is foundation-only.
+- Fleet heartbeat/configuration contracts have no fleet-management runtime or UI.
+- `Program.cs` remains a large composition root; modular extraction is deferred to C3.

@@ -53,12 +53,16 @@ public sealed class P0CorrectnessTests
                 LastAcknowledgedTimestamp = DateTimeOffset.UtcNow,
                 LastSyncAttempt = DateTimeOffset.UtcNow,
                 LastSyncSuccess = true,
+                LastError = null,
+                RetryState = "Idle",
             });
 
             var stored = await repository.GetAsync("SensorData");
             Assert.NotNull(stored);
             Assert.Equal(42, stored!.LastAcknowledgedId);
             Assert.True(stored.LastSyncSuccess);
+            Assert.Null(stored.LastError);
+            Assert.Equal("Idle", stored.RetryState);
 
             await using var verify = fixture.Factory.CreateConnection();
             await using var pragma = verify.CreateCommand();
@@ -84,6 +88,7 @@ public sealed class P0CorrectnessTests
 
             var target = new RecordingSyncTarget();
             var statusRepository = new SqliteSyncStatusRepository(fixture.Factory);
+            var syncOptions = Options.Create(new SyncOptions { Enabled = true, Target = "https://collector.example/ingest" });
             var worker = new DataSyncWorker(
                 target,
                 statusRepository,
@@ -91,6 +96,7 @@ public sealed class P0CorrectnessTests
                 Substitute.For<IRetentionEngine>(),
                 Substitute.For<IDiskMonitor>(),
                 Substitute.For<IGatewayLeadership>(),
+                syncOptions,
                 NullLogger<DataSyncWorker>.Instance);
 
             await InvokeSyncBatchAsync(worker);
@@ -105,6 +111,44 @@ public sealed class P0CorrectnessTests
             Assert.Equal(2, target.Batches.Count);
             Assert.Equal([3L], target.Batches[1].Select(x => x.Id!.Value).ToArray());
             Assert.Equal(3, (await statusRepository.GetAsync("SensorData"))!.LastAcknowledgedId);
+        }
+        finally
+        {
+            fixture.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task SyncHealth_PersistsRetryState_AndRedactsTargetCredentials()
+    {
+        var fixture = CreateDatabase();
+        try
+        {
+            await new SqliteMigrator(fixture.Factory).MigrateAsync();
+            var repository = new SqliteSyncStatusRepository(fixture.Factory);
+            await repository.UpsertAsync(new SyncStatusRecord
+            {
+                TableName = "SensorData",
+                LastSyncAttempt = DateTimeOffset.UtcNow,
+                LastSyncSuccess = false,
+                LastError = "upstream unavailable",
+                RetryState = "RetryPending",
+            });
+
+            var options = Options.Create(new SyncOptions
+            {
+                Enabled = true,
+                Target = "https://operator:password@collector.example/ingest?token=secret#private",
+            });
+            var restartedHealthService = new SyncHealthService(options, repository, fixture.Factory);
+
+            var snapshot = await restartedHealthService.GetAsync(CancellationToken.None);
+
+            Assert.Equal("https://collector.example/ingest", snapshot.Target);
+            Assert.Equal("upstream unavailable", snapshot.LastError);
+            Assert.Equal("RetryPending", snapshot.RetryState);
+            Assert.DoesNotContain("password", snapshot.Target, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("secret", snapshot.Target, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
