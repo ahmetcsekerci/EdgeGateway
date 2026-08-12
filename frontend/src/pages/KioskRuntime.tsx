@@ -123,6 +123,7 @@ export default function KioskRuntime({ layoutType }: Props) {
   const [paused, setPaused] = useState(false);
 
   const [fullscreen, setFullscreen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [barVisible, setBarVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -291,11 +292,13 @@ export default function KioskRuntime({ layoutType }: Props) {
             ? (i - 1 + activeLayouts.length) % activeLayouts.length
             : 0,
         );
+      } else if (e.key === "Escape" && !document.fullscreenElement) {
+        if (settingsOpen) setSettingsOpen(false); else setFocusMode(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleFullscreen, activeLayouts.length]);
+  }, [toggleFullscreen, activeLayouts.length, settingsOpen]);
 
   // ------------------------------------------- otomatik gizlenen kontrol barı
 
@@ -347,9 +350,13 @@ export default function KioskRuntime({ layoutType }: Props) {
   return (
     <div
       ref={rootRef}
-      className="relative w-full bg-[#0b1220] overflow-hidden"
+      className={`bg-[#0b1220] overflow-hidden ${focusMode && !fullscreen ? "fixed inset-x-3 top-3 z-50 shadow-2xl ring-1 ring-cyan-700" : "relative w-full"}`}
       style={{
-        height: fullscreen ? "100vh" : "calc(100vh - 8rem)",
+        height: fullscreen
+          ? "calc(100vh - var(--edge-alarm-banner-height, 0px))"
+          : focusMode
+            ? "calc(100vh - 1.5rem - var(--edge-alarm-banner-height, 0px))"
+            : "calc(100vh - 8rem - var(--edge-alarm-banner-height, 0px))",
         minHeight: 480,
       }}
       onMouseMove={showBar}
@@ -437,13 +444,16 @@ export default function KioskRuntime({ layoutType }: Props) {
           )}
 
           <IconBtn
-            title="Görüntü ayarları"
+            title="Runtime preferences"
             onClick={() => setSettingsOpen((v) => !v)}
             active={settingsOpen}
           >
             <Settings2 size={14} />
           </IconBtn>
-          <IconBtn title="Tam ekran (F11 / F)" onClick={toggleFullscreen}>
+          <IconBtn title={focusMode ? "Exit Runtime Focus" : "Runtime Focus (hide application chrome)"} onClick={() => setFocusMode(v=>!v)} active={focusMode}>
+            <MonitorPlay size={14}/>
+          </IconBtn>
+          <IconBtn title="Browser fullscreen (F11 / F)" onClick={toggleFullscreen}>
             {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </IconBtn>
         </div>
