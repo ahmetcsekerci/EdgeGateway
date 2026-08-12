@@ -1,30 +1,16 @@
-// =====================================================
-// EdgeGateway — Device Discovery Wizard (3-step)
-//   1) Protocol & IP range input
-//   2) Live scanning animation
-//   3) Results checklist + bulk provisioning
-// =====================================================
-
-import { useMemo, useState } from "react";
-import {
-  X,
-  Search,
-  Loader2,
-  Radar,
-  CheckCircle2,
-  Cpu,
-  Radio,
-  Network,
-} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { X, Search, Loader2, Radar, CheckCircle2, XCircle, Cpu, Radio, Network } from "lucide-react";
 import {
   discoverDevices,
   createAdapter,
+  getAdapterCommissioning,
   ADAPTER_PROTOCOLS,
+  type CommissioningReport,
   type DiscoveredDevice,
 } from "@/api/adapters";
 import { useToast } from "@/toast/ToastContext";
 
-type Step = 1 | 2 | 3;
+type Step = 1 | 2 | 3 | 4;
 
 function defaultPort(proto: string): number {
   const s = proto.toLowerCase();
@@ -35,22 +21,12 @@ function protoKey(p: string): "opcua" | "modbus" | "mqtt" {
   return s.includes("opc") ? "opcua" : s.includes("modbus") ? "modbus" : "mqtt";
 }
 const PROTO_ICON = { opcua: Radio, modbus: Cpu, mqtt: Network };
+const inputCls = "w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 placeholder-gray-600 focus:outline-none focus:border-industrial-600";
+function deviceKey(d: DiscoveredDevice): string { return `${d.ip}:${d.port}:${d.slaveId}`; }
 
-function deviceKey(d: DiscoveredDevice): string {
-  return `${d.ip}:${d.port}:${d.slaveId}`;
-}
-
-export default function DiscoveryWizardModal({
-  onClose,
-  onProvisioned,
-}: {
-  onClose: () => void;
-  onProvisioned: () => void;
-}) {
+export default function DiscoveryWizardModal({ onClose, onProvisioned }: { onClose: () => void; onProvisioned: () => void }) {
   const { addToast } = useToast();
   const [step, setStep] = useState<Step>(1);
-
-  // Step 1 inputs
   const [protocol, setProtocol] = useState("ModbusTcp");
   const [startIp, setStartIp] = useState("172.18.0.1");
   const [endIp, setEndIp] = useState("172.18.0.10");
@@ -58,45 +34,29 @@ export default function DiscoveryWizardModal({
   const [slaveStart, setSlaveStart] = useState(1);
   const [slaveEnd, setSlaveEnd] = useState(3);
   const [timeoutMs, setTimeoutMs] = useState(700);
-
-  // Step 2/3 state
   const [scanned, setScanned] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
   const [devices, setDevices] = useState<DiscoveredDevice[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [prefix, setPrefix] = useState("");
   const [provisioning, setProvisioning] = useState(false);
+  const [createdIds, setCreatedIds] = useState<string[]>([]);
+  const [reports, setReports] = useState<Record<string, CommissioningReport>>({});
 
   const pk = protoKey(protocol);
-
-  const changeProtocol = (p: string) => {
-    setProtocol(p);
-    setPort(defaultPort(p));
-  };
+  const selectedDevices = useMemo(() => devices.filter((d) => selected.has(deviceKey(d))), [devices, selected]);
 
   const runScan = async () => {
     setStep(2);
     setDevices([]);
     setSelected(new Set());
     try {
-      const res = await discoverDevices({
-        protocol,
-        startIp: startIp.trim(),
-        endIp: endIp.trim() || undefined,
-        port,
-        slaveIdStart: slaveStart,
-        slaveIdEnd: slaveEnd,
-        timeoutMs,
-      });
-      if (res.error) {
-        addToast("error", "Scan failed", res.error);
-        setStep(1);
-        return;
-      }
+      const res = await discoverDevices({ protocol, startIp: startIp.trim(), endIp: endIp.trim() || undefined, port, slaveIdStart: slaveStart, slaveIdEnd: slaveEnd, timeoutMs });
+      if (res.error) throw new Error(res.error);
       setScanned(res.scannedHosts);
       setDurationMs(res.durationMs);
       setDevices(res.devices);
-      setSelected(new Set(res.devices.map(deviceKey))); // pre-select all
+      setSelected(new Set(res.devices.map(deviceKey)));
       setStep(3);
     } catch (e) {
       addToast("error", "Scan failed", e instanceof Error ? e.message : "Error");
@@ -104,364 +64,93 @@ export default function DiscoveryWizardModal({
     }
   };
 
-  const toggle = (d: DiscoveredDevice) =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      const k = deviceKey(d);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
-      return next;
-    });
-
-  const selectedDevices = useMemo(
-    () => devices.filter((d) => selected.has(deviceKey(d))),
-    [devices, selected],
-  );
-
   const provision = async () => {
     setProvisioning(true);
-    const slug = prefix.trim().replace(/[^A-Za-z0-9_-]/g, "");
-    let ok = 0;
+    const ids: string[] = [];
     let fail = 0;
+    const slug = prefix.trim().replace(/[^A-Za-z0-9_-]/g, "");
     for (const d of selectedDevices) {
       const base = (slug || protoKey(d.protocol)).replace(/^-+|-+$/g, "");
-      const ipTail = d.ip.replace(/\./g, "_");
-      const id = `${base}-${ipTail}${d.slaveId ? `-u${d.slaveId}` : ""}`.toLowerCase();
+      const id = `${base}-${d.ip.replace(/\./g, "_")}${d.slaveId ? `-u${d.slaveId}` : ""}`.toLowerCase();
       try {
-        await createAdapter({
-          id,
-          name: `${prefix.trim()}${d.serverName || d.ip}`,
-          protocol: d.protocol,
-          host: d.ip,
-          port: d.port,
-          slaveId: d.slaveId || 1,
-          pollingIntervalMs: 1000,
-          enabled: true,
-          securityPolicy: "None",
-          authMode: "Anonymous",
-          topicFilter: pk === "mqtt" ? "#" : "",
-        });
-        ok++;
-      } catch {
-        fail++;
-      }
+        const created = await createAdapter({ id, name: `${prefix.trim()}${d.serverName || d.ip}`, protocol: d.protocol, host: d.ip, port: d.port, slaveId: d.slaveId || 1, pollingIntervalMs: 1000, enabled: true, securityPolicy: "None", authMode: "Anonymous", topicFilter: pk === "mqtt" ? "#" : "" });
+        ids.push(created.id);
+      } catch { fail++; }
     }
     setProvisioning(false);
-    if (ok > 0) {
-      addToast("success", "Devices provisioned", `${ok} adapter instance(s) created and started.`);
+    setCreatedIds(ids);
+    setReports({});
+    if (ids.length > 0) {
+      addToast("success", "Devices provisioned", `${ids.length} adapter instance(s) created. Verifying live operation…`);
+      setStep(4);
     }
-    if (fail > 0) {
-      addToast("warning", "Some devices skipped", `${fail} could not be created (duplicate id?).`);
-    }
-    onProvisioned();
+    if (fail > 0) addToast("warning", "Some devices skipped", `${fail} could not be created.`);
   };
+
+  useEffect(() => {
+    if (step !== 4 || createdIds.length === 0) return;
+    let cancelled = false;
+    const refresh = async () => {
+      const entries = await Promise.all(createdIds.map(async (id) => {
+        try { return [id, await getAdapterCommissioning(id)] as const; }
+        catch { return null; }
+      }));
+      if (!cancelled) setReports(Object.fromEntries(entries.filter((x): x is readonly [string, CommissioningReport] => x !== null)));
+    };
+    void refresh();
+    const iv = setInterval(() => void refresh(), 2000);
+    return () => { cancelled = true; clearInterval(iv); };
+  }, [step, createdIds]);
+
+  const allReady = createdIds.length > 0 && createdIds.every((id) => reports[id]?.ready);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800 sticky top-0 bg-gray-900">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Search size={15} className="text-industrial-400" /> Discover Devices
-          </h3>
-          <button onClick={onClose} className="text-gray-500 hover:text-white">
-            <X size={16} />
-          </button>
+          <h3 className="text-sm font-semibold text-white flex items-center gap-2"><Search size={15} className="text-industrial-400" /> Commission Devices</h3>
+          <button onClick={onClose} className="text-gray-500 hover:text-white"><X size={16} /></button>
         </div>
-
-        {/* Stepper */}
-        <div className="px-4 pt-3 flex items-center gap-2 text-[11px]">
-          {[
-            [1, "Protocol & Range"],
-            [2, "Scanning"],
-            [3, "Results"],
-          ].map(([n, label]) => (
-            <div key={n as number} className="flex items-center gap-2">
-              <span
-                className={`w-5 h-5 rounded-full flex items-center justify-center font-semibold ${
-                  step >= (n as number) ? "bg-industrial-600 text-white" : "bg-gray-800 text-gray-500"
-                }`}
-              >
-                {n}
-              </span>
-              <span className={step >= (n as number) ? "text-gray-200" : "text-gray-600"}>{label}</span>
-              {(n as number) < 3 && <span className="w-6 h-px bg-gray-700" />}
+        <div className="px-4 pt-3 flex items-center gap-2 text-[11px] flex-wrap">
+          {[[1,"Protocol & Range"],[2,"Scanning"],[3,"Provision"],[4,"Verify Live Data"]].map(([n,label]) => (
+            <div key={n} className="flex items-center gap-2">
+              <span className={`w-5 h-5 rounded-full flex items-center justify-center font-semibold ${step >= Number(n) ? "bg-industrial-600 text-white" : "bg-gray-800 text-gray-500"}`}>{n}</span>
+              <span className={step >= Number(n) ? "text-gray-200" : "text-gray-600"}>{label}</span>
+              {Number(n) < 4 && <span className="w-4 h-px bg-gray-700" />}
             </div>
           ))}
         </div>
-
         <div className="p-4">
-          {step === 1 && (
-            <Step1
-              protocol={protocol}
-              onProtocol={changeProtocol}
-              startIp={startIp}
-              setStartIp={setStartIp}
-              endIp={endIp}
-              setEndIp={setEndIp}
-              port={port}
-              setPort={setPort}
-              slaveStart={slaveStart}
-              setSlaveStart={setSlaveStart}
-              slaveEnd={slaveEnd}
-              setSlaveEnd={setSlaveEnd}
-              timeoutMs={timeoutMs}
-              setTimeoutMs={setTimeoutMs}
-              onScan={runScan}
-              onClose={onClose}
-            />
-          )}
+          {step === 1 && <div className="space-y-3">
+            <Field label="Protocol"><select className={inputCls} value={protocol} onChange={(e) => { setProtocol(e.target.value); setPort(defaultPort(e.target.value)); }}>{ADAPTER_PROTOCOLS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}</select></Field>
+            <div className="grid grid-cols-2 gap-3"><Field label="Start IP"><input className={`${inputCls} font-mono text-xs`} value={startIp} onChange={(e)=>setStartIp(e.target.value)} /></Field><Field label="End IP"><input className={`${inputCls} font-mono text-xs`} value={endIp} onChange={(e)=>setEndIp(e.target.value)} /></Field></div>
+            <div className="grid grid-cols-2 gap-3"><Field label="Port"><input type="number" className={inputCls} value={port} onChange={(e)=>setPort(Number(e.target.value))} /></Field><Field label="Probe Timeout (ms)"><input type="number" className={inputCls} value={timeoutMs} onChange={(e)=>setTimeoutMs(Number(e.target.value))} /></Field></div>
+            {pk === "modbus" && <div className="grid grid-cols-2 gap-3"><Field label="Slave ID Start"><input type="number" className={inputCls} value={slaveStart} onChange={(e)=>setSlaveStart(Number(e.target.value))} /></Field><Field label="Slave ID End"><input type="number" className={inputCls} value={slaveEnd} onChange={(e)=>setSlaveEnd(Number(e.target.value))} /></Field></div>}
+            <div className="flex justify-end gap-2"><button onClick={onClose} className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300">Cancel</button><button onClick={runScan} disabled={!startIp.trim()} className="flex items-center gap-1.5 px-4 py-1.5 rounded text-xs bg-industrial-600 text-white disabled:opacity-50"><Search size={13}/> Start Scan</button></div>
+          </div>}
 
-          {step === 2 && <ScanningAnimation protocol={protocol} startIp={startIp} endIp={endIp} port={port} />}
+          {step === 2 && <div className="py-10 flex flex-col items-center gap-4 text-center"><Radar size={48} className="text-industrial-500 animate-spin" style={{animationDuration:"2.5s"}}/><div><div className="text-white text-sm font-medium">Scanning {protocol} devices…</div><div className="text-xs text-gray-500 mt-1 font-mono">{startIp} → {endIp || startIp} · port {port}</div></div><Loader2 size={14} className="animate-spin text-gray-500"/></div>}
 
-          {step === 3 && (
-            <Step3
-              devices={devices}
-              selected={selected}
-              onToggle={toggle}
-              onSelectAll={() => setSelected(new Set(devices.map(deviceKey)))}
-              onSelectNone={() => setSelected(new Set())}
-              prefix={prefix}
-              setPrefix={setPrefix}
-              scanned={scanned}
-              durationMs={durationMs}
-              provisioning={provisioning}
-              onBack={() => setStep(1)}
-              onProvision={provision}
-              selectedCount={selectedDevices.length}
-            />
-          )}
+          {step === 3 && <div className="space-y-3">
+            <div className="text-xs text-gray-400">Found <span className="text-green-400 font-semibold">{devices.length}</span> device(s) · {scanned} hosts · {durationMs} ms</div>
+            <div className="max-h-64 overflow-y-auto rounded-lg border border-gray-800 divide-y divide-gray-800">
+              {devices.map((d) => { const Icon=PROTO_ICON[protoKey(d.protocol)]; const checked=selected.has(deviceKey(d)); return <label key={deviceKey(d)} className="flex items-center gap-3 px-3 py-2 hover:bg-gray-800/40 cursor-pointer"><input type="checkbox" checked={checked} onChange={()=>setSelected((prev)=>{const next=new Set(prev); const k=deviceKey(d); next.has(k)?next.delete(k):next.add(k); return next;})}/><Icon size={15} className="text-industrial-300"/><div className="flex-1"><div className="text-sm text-gray-100 font-mono">{d.ip}:{d.port}{d.slaveId ? ` · unit ${d.slaveId}` : ""}</div><div className="text-[11px] text-gray-500">{d.serverName}</div></div><CheckCircle2 size={13} className="text-green-400"/></label>; })}
+            </div>
+            {devices.length > 0 && <Field label="Name Prefix (optional)"><input className={inputCls} value={prefix} onChange={(e)=>setPrefix(e.target.value)} placeholder="PowerMeter_" /></Field>}
+            <div className="flex justify-between"><button onClick={()=>setStep(1)} className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300">Back</button><button onClick={provision} disabled={provisioning || selectedDevices.length===0} className="flex items-center gap-1.5 px-4 py-1.5 rounded text-xs bg-industrial-600 text-white disabled:opacity-50">{provisioning && <Loader2 size={12} className="animate-spin"/>} Add & Verify ({selectedDevices.length})</button></div>
+          </div>}
+
+          {step === 4 && <div className="space-y-3">
+            <div className="rounded border border-gray-800 bg-gray-950/50 p-3 text-xs text-gray-400">Commissioning is complete only after configuration, runtime health, tag binding and fresh Good-quality telemetry all pass.</div>
+            {createdIds.map((id) => { const r=reports[id]; return <div key={id} className="rounded-lg border border-gray-800 p-3"><div className="flex items-center justify-between mb-2"><span className="font-mono text-xs text-gray-200">{id}</span><span className={`text-xs font-semibold ${r?.ready ? "text-green-400" : "text-amber-400"}`}>{r ? `${r.scorePercent}% ${r.ready ? "Ready" : "Verifying"}` : "Checking…"}</span></div>{r ? <div className="space-y-1.5">{r.checks.map((c)=><div key={c.id} className="flex gap-2 text-xs">{c.passed ? <CheckCircle2 size={13} className="text-green-400 mt-0.5 shrink-0"/> : <XCircle size={13} className="text-amber-400 mt-0.5 shrink-0"/>}<div><div className="text-gray-200">{c.label}</div><div className="text-gray-500">{c.detail}</div></div></div>)}</div> : <Loader2 size={14} className="animate-spin text-gray-500"/>}</div>; })}
+            <div className="flex justify-end"><button onClick={onProvisioned} disabled={!allReady} className="px-4 py-1.5 rounded text-xs bg-industrial-600 text-white disabled:opacity-40">Finish Commissioning</button></div>
+          </div>}
         </div>
       </div>
     </div>
   );
 }
-
-// ─────────────────────────── Step 1
-
-function Step1(props: {
-  protocol: string;
-  onProtocol: (p: string) => void;
-  startIp: string;
-  setStartIp: (v: string) => void;
-  endIp: string;
-  setEndIp: (v: string) => void;
-  port: number;
-  setPort: (v: number) => void;
-  slaveStart: number;
-  setSlaveStart: (v: number) => void;
-  slaveEnd: number;
-  setSlaveEnd: (v: number) => void;
-  timeoutMs: number;
-  setTimeoutMs: (v: number) => void;
-  onScan: () => void;
-  onClose: () => void;
-}) {
-  const pk = protoKey(props.protocol);
-  return (
-    <div className="space-y-3">
-      <Field label="Protocol">
-        <select className={inputCls} value={props.protocol} onChange={(e) => props.onProtocol(e.target.value)}>
-          {ADAPTER_PROTOCOLS.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Start IP">
-          <input className={`${inputCls} font-mono text-xs`} value={props.startIp} onChange={(e) => props.setStartIp(e.target.value)} placeholder="10.0.0.1" />
-        </Field>
-        <Field label="End IP (range)">
-          <input className={`${inputCls} font-mono text-xs`} value={props.endIp} onChange={(e) => props.setEndIp(e.target.value)} placeholder="10.0.0.20" />
-        </Field>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Port">
-          <input type="number" className={inputCls} value={props.port} onChange={(e) => props.setPort(Number(e.target.value))} />
-        </Field>
-        <Field label="Probe Timeout (ms)">
-          <input type="number" className={inputCls} value={props.timeoutMs} onChange={(e) => props.setTimeoutMs(Number(e.target.value))} />
-        </Field>
-      </div>
-      {pk === "modbus" && (
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Slave ID Start">
-            <input type="number" className={inputCls} value={props.slaveStart} onChange={(e) => props.setSlaveStart(Number(e.target.value))} />
-          </Field>
-          <Field label="Slave ID End">
-            <input type="number" className={inputCls} value={props.slaveEnd} onChange={(e) => props.setSlaveEnd(Number(e.target.value))} />
-          </Field>
-        </div>
-      )}
-      <div className="flex justify-end gap-2 pt-1">
-        <button onClick={props.onClose} className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700">
-          Cancel
-        </button>
-        <button
-          onClick={props.onScan}
-          disabled={!props.startIp.trim()}
-          className="flex items-center gap-1.5 px-4 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-50"
-        >
-          <Search size={13} /> Start Scan
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─────────────────────────── Step 2
-
-function ScanningAnimation({
-  protocol,
-  startIp,
-  endIp,
-  port,
-}: {
-  protocol: string;
-  startIp: string;
-  endIp: string;
-  port: number;
-}) {
-  return (
-    <div className="py-10 flex flex-col items-center justify-center gap-4 text-center">
-      <div className="relative">
-        <Radar size={48} className="text-industrial-500 animate-spin" style={{ animationDuration: "2.5s" }} />
-      </div>
-      <div>
-        <div className="text-white text-sm font-medium">
-          Scanning {protocol} devices…
-        </div>
-        <div className="text-xs text-gray-500 mt-1 font-mono">
-          {startIp} → {endIp || startIp} · port {port}
-        </div>
-      </div>
-      <div className="w-64 h-1.5 rounded-full bg-gray-800 overflow-hidden">
-        <div className="h-full bg-industrial-500 animate-pulse" style={{ width: "70%" }} />
-      </div>
-      <div className="flex items-center gap-2 text-xs text-gray-500">
-        <Loader2 size={13} className="animate-spin" /> Probing hosts in parallel…
-      </div>
-    </div>
-  );
-}
-
-// ─────────────────────────── Step 3
-
-function Step3(props: {
-  devices: DiscoveredDevice[];
-  selected: Set<string>;
-  onToggle: (d: DiscoveredDevice) => void;
-  onSelectAll: () => void;
-  onSelectNone: () => void;
-  prefix: string;
-  setPrefix: (v: string) => void;
-  scanned: number;
-  durationMs: number;
-  provisioning: boolean;
-  onBack: () => void;
-  onProvision: () => void;
-  selectedCount: number;
-}) {
-  const { devices } = props;
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-gray-400">
-          Found <span className="text-green-400 font-semibold">{devices.length}</span> device(s) ·{" "}
-          {props.scanned} host(s) scanned · {props.durationMs} ms
-        </span>
-        {devices.length > 0 && (
-          <div className="flex gap-2">
-            <button onClick={props.onSelectAll} className="text-gray-500 hover:text-gray-300">
-              Select all
-            </button>
-            <span className="text-gray-700">·</span>
-            <button onClick={props.onSelectNone} className="text-gray-500 hover:text-gray-300">
-              None
-            </button>
-          </div>
-        )}
-      </div>
-
-      {devices.length === 0 ? (
-        <div className="py-8 text-center text-gray-500 text-sm">
-          No online devices found in this range. Try a wider range or check the port.
-        </div>
-      ) : (
-        <div className="max-h-64 overflow-y-auto rounded-lg border border-gray-800 divide-y divide-gray-800">
-          {devices.map((d) => {
-            const Icon = PROTO_ICON[protoKey(d.protocol)];
-            const checked = props.selected.has(deviceKey(d));
-            return (
-              <label
-                key={deviceKey(d)}
-                className="flex items-center gap-3 px-3 py-2 hover:bg-gray-800/40 cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => props.onToggle(d)}
-                  className="rounded bg-gray-800 border-gray-600"
-                />
-                <Icon size={15} className="text-industrial-300 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm text-gray-100 flex items-center gap-2">
-                    <span className="font-mono text-xs">
-                      {d.ip}:{d.port}
-                      {d.slaveId ? ` · unit ${d.slaveId}` : ""}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-green-900/40 text-green-400 border border-green-800">
-                      <CheckCircle2 size={9} /> Online
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-gray-500 truncate">{d.serverName}</div>
-                </div>
-                <span className="text-[10px] text-gray-600 shrink-0">{d.responseTimeMs} ms</span>
-              </label>
-            );
-          })}
-        </div>
-      )}
-
-      {devices.length > 0 && (
-        <Field label="Name Prefix (optional)">
-          <input
-            className={inputCls}
-            value={props.prefix}
-            onChange={(e) => props.setPrefix(e.target.value)}
-            placeholder="PowerMeter_"
-          />
-        </Field>
-      )}
-
-      <div className="flex justify-between gap-2 pt-1">
-        <button onClick={props.onBack} className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700">
-          Back
-        </button>
-        <button
-          onClick={props.onProvision}
-          disabled={props.provisioning || props.selectedCount === 0}
-          className="flex items-center gap-1.5 px-4 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-50"
-        >
-          {props.provisioning && <Loader2 size={12} className="animate-spin" />}
-          Add Selected Devices ({props.selectedCount})
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─────────────────────────── primitives
-
-const inputCls =
-  "w-full px-3 py-1.5 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 placeholder-gray-600 focus:outline-none focus:border-industrial-600";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block text-sm">
-      <span className="text-gray-400 text-xs">{label}</span>
-      <div className="mt-1">{children}</div>
-    </label>
-  );
+  return <label className="block text-sm"><span className="text-gray-400 text-xs">{label}</span><div className="mt-1">{children}</div></label>;
 }
