@@ -86,3 +86,13 @@
 ## Intentional boundaries
 
 Safety PLC/SIS behavior, deterministic control, autonomous AI writes, DCS replacement, and mandatory-cloud operation are **INTENTIONALLY OUT OF SCOPE**. Direct PLC/device writes remain human-authorized, server-validated and fail-closed.
+
+## C8 canonical alarm convergence
+
+| Capability | Integration depth | C8 evidence |
+|---|---|---|
+| Canonical alarm definitions and occurrences | Runtime | `alarm_rules` / `alarm_events` are the only evaluator truth; legacy tables are idempotent import sources. |
+| Lifecycle and chatter control | Runtime | Active/Cleared × Ack/Unack state machine, deadband, debounce, on/off delay, quality gating and restart recovery. |
+| Operator actions | Runtime | Authorized, audited acknowledgement, bounded shelving/expiry/unshelve, and distinct definition suppression. |
+| SCADA/Asset/reporting convergence | Runtime | Operations console, widgets, Asset detail, OEE and reporting consume canonical `alarm_events`. |
+| Legacy migration | Qualified | Both AlarmRule/AlarmInstance and ScadaAlarmRule/ScadaAlarmEvent data are preserved with deterministic provenance. |

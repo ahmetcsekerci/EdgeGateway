@@ -595,3 +595,11 @@ C7 was merged into `master` and all mandatory GitHub Actions gates passed:
 - C6 group resize does not proportionally scale child geometry.
 - C6 SCADA package imports reject conflicting objects rather than providing an interactive merge workflow.
 - Browser-driven full operator interaction E2E remains future qualification; C7 currently has deterministic backend and Vitest runtime coverage plus mandatory industrial CI.
+
+## C8 — Single Professional Alarm Domain
+
+**IN PROGRESS — NOT LOCAL COMPLETE**
+
+The current C8 change establishes `alarm_rules` / `alarm_events` and `AlarmEvaluatorService` as the only registered runtime alarm truth, adds the canonical `/api/alarms` family, removes the legacy evaluator/escalation worker from composition, redirects the duplicate executive alarm workflow, and additively imports `AlarmRule` / `AlarmInstance` records with deterministic provenance. The pre-C8 baseline was 279 backend and 24 frontend tests; the current branch qualifies at 281 backend tests and 24 frontend tests, including two focused convergence/migration tests.
+
+C8 is not marked local complete because the full requested qualification matrix (including comprehensive evaluator transition, API/RBAC, live reconciliation, snapshot-field population, semantic binding, archive/delete, and scale tests) is not yet represented by focused automated coverage. C0–C7 remain COMPLETE. No C9 work has started.

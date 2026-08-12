@@ -158,6 +158,12 @@ public sealed class ScadaAlarmRule
     /// </summary>
     public double Deadband { get; set; }
 
+    /// <summary>Condition must remain active for this duration before activation.</summary>
+    public int DelayOnSeconds { get; set; }
+
+    /// <summary>Return condition must remain stable for this duration before return-to-normal.</summary>
+    public int DelayOffSeconds { get; set; }
+
     public bool IsEnabled { get; set; } = true;
 
     /// <summary>Tetiklendiğinde e-posta gönderilsin mi?</summary>
