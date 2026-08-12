@@ -334,6 +334,20 @@ public sealed class SqliteMigrator
             FOREIGN KEY(AssetId) REFERENCES Assets(Id)
         );
         CREATE INDEX IF NOT EXISTS IX_IndustrialDevices_Asset ON IndustrialDevices(AssetId);
+        CREATE TABLE IF NOT EXISTS data_routes (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
+            destination TEXT NOT NULL, username TEXT NULL, password TEXT NULL, use_tls INTEGER NOT NULL DEFAULT 0,
+            qos INTEGER NOT NULL DEFAULT 1, retain INTEGER NOT NULL DEFAULT 0, topic_template TEXT NOT NULL,
+            selection_json TEXT NOT NULL DEFAULT '{}', mapping_json TEXT NOT NULL DEFAULT '{}',
+            max_batch_size INTEGER NOT NULL DEFAULT 100, max_backlog INTEGER NOT NULL DEFAULT 10000,
+            retry_seconds INTEGER NOT NULL DEFAULT 5, last_acknowledged_id INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL, configuration_version INTEGER NOT NULL DEFAULT 1,
+            last_success TEXT NULL, last_failure TEXT NULL, last_error TEXT NULL,
+            error_category TEXT NOT NULL DEFAULT 'None', next_retry TEXT NULL,
+            delivered_count INTEGER NOT NULL DEFAULT 0, failed_count INTEGER NOT NULL DEFAULT 0,
+            rejected_count INTEGER NOT NULL DEFAULT 0, dead_letter_count INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS IX_data_routes_enabled ON data_routes(enabled, type);
         """;
 
 

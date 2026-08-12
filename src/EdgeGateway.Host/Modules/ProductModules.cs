@@ -7,6 +7,7 @@ using EdgeGateway.Host.Alarm;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Assets;
 using EdgeGateway.Host.Config;
+using EdgeGateway.Host.Connectivity;
 using EdgeGateway.Host.HighAvailability;
 using EdgeGateway.Host.Kpi;
 using EdgeGateway.Host.Maintenance;
@@ -108,17 +109,18 @@ internal sealed class HighAvailabilityModule() : EdgeModuleBase(EdgeGatewayModul
     private static bool Bool(IConfiguration c,string k,bool d)=>bool.TryParse(c[k],out var v)?v:d;
 }
 
-internal sealed class ConnectivityModule() : EdgeModuleBase(EdgeGatewayModules.Connectivity, "Southbound connectivity and adapter lifecycle", ModulePlane.Data, [EdgeGatewayModules.Platform, EdgeGatewayModules.HighAvailability], ["Adapters"])
+internal sealed class ConnectivityModule() : EdgeModuleBase(EdgeGatewayModules.Connectivity, "Southbound connections and isolated northbound data routes", ModulePlane.Data, [EdgeGatewayModules.Platform, EdgeGatewayModules.HighAvailability], ["Adapters", "Connectivity"])
 {
-    public override IReadOnlyList<Type> HostedServices => [typeof(AdapterHostedService)];
+    public override IReadOnlyList<Type> HostedServices => [typeof(AdapterHostedService),typeof(DataRouteWorker)];
     public override void RegisterServices(IServiceCollection s, IConfiguration c, IHostEnvironment e)
     {
         var accept = !bool.TryParse(c["OpcUa:AcceptUntrustedCertificates"],out var parsed) ? !e.IsProduction() : parsed;
         s.AddSingleton<ProtocolAdapterRegistry>(); s.AddSingleton<AdapterTagSynchronizer>(); s.AddSingleton<AdapterProvisioningService>();
         s.AddSingleton<IAdapterInstanceRepository,SqliteAdapterInstanceRepository>(); s.AddSingleton(p=>new AdapterInstanceFactory(p.GetRequiredService<ILoggerFactory>(),accept));
         s.AddSingleton<AdapterManager>(); s.AddSingleton<AdapterDiscoveryService>(); s.AddSingleton<IDiscoveryScanner,DiscoveryScanner>(); s.AddHostedService<AdapterHostedService>();
+        s.AddSingleton<IDataRouteRepository,SqliteDataRouteRepository>();s.AddSingleton<DataRouteService>();s.AddHostedService<DataRouteWorker>();
     }
-    public override void MapEndpoints(WebApplication app) => app.MapAdapterApi();
+    public override void MapEndpoints(WebApplication app) { app.MapAdapterApi(); app.MapConnectivityApi(); }
 }
 
 internal sealed class TagModule() : EdgeModuleBase(EdgeGatewayModules.Tags, "Tag acquisition and supervisory writes", ModulePlane.Data, [EdgeGatewayModules.Platform, EdgeGatewayModules.Connectivity, EdgeGatewayModules.HighAvailability], ["Api/ApiEndpoints", "Workers/Ingestion", "Scada/TagWrite"])

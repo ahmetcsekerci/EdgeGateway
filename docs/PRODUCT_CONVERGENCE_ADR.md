@@ -47,3 +47,7 @@ Retain fencing epochs and evolve toward `ILeadershipCoordinator` and `IReplicaTr
 ## ADR-9 — Authorization source of truth
 
 ASP.NET Core JwtBearer authentication plus authorization policies is the sole runtime authorization pipeline. `JwtAuthMiddleware` remains test/compatibility code only; `UseJwtAuth()` is a no-op and is not called by runtime composition. Misleading endpoint comments must refer to policies, not the compatibility middleware.
+
+## ADR-10 — Connectivity direction is explicit
+
+Southbound Connections acquire and normalize industrial telemetry; Northbound Data Routes export explicitly selected local Tags. `AdapterInstance` remains the compatible Connection persistence identity, while persistent `DataRoute` is the only outbound route model. Routes consume the durable local historian, are bounded and independently supervised, and cannot invoke the control path. HTTP retains explicit ACK/cursor semantics; MQTT and Sparkplug publish real protocol payloads without turning broker availability into a data-plane dependency.

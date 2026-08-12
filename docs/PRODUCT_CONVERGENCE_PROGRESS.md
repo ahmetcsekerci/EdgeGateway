@@ -178,6 +178,24 @@ C3 was merged into `master` and all mandatory GitHub Actions gates passed:
 - Industrial protocol integration smoke: passed.
 - Industrial recovery/failure smoke: passed.
 
+## C4 — Gateway Connectivity Model
+
+**LOCAL COMPLETE — AWAITING PR CI**
+
+- C4 commit: the local `C4: converge gateway connectivity and data routing` commit recorded by this change.
+- Bootstrap: official .NET installer completed; SDK 8.0.410 verified in `$HOME/.dotnet`.
+- Pre-C4 baseline: Release build passed; backend 252 passed, 0 failed, 0 skipped; frontend clean install, lint, TypeScript-through-build and production build passed.
+- Final backend: Release build passed; 257 passed, 0 failed, 0 skipped. Focused C4/C0-HTTP/C0-Sparkplug/C3-module suite: 14 passed, 0 failed, 0 skipped.
+- Migration: empty database to latest and representative C3-to-C4 additive upgrade passed, preserving Adapter, Tag, historian and `SyncStatus.LastAcknowledgedId` state.
+- Frontend: clean install, lint, explicit TypeScript project build and production build passed; existing non-fatal lint/Vite warnings remain.
+- Southbound Connections: OPC UA, Modbus TCP, Modbus RTU, MQTT Subscriber and the documented Sparkplug scalar profile remain supported through compatible `AdapterInstance` persistence and live health.
+- Northbound Data Routes: HTTP Store-and-Forward, MQTT Publisher and Sparkplug B Publisher are persistent explicit-selection routes with route-local mappings and isolated health/counters.
+- Guarantees: HTTP is durable and fail-closed on explicit matching ACK. MQTT/Sparkplug use bounded historian-backed, restart-safe at-least-once delivery; duplicate delivery after ambiguous acknowledgement is possible and documented.
+- OPC UA Server: evaluated and intentionally deferred because the current repository lacks production server namespace, authorization, certificate lifecycle and conformance infrastructure.
+- S7/S7+: evaluated and deferred; no certified, secure, legally/operationally qualified path exists in the current dependency and simulator strategy.
+- Non-blocking debt: external hardware qualification for Modbus RTU and broader Sparkplug datasets/templates/conformance remain outside the supported scalar profile.
+- Awaiting PR gates: backend, frontend, industrial protocol integration smoke, and industrial recovery/failure smoke.
+
 ## Known non-blocking convergence debt
 
 - Rendered navigation and browser-history behavior need future Playwright E2E coverage.

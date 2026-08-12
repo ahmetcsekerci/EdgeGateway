@@ -63,6 +63,7 @@ function AccessDenied({ required }: { required: RbacRole }) {
 const TagsPage = lazy(() => import("./pages/TagsPage"));
 const TagDetailPage = lazy(() => import("./pages/TagDetailPage"));
 const AdaptersPage = lazy(() => import("./pages/AdaptersPage"));
+const DataRoutesPage = lazy(() => import("./pages/DataRoutesPage"));
 const LivePage = lazy(() => import("./pages/LivePage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const ExecutiveDashboard = lazy(() => import("./pages/ExecutiveDashboard"));
@@ -119,6 +120,7 @@ export default function App() {
         <Route path="maintenance/work-orders" element={roleView("operator", <MaintenanceHub />)} />
         <Route path="engineering/tags" element={roleView("supervisor", <TagsPage />)} />
         <Route path="engineering/connectivity" element={roleView("supervisor", <AdaptersPage />)} />
+        <Route path="engineering/data-routes" element={roleView("supervisor", <DataRoutesPage />)} />
         <Route path="engineering/assets" element={roleView("supervisor", <AssetModelPage />)} />
         <Route path="engineering/visualization" element={roleView("admin", <VisualizationPage />)} />
         <Route

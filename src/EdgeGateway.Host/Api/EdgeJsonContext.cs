@@ -99,6 +99,10 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(SyncStatusRecord))]
 [JsonSerializable(typeof(SyncHealthSnapshot))]
 [JsonSerializable(typeof(SensorRecord))]
+[JsonSerializable(typeof(DataRoute))]
+[JsonSerializable(typeof(List<DataRoute>))]
+[JsonSerializable(typeof(DataRouteHealth))]
+[JsonSerializable(typeof(EdgeGateway.Host.Connectivity.DataRouteTestResult))]
 
 // --- Yapılandırma ---
 [JsonSerializable(typeof(RuntimeConfig))]

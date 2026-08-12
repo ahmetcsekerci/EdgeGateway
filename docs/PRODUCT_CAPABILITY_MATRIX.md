@@ -14,8 +14,9 @@
 | Modbus RTU | PARTIALLY INTEGRATED | Adapter foundation exists; field-grade bus scheduling and integration evidence are incomplete. | C4 |
 | MQTT | PARTIALLY INTEGRATED | Southbound adapter exists; TLS/QoS/topic engineering is not a complete workflow. | C4 |
 | Sparkplug B | PARTIALLY INTEGRATED | Adapter and conformance helpers/tests exist; full lifecycle and safe command integration remain incomplete. | C4 |
-| northbound MQTT | NOT IMPLEMENTED | No explicit persistent DataRoute/publisher workflow. | C4 |
-| northbound HTTP | PARTIALLY INTEGRATED | ACK-validated `HttpStoreAndForwardTarget` is now selected only by explicit `Sync` configuration. No route editor/dead-letter workflow. | C0/C4 |
+| northbound MQTT | COMPLETE | Persistent explicit-selection DataRoute, real MQTT publisher, bounded historian-backed delivery, health/counters, API and engineering UI. | C4 |
+| northbound HTTP | COMPLETE | Canonical DataRoute reuses ACK-validated durable-row delivery; matching ACK is mandatory before persistent cursor advancement, with health and engineering workflow. | C0/C4 |
+| northbound Sparkplug B | COMPLETE | Canonical DataRoute publishes real Tahu-wire scalar NDATA protobuf with explicit selection/mapping and honest bounded at-least-once semantics. | C4 |
 | OPC UA Server | NOT IMPLEMENTED | No northbound normalized namespace server. | C4 design and evidence-gated delivery |
 | store-and-forward | PARTIALLY INTEGRATED | Durable row-ID cursor, retrying HTTP target and credential-redacted health API exist; ACK, last error and retry state survive restart. Routing, quarantine and long-outage operational UX remain. | C0/C4 |
 | historian | PARTIALLY INTEGRATED | SQLite samples preserve row ID, quality and timestamps; tiered retention/aggregates and measured limits are absent. | C9/C19 |
