@@ -294,6 +294,46 @@ public sealed class SqliteMigrator
 
         CREATE INDEX IF NOT EXISTS IX_notifications_user
             ON notifications (user_id, is_acknowledged, created_at);
+
+        -- C2 canonical industrial asset model. Stable IDs are relationships;
+        -- names and computed display paths are never foreign keys.
+        CREATE TABLE IF NOT EXISTS Sites (
+            Id TEXT PRIMARY KEY, Name TEXT NOT NULL, Description TEXT NOT NULL DEFAULT '',
+            TimeZone TEXT NOT NULL DEFAULT 'UTC', Location TEXT NOT NULL DEFAULT '',
+            Metadata TEXT NOT NULL DEFAULT '{}', CreatedAt TEXT NOT NULL, UpdatedAt TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS AssetTemplates (
+            Id TEXT PRIMARY KEY, Name TEXT NOT NULL, Description TEXT NOT NULL DEFAULT '',
+            AssetType TEXT NOT NULL DEFAULT '', Metadata TEXT NOT NULL DEFAULT '{}',
+            CreatedAt TEXT NOT NULL, UpdatedAt TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS AssetTemplateRoles (
+            Id TEXT PRIMARY KEY, TemplateId TEXT NOT NULL, SemanticRole TEXT NOT NULL,
+            Required INTEGER NOT NULL DEFAULT 0, Description TEXT NOT NULL DEFAULT '',
+            Direction TEXT NOT NULL DEFAULT 'Read', EngineeringUnit TEXT NOT NULL DEFAULT '',
+            DataType TEXT NOT NULL DEFAULT '', UNIQUE(TemplateId, SemanticRole),
+            FOREIGN KEY(TemplateId) REFERENCES AssetTemplates(Id)
+        );
+        CREATE TABLE IF NOT EXISTS Assets (
+            Id TEXT PRIMARY KEY, SiteId TEXT NOT NULL, ParentId TEXT NULL, Name TEXT NOT NULL,
+            Description TEXT NOT NULL DEFAULT '', AssetType TEXT NOT NULL DEFAULT 'Equipment',
+            Criticality TEXT NOT NULL DEFAULT 'Normal', Manufacturer TEXT NOT NULL DEFAULT '',
+            Model TEXT NOT NULL DEFAULT '', SerialNumber TEXT NOT NULL DEFAULT '',
+            PhysicalLocation TEXT NOT NULL DEFAULT '', CommissionedAt TEXT NULL, TemplateId TEXT NULL,
+            Metadata TEXT NOT NULL DEFAULT '{}', CreatedAt TEXT NOT NULL, UpdatedAt TEXT NOT NULL,
+            FOREIGN KEY(SiteId) REFERENCES Sites(Id), FOREIGN KEY(ParentId) REFERENCES Assets(Id),
+            FOREIGN KEY(TemplateId) REFERENCES AssetTemplates(Id)
+        );
+        CREATE INDEX IF NOT EXISTS IX_Assets_Site_Parent ON Assets(SiteId, ParentId);
+        CREATE TABLE IF NOT EXISTS IndustrialDevices (
+            Id TEXT PRIMARY KEY, AssetId TEXT NULL, AdapterInstanceId TEXT NULL, Name TEXT NOT NULL,
+            Description TEXT NOT NULL DEFAULT '', Protocol TEXT NOT NULL DEFAULT '',
+            Manufacturer TEXT NOT NULL DEFAULT '', Model TEXT NOT NULL DEFAULT '',
+            FirmwareVersion TEXT NOT NULL DEFAULT '', EndpointIdentity TEXT NOT NULL DEFAULT '',
+            Metadata TEXT NOT NULL DEFAULT '{}', CreatedAt TEXT NOT NULL, UpdatedAt TEXT NOT NULL,
+            FOREIGN KEY(AssetId) REFERENCES Assets(Id)
+        );
+        CREATE INDEX IF NOT EXISTS IX_IndustrialDevices_Asset ON IndustrialDevices(AssetId);
         """;
 
 
@@ -322,6 +362,9 @@ public sealed class SqliteMigrator
         ("Tags", "AdapterInstance", "TEXT NOT NULL DEFAULT ''"),
         ("Tags", "ScanRateMs", "INTEGER NOT NULL DEFAULT 0"),
         ("Tags", "Deadband", "REAL NOT NULL DEFAULT 0"),
+        ("Tags", "AssetId", "TEXT NULL"),
+        ("Tags", "DeviceId", "TEXT NULL"),
+        ("Tags", "SemanticRole", "TEXT NULL"),
 
         // --- Hesaplanan etiketler ve yazma erişimi ---
         ("Tags", "IsCalculated", "INTEGER NOT NULL DEFAULT 0"),
@@ -364,6 +407,7 @@ public sealed class SqliteMigrator
         ("users", "phone", "TEXT NULL"),
         ("users", "manager_id", "INTEGER NULL"),
         ("users", "receive_alarm_emails", "INTEGER NOT NULL DEFAULT 1"),
+        ("work_orders", "asset_id", "TEXT NULL"),
     ];
 
     /// <summary>Şema betiğini çalıştırarak tabloları ve indeksleri oluşturur.</summary>

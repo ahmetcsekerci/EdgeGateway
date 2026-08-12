@@ -852,6 +852,11 @@ export default function TagsPage() {
                 value={editingTag.address}
                 onChange={(v) => setEditingTag((t) => ({ ...t, address: v }))}
               />
+              <div className="grid grid-cols-3 gap-3">
+                <Field label="Asset ID" value={editingTag.assetId ?? ""} onChange={(v) => setEditingTag((t) => ({ ...t, assetId: v || null }))} />
+                <Field label="Industrial Device ID" value={editingTag.deviceId ?? ""} onChange={(v) => setEditingTag((t) => ({ ...t, deviceId: v || null }))} />
+                <Field label="Semantic Role" value={editingTag.semanticRole ?? ""} onChange={(v) => setEditingTag((t) => ({ ...t, semanticRole: v || null }))} />
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block text-sm">
                   <span className="text-gray-400 text-xs">

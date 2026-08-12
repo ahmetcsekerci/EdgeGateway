@@ -67,15 +67,20 @@ C1 was merged into `master` and all mandatory GitHub Actions gates passed:
 - Industrial protocol integration smoke: passed.
 - Industrial recovery/failure smoke: passed.
 
+## C2 — Canonical Industrial Asset Model
+
+**LOCAL COMPLETE — AWAITING PR CI**
+
+C2 adds the persistent Site/Asset/IndustrialDevice backbone, additive Tag semantic relationships, reusable semantic Asset Templates, authorized APIs, safe hierarchy/deletion services, Engineering Asset Model workflows, and Asset-scoped real telemetry, active alarm, historian, maintenance, and diagnostics correlation. Local backend, migration, frontend, and diff qualification passed; GitHub Actions backend/frontend and both industrial smoke gates remain required before COMPLETE.
+
 ## Known non-blocking convergence debt
 
 - Rendered navigation and browser-history behavior need future Playwright E2E coverage; C1 intentionally did not install a new test framework.
 - The existing sidebar is collapsible and tablet-safe but does not yet provide a dedicated mobile drawer.
 - Settings still combines gateway configuration, retention, backups, SMTP, approvals, and users; later domain phases can split these only when real destination workflows exist.
 - The management dashboard retains its specialized layout while sharing canonical links back into the product.
-- Canonical Asset/Equipment and Incident destinations remain omitted until their runtime chains exist.
+- Incident destinations remain omitted until their runtime chains exist.
 - `AlarmRule`/`AlarmInstance` and `ScadaAlarmRule`/`ScadaAlarmEvent` remain duplicated pending planned convergence.
-- `AssetId` references have no canonical persistent industrial Asset model.
 - Several Core foundations are intentionally not registered as runtime product features.
 - `BackupValidator` is not yet integrated into `BackupEndpoints`; staged restore remains absent.
 - `OperationsAdvisor` overlaps existing AI services but is foundation-only.

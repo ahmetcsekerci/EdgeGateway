@@ -18,6 +18,7 @@ const ICONS: Record<NavigationIcon, typeof Gauge> = {
   workOrders: Wrench, oee: BarChart3, reports: FileBarChart,
   dashboard: LayoutDashboard, advisory: Brain, gateway: Settings,
   diagnostics: HeartPulse,
+  assets: Activity,
 };
 
 export default function AppLayout() {

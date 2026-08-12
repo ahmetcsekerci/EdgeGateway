@@ -11,6 +11,7 @@ using EdgeGateway.Host.Kpi;
 using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Scada;
 using EdgeGateway.Host.Maintenance;
+using EdgeGateway.Host.Assets;
 using EdgeGateway.Host.Notifications;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Config;
@@ -431,6 +432,7 @@ try
     builder.Services.AddSingleton<ITagRepository, SqliteTagRepository>();
     builder.Services.AddSingleton<IMonitoringService, SqliteMonitoringService>();
     builder.Services.AddSingleton<SqliteMigrator>();
+    builder.Services.AddSingleton<IIndustrialAssetRepository, SqliteIndustrialAssetRepository>();
 
     // --- Active/passive HA: shared lease, heartbeat and online SQLite/config replica ---
     builder.Services.Configure<HaOptions>(options =>
@@ -769,6 +771,7 @@ try
     app.MapDiagnosticsEndpoints();
     app.MapHaEndpoints();
     app.MapReportingApi();
+    app.MapIndustrialAssetApi();
 
     // --- Prometheus metrik endpoint'i ---
     app.MapMetricsEndpoints();

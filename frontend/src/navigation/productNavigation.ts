@@ -3,7 +3,7 @@ import type { RbacRole } from "@/auth/AuthContext";
 export type NavigationIcon =
   | "overview" | "process" | "alarms" | "trends" | "connectivity"
   | "tags" | "visualization" | "workOrders" | "oee" | "reports"
-  | "dashboard" | "advisory" | "gateway" | "diagnostics";
+  | "dashboard" | "advisory" | "gateway" | "diagnostics" | "assets";
 
 export interface ProductNavigationItem {
   label: string;
@@ -36,6 +36,7 @@ export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
     label: "Engineering",
     items: [
       { label: "Devices & Connectivity", to: "/app/engineering/connectivity", icon: "connectivity", minRole: "supervisor" },
+      { label: "Asset Model", to: "/app/engineering/assets", icon: "assets", minRole: "supervisor" },
       { label: "Tags", to: "/app/engineering/tags", icon: "tags", minRole: "supervisor" },
       { label: "Visualization", to: "/app/engineering/visualization", icon: "visualization", minRole: "admin" },
     ],

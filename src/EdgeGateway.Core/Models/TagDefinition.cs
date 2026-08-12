@@ -7,6 +7,12 @@ namespace EdgeGateway.Core.Models;
 /// </summary>
 public class TagDefinition
 {
+    /// <summary>Optional stable canonical asset relationship.</summary>
+    public string? AssetId { get; set; }
+    /// <summary>Optional stable field-device relationship.</summary>
+    public string? DeviceId { get; set; }
+    /// <summary>Extensible operational meaning, independent of protocol address.</summary>
+    public string? SemanticRole { get; set; }
     /// <summary>Veritabanı tarafından üretilen satır kimliği (opsiyonel).</summary>
     public long? Id { get; set; }
 

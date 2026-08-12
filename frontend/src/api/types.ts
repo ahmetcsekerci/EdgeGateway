@@ -34,6 +34,9 @@ export interface TagValue {
 
 /** Yapılandırılmış etiket tanımı — C# TagDefinition. */
 export interface TagDefinition {
+  assetId?: string | null;
+  deviceId?: string | null;
+  semanticRole?: string | null;
   id?: number | null;
   tagId: string;
   name: string;
