@@ -20,14 +20,13 @@ public sealed class DataSyncWorker : BackgroundService
     private readonly IDiskMonitor _diskMonitor;
     private readonly IGatewayLeadership _leadership;
     private readonly ILogger<DataSyncWorker> _logger;
-    private readonly SyncHealthService _health;
     private readonly TimeSpan _syncInterval;
     private const int BatchSize = 500;
     private const string TableName = "SensorData";
 
     public DataSyncWorker(ISyncTarget syncTarget, ISyncStatusRepository syncRepo,
         ISqliteConnectionFactory database, IRetentionEngine retentionEngine,
-        IDiskMonitor diskMonitor, IGatewayLeadership leadership, SyncHealthService health,
+        IDiskMonitor diskMonitor, IGatewayLeadership leadership,
         IOptions<SyncOptions> options, ILogger<DataSyncWorker> logger)
     {
         _syncTarget = syncTarget;
@@ -36,7 +35,6 @@ public sealed class DataSyncWorker : BackgroundService
         _retentionEngine = retentionEngine;
         _diskMonitor = diskMonitor;
         _leadership = leadership;
-        _health = health;
         _syncInterval = TimeSpan.FromSeconds(options.Value.IntervalSeconds);
         _logger = logger;
     }
@@ -68,7 +66,6 @@ public sealed class DataSyncWorker : BackgroundService
         if (records.Count == 0) return;
 
         var result = await _syncTarget.PushAsync(records, ct);
-        _health.RecordAttempt(result.Success, result.ErrorMessage);
         var status = new SyncStatusRecord
         {
             TableName = TableName,
@@ -76,6 +73,8 @@ public sealed class DataSyncWorker : BackgroundService
             LastAcknowledgedTimestamp = previous?.LastAcknowledgedTimestamp,
             LastSyncAttempt = DateTimeOffset.UtcNow,
             LastSyncSuccess = result.Success,
+            LastError = result.Success ? null : result.ErrorMessage,
+            RetryState = result.Success ? "Idle" : "RetryPending",
         };
 
         if (result.Success)

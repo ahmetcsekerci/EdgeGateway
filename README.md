@@ -19,10 +19,10 @@ Open `http://localhost:8080`. Before production use, supply a unique `Jwt__Secre
 - Multi-instance industrial protocol adapters with diagnostics and commissioning evidence.
 - Quality/provenance-aware local historian, alarms and bounded trends.
 - Process visualization, kiosk runtime and audited select-before-operate controls.
-- Incidents, work orders, OEE, energy, reports and reliability analytics.
+- Work-order, OEE, energy and reporting workflows; incident and reliability-analysis domain foundations are not yet runtime features.
 - HA fencing and durable store-and-forward synchronization.
-- Read-only fleet inventory and signed configuration-package foundations.
-- Evidence-based, human-reviewed AI assistance that remains optional.
+- Fleet-heartbeat and signed configuration-package foundations (not a fleet-management runtime).
+- Optional layout/anomaly assistance; the evidence-based Operations Advisor remains a foundation only.
 
 ## Documentation
 
@@ -32,7 +32,7 @@ Open `http://localhost:8080`. Before production use, supply a unique `Jwt__Secre
 
 ## Honest operational limits
 
-This is not a safety PLC, safety instrumented system, or deterministic real-time controller. SQLite backup/restore supports validated recovery, not arbitrary schema downgrade. HA requires shared operational discipline and quorum-independent fencing; it does not provide multi-region consensus. Fleet APIs and AI never provide remote PLC control. Validate device behavior, retention sizing, certificate policy and recovery time against the plant's risk assessment before production use.
+This is not a safety PLC, safety instrumented system, or deterministic real-time controller. Runtime backup endpoints are not yet converged with the separate validation primitives, and restore is not yet a staged rollback-capable workflow. HA fencing is implemented, but only standalone Level 0 operation is currently claimed; higher availability levels still require field failure evidence. Fleet foundations and AI do not provide remote PLC control. Validate device behavior, retention sizing, certificate policy and recovery time against the plant's risk assessment before production use.
 
 ## Development gates
 

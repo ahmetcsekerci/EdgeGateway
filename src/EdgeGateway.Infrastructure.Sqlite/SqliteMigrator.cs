@@ -32,9 +32,12 @@ public sealed class SqliteMigrator
 
         CREATE TABLE IF NOT EXISTS SyncStatus (
             TableName TEXT NOT NULL PRIMARY KEY,
+            LastAcknowledgedId INTEGER NULL,
             LastAcknowledgedTimestamp TEXT NULL,
             LastSyncAttempt TEXT NULL,
-            LastSyncSuccess INTEGER NOT NULL DEFAULT 0
+            LastSyncSuccess INTEGER NOT NULL DEFAULT 0,
+            LastError TEXT NULL,
+            RetryState TEXT NOT NULL DEFAULT 'Waiting'
         );
 
         CREATE TABLE IF NOT EXISTS Tags (
@@ -308,6 +311,11 @@ public sealed class SqliteMigrator
     /// </summary>
     private static readonly (string Table, string Column, string Definition)[] ColumnMigrations =
     [
+        // --- Durable store-and-forward cursor and restart-safe health ---
+        ("SyncStatus", "LastAcknowledgedId", "INTEGER NULL"),
+        ("SyncStatus", "LastError", "TEXT NULL"),
+        ("SyncStatus", "RetryState", "TEXT NOT NULL DEFAULT 'Waiting'"),
+
         ("Tags", "Address", "TEXT NOT NULL DEFAULT ''"),
         ("Tags", "DataType", "TEXT NOT NULL DEFAULT 'float'"),
         ("Tags", "Protocol", "TEXT NOT NULL DEFAULT ''"),

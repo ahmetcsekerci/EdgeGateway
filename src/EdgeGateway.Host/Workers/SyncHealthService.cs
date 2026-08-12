@@ -19,8 +19,6 @@ public sealed class SyncHealthService
     private readonly SyncOptions _options;
     private readonly ISyncStatusRepository _statusRepository;
     private readonly ISqliteConnectionFactory _database;
-    private string? _lastError;
-    private string _retryState;
 
     public SyncHealthService(
         IOptions<SyncOptions> options,
@@ -30,13 +28,6 @@ public sealed class SyncHealthService
         _options = options.Value;
         _statusRepository = statusRepository;
         _database = database;
-        _retryState = _options.Enabled ? "Waiting" : "Disabled";
-    }
-
-    public void RecordAttempt(bool success, string? error)
-    {
-        _lastError = success ? null : error;
-        _retryState = success ? "Idle" : "RetryPending";
     }
 
     public async Task<SyncHealthSnapshot> GetAsync(CancellationToken cancellationToken)
@@ -52,11 +43,18 @@ public sealed class SyncHealthService
 
         return new SyncHealthSnapshot(
             _options.Enabled,
-            _options.Enabled ? _options.Target : null,
+            _options.Enabled ? SafeTargetIdentity(_options.Target) : null,
             pending,
             status?.LastAcknowledgedId,
             status?.LastSyncSuccess == true ? status.LastSyncAttempt : null,
-            _lastError,
-            _retryState);
+            status?.LastError,
+            _options.Enabled ? status?.RetryState ?? "Waiting" : "Disabled");
+    }
+
+    private static string? SafeTargetIdentity(string? target)
+    {
+        if (!Uri.TryCreate(target, UriKind.Absolute, out var uri)) return null;
+        var safe = new UriBuilder(uri) { UserName = "", Password = "", Query = "", Fragment = "" };
+        return safe.Uri.GetLeftPart(UriPartial.Path);
     }
 }

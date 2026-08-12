@@ -27,4 +27,10 @@ public class SyncStatusRecord
 
     /// <summary>En son senkronizasyon denemesinin başarılı olup olmadığı.</summary>
     public bool LastSyncSuccess { get; set; }
+
+    /// <summary>Safe diagnostic text from the last failed delivery attempt.</summary>
+    public string? LastError { get; set; }
+
+    /// <summary>Persisted operational state, such as Idle or RetryPending.</summary>
+    public string RetryState { get; set; } = "Waiting";
 }

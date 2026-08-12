@@ -16,13 +16,14 @@ public sealed class P16IncidentLifecycleTests
     public void Resolution_requires_cause_and_resolution_and_close_requires_classification()
     {
         var incident = new Incident();
+        IncidentLifecycle.Transition(incident, IncidentState.Investigating, "tech", DateTimeOffset.UtcNow);
         Assert.Throws<InvalidOperationException>(() => IncidentLifecycle.Transition(incident, IncidentState.Resolved, "tech", DateTimeOffset.UtcNow));
         incident.RootCause = "bearing"; incident.Resolution = "replaced";
         IncidentLifecycle.Transition(incident, IncidentState.Resolved, "tech", DateTimeOffset.UtcNow);
         Assert.Throws<InvalidOperationException>(() => IncidentLifecycle.Transition(incident, IncidentState.Closed, "supervisor", DateTimeOffset.UtcNow));
         incident.DowntimeCategory = "Mechanical";
         IncidentLifecycle.Transition(incident, IncidentState.Closed, "supervisor", DateTimeOffset.UtcNow);
-        Assert.Equal(2, incident.Audit.Count);
+        Assert.Equal(3, incident.Audit.Count);
     }
 
     [Fact]
