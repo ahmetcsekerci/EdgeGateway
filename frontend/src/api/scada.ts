@@ -45,6 +45,9 @@ export interface ScadaLayout {
   layoutJson: string;
   updatedAt: string;
 }
+export interface ScadaScreen { id:string;name:string;description:string;type:LayoutType;canvasWidth:number;canvasHeight:number;lifecycle:"Draft"|"Validated"|"Published";draftRevision:number;publishedRevision:number|null;updatedAt:string; }
+export interface ScadaValidation { isValid:boolean;candidateRevision:number;issues:{severity:string;code:string;message:string;objectId?:string}[] }
+export interface ScadaTemplate {id:string;name:string;kind:"Symbol"|"Faceplate";draftRevision:number;publishedRevision:number|null;documentJson:string;updatedAt:string}
 
 export interface ScadaAlarmRule {
   id: string;
@@ -198,6 +201,14 @@ export const setDefaultLayout = (id: string) =>
 
 export const deleteLayout = (id: string) =>
   req<void>(`/layouts/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const saveScadaDraft=(id:string,screen:Partial<ScadaScreen>,documentJson:string)=>req<ScadaScreen>(`/scada/screens/${encodeURIComponent(id)}/draft`,{method:"PUT",body:JSON.stringify({...screen,documentJson,summary:"Engineering draft saved"})});
+export const validateScada=(id:string)=>req<ScadaValidation>(`/scada/screens/${encodeURIComponent(id)}/validate`,{method:"POST"});
+export const publishScada=(id:string,summary="Engineering publication")=>req(`/scada/screens/${encodeURIComponent(id)}/publish`,{method:"POST",body:JSON.stringify({summary})});
+export const getScadaRevisions=(id:string)=>req<{revision:number;lifecycle:string;changedBy:string;changedAt:string;changeSummary:string}[]>(`/scada/screens/${encodeURIComponent(id)}/revisions`);
+export const getRuntimeLayouts=async(type?:LayoutType):Promise<ScadaLayout[]>=>{const screens=await req<ScadaScreen[]>("/scada/runtime/screens");return Promise.all(screens.filter(s=>!type||s.type===type).map(async s=>{const r=await req<{documentJson:string}>(`/scada/runtime/screens/${encodeURIComponent(s.id)}`);return{id:s.id,name:s.name,type:s.type,isDefault:false,layoutJson:r.documentJson,updatedAt:s.updatedAt};}));};
+export const getScadaTemplates=(kind:"Symbol"|"Faceplate")=>req<ScadaTemplate[]>(`/scada/${kind==="Symbol"?"symbol":"faceplate"}-templates`);
+export const saveScadaTemplate=(template:Partial<ScadaTemplate>)=>req<ScadaTemplate>("/scada/templates",{method:"POST",body:JSON.stringify(template)});
+export const publishScadaTemplate=(id:string)=>req(`/scada/templates/${encodeURIComponent(id)}/publish`,{method:"POST"});
 
 // ----------------------------------------------------- alarm kuralları
 

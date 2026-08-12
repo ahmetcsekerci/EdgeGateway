@@ -87,6 +87,46 @@ public sealed class ScadaLayout
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
+public static class ScadaLifecycle { public const string Draft="Draft"; public const string Validated="Validated"; public const string Published="Published"; }
+public static class ScadaTemplateKinds { public const string Symbol="Symbol"; public const string Faceplate="Faceplate"; }
+
+/// <summary>Stable engineering identity. Runtime configuration is addressed by PublishedRevision only.</summary>
+public sealed class ScadaScreen
+{
+    public string Id { get; set; } = string.Empty; public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty; public string Type { get; set; } = LayoutTypes.ScadaProcess;
+    public int CanvasWidth { get; set; } = 1920; public int CanvasHeight { get; set; } = 1080;
+    public string Lifecycle { get; set; } = ScadaLifecycle.Draft; public int DraftRevision { get; set; } = 1;
+    public int? PublishedRevision { get; set; } public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } public DateTimeOffset? PublishedAt { get; set; }
+    public string? PublishedBy { get; set; } public string MetadataJson { get; set; } = "{}";
+}
+public sealed class ScadaScreenRevision
+{
+    public string ScreenId { get; set; } = string.Empty; public int Revision { get; set; }
+    public string Lifecycle { get; set; } = ScadaLifecycle.Draft; public string DocumentJson { get; set; } = "{}";
+    public string Fingerprint { get; set; } = string.Empty; public string ChangedBy { get; set; } = string.Empty;
+    public string ChangeSummary { get; set; } = string.Empty; public DateTimeOffset ChangedAt { get; set; }
+    public int? PreviousPublishedRevision { get; set; }
+}
+public sealed class ScadaTemplate
+{
+    public string Id { get; set; } = string.Empty; public string Name { get; set; } = string.Empty;
+    public string Kind { get; set; } = ScadaTemplateKinds.Symbol; public int DraftRevision { get; set; } = 1;
+    public int? PublishedRevision { get; set; } public string DocumentJson { get; set; } = "{}";
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+public sealed class ScadaTemplateRevision
+{
+    public string TemplateId { get; set; } = string.Empty; public int Revision { get; set; }
+    public string Kind { get; set; } = string.Empty; public string DocumentJson { get; set; } = "{}";
+    public string Fingerprint { get; set; } = string.Empty; public string ChangedBy { get; set; } = string.Empty;
+    public DateTimeOffset ChangedAt { get; set; }
+}
+public sealed class ScadaValidationIssue { public string Severity { get; set; }="Error"; public string Code { get; set; }=string.Empty; public string Message { get; set; }=string.Empty; public string? ObjectId { get; set; } }
+public sealed class ScadaValidationResult { public bool IsValid => Issues.All(x=>x.Severity!="Error"); public int CandidateRevision { get; set; } public List<ScadaValidationIssue> Issues { get; set; }=[]; }
+public sealed class ScadaPackage { public string Format { get; set; }="EdgeGateway.Scada"; public int FormatVersion { get; set; }=1; public string SchemaCompatibility { get; set; }="C6"; public DateTimeOffset ExportedAt { get; set; } public List<ScadaScreen> Screens { get; set; }=[]; public List<ScadaScreenRevision> Revisions { get; set; }=[]; public List<ScadaTemplate> Templates { get; set; }=[]; public List<ScadaTemplateRevision> TemplateRevisions { get; set; }=[]; }
+
 /// <summary>
 /// SCADA alarm kuralı: bir etiketi belirli bir eşiğe göre izler.
 /// </summary>

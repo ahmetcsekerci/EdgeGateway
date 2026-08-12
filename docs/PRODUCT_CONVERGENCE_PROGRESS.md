@@ -344,6 +344,22 @@ C5 was merged into `master` and all mandatory GitHub Actions gates passed:
 - C4 Data Route Tag references participate in impact analysis.
 - Spreadsheet imports are treated as untrusted data and are bounded by size/row limits.
 
+## C6 — SCADA Engineering Studio 2.0
+
+**LOCAL COMPLETE — AWAITING PR CI**
+
+- C6 commit: `C6: professionalize SCADA engineering studio` (this changeset).
+- Bootstrap: official .NET installer succeeded; SDK 8.0.410 verified.
+- Pre-C6 baseline: Release build passed; 268 backend tests passed, 0 failed, 0 skipped; frontend clean install/lint/TypeScript/build passed.
+- Final backend: Release build passed; 275 passed, 0 failed, 0 skipped. Focused C6 lifecycle suite: 7 passed; combined C6/RBAC/AOT/module qualification: 63 passed.
+- Migration: empty database and representative C5 legacy SCADA layout upgrades passed, retaining the legacy row and creating its initial Published revision.
+- Frontend: clean install, lint (existing warnings only), standalone TypeScript, production build and 8 deterministic editor tests passed.
+- Lifecycle: Draft/Validated/Published, authoritative validation, atomic publish, immutable revision history, failed-publish isolation and rollback are implemented; runtime endpoints expose Published only.
+- Templates/bindings: versioned Symbol and Faceplate Templates, Asset/SemanticRole resolution with concrete Tag rebinding, direct Tag binding and safe control boundaries are implemented.
+- Editor: usable multi-select, all align/distribute modes, group/ungroup, multi-move, lock/hide, Layers, z-order, grid/snap, zoom/pan, custom resolution, copy/paste/duplicate and bounded undo/redo are implemented.
+- Non-blocking debt: smart guides remain lightweight grid/edge aids; browser E2E remains future qualification. No mandatory C6 gap is known.
+- Awaiting external PR gates: GitHub Actions backend/frontend plus industrial protocol integration and recovery/failure smoke.
+
 ## Known non-blocking convergence debt
 
 - Rendered navigation and browser-history behavior need future Playwright E2E coverage.

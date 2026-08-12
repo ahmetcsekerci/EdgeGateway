@@ -16,6 +16,7 @@ import {
 import {
   LAYOUT_TYPES, type LayoutType, type ScadaLayout,
   getLayouts, saveLayout, deleteLayout, setDefaultLayout,
+  saveScadaDraft,validateScada,publishScada,
 } from "@/api/scada";
 import { getTags } from "@/api/client";
 import type { TagDefinition } from "@/api/types";
@@ -24,6 +25,9 @@ import DesignerCanvas from "@/components/designer/Canvas";
 import { ControlProvider } from "@/components/scada-widgets/ControlWidgets";
 import Palette from "@/components/designer/Palette";
 import Inspector from "@/components/designer/Inspector";
+import LayersPanel from "@/components/designer/LayersPanel";
+import TemplatesPanel from "@/components/designer/TemplatesPanel";
+import {align,distribute,group,ungroup,reorder,duplicate} from "@/components/designer/editorOperations";
 import AiGenerateModal from "@/components/AiGenerateModal";
 import {
   createWidget, parseLayout, serializeLayout,
@@ -50,6 +54,9 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
   const [widgets, setWidgets] = useState<WidgetModel[]>([]);
   const [canvas, setCanvas] = useState<CanvasSettings>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds,setSelectedIds]=useState<string[]>([]);
+  const [validation,setValidation]=useState<string>("Draft not validated");
+  const clipboardRef=useRef<WidgetModel[]>([]);
 
   // ---- Geri al / yinele (undo/redo) — anlık görüntü (snapshot) geçmişi ----
   // Komut deseni yerine tek-dizi durumuna daha uygun olan durum-anlık-görüntü
@@ -131,6 +138,7 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
     setWidgets(doc.widgets);
     setCanvas(doc.canvas ?? {});
     setSelectedId(null);
+    setSelectedIds([]);
     setDirty(false);
   };
 
@@ -219,10 +227,13 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
       const k = e.key.toLowerCase();
       if (k === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       else if (k === "y") { e.preventDefault(); redo(); }
+      else if(k==="c"){e.preventDefault();clipboardRef.current=structuredClone(widgetsRef.current.filter(w=>selectedIds.includes(w.id)));}
+      else if(k==="v"&&clipboardRef.current.length){e.preventDefault();const base=widgetsRef.current;const pasted=duplicate([...base,...clipboardRef.current.map((w,i)=>({...w,id:`clipboard_${i}`}))],clipboardRef.current.map((_,i)=>`clipboard_${i}`)).slice(base.length+clipboardRef.current.length);setWidgets([...base,...pasted]);setSelectedIds(pasted.map(w=>w.id));}
+      else if(k==="d"){e.preventDefault();setWidgets(duplicate(widgetsRef.current,selectedIds));}
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [designMode, canEditLayouts, undo, redo]);
+  }, [designMode, canEditLayouts, undo, redo,selectedIds]);
 
   const { canUndo, canRedo } = useMemo(
     () => ({ canUndo: pastRef.current.length > 0, canRedo: futureRef.current.length > 0 }),
@@ -304,11 +315,7 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveLayout({
-        ...activeLayout,
-        layoutJson: serializeLayout({ widgets, canvas }),
-      });
-      setLayouts((prev) => prev.map((l) => (l.id === saved.id ? saved : l)));
+      await saveScadaDraft(activeLayout.id,{name:activeLayout.name,type:activeLayout.type,canvasWidth:canvas.width??1920,canvasHeight:canvas.height??1080},serializeLayout({ widgets, canvas }));
       loadingLayoutRef.current = true;
       setDirty(false);
       setSavedAt(new Date().toLocaleTimeString());
@@ -318,6 +325,9 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
       setSaving(false);
     }
   };
+  const apply=(next:WidgetModel[])=>setWidgets(next);
+  const validateDraft=async()=>{if(!activeId)return;const r=await validateScada(activeId);setValidation(r.isValid?`Validated revision ${r.candidateRevision}`:`${r.issues.length} validation error(s)`);};
+  const publishDraft=async()=>{if(!activeId)return;if(!window.confirm("Publish validated revision to live runtime?"))return;await publishScada(activeId);setValidation("Published atomically");};
 
   const handleNew = async () => {
     const name = window.prompt(
@@ -434,6 +444,21 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
             <span className="w-px h-5 bg-slate-700 mx-0.5" />
             <ToolBtn onClick={undo} title="Geri al (Ctrl+Z)" disabled={!canUndo}><Undo2 size={13} /></ToolBtn>
             <ToolBtn onClick={redo} title="Yinele (Ctrl+Shift+Z)" disabled={!canRedo}><Redo2 size={13} /></ToolBtn>
+            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"left"))} title="Align left" disabled={selectedIds.length<2}>AL</ToolBtn>
+            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"top"))} title="Align top" disabled={selectedIds.length<2}>AT</ToolBtn>
+            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"center"))} title="Align center" disabled={selectedIds.length<2}>AC</ToolBtn>
+            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"right"))} title="Align right" disabled={selectedIds.length<2}>AR</ToolBtn>
+            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"middle"))} title="Align middle" disabled={selectedIds.length<2}>AM</ToolBtn>
+            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"bottom"))} title="Align bottom" disabled={selectedIds.length<2}>AB</ToolBtn>
+            <ToolBtn onClick={()=>apply(distribute(widgets,selectedIds,"horizontal"))} title="Distribute horizontally" disabled={selectedIds.length<3}>DH</ToolBtn>
+            <ToolBtn onClick={()=>apply(distribute(widgets,selectedIds,"vertical"))} title="Distribute vertically" disabled={selectedIds.length<3}>DV</ToolBtn>
+            <ToolBtn onClick={()=>apply(group(widgets,selectedIds))} title="Group" disabled={selectedIds.length<2}>G</ToolBtn>
+            <ToolBtn onClick={()=>apply(ungroup(widgets,selectedIds))} title="Ungroup" disabled={!selectedIds.length}>UG</ToolBtn>
+            <ToolBtn onClick={()=>apply(reorder(widgets,selectedIds,"front"))} title="Bring to front" disabled={!selectedIds.length}>↑</ToolBtn>
+            <ToolBtn onClick={()=>apply(reorder(widgets,selectedIds,"forward"))} title="Bring forward" disabled={!selectedIds.length}>+</ToolBtn>
+            <ToolBtn onClick={()=>apply(reorder(widgets,selectedIds,"backward"))} title="Send backward" disabled={!selectedIds.length}>−</ToolBtn>
+            <ToolBtn onClick={()=>apply(reorder(widgets,selectedIds,"back"))} title="Send to back" disabled={!selectedIds.length}>↓</ToolBtn>
+            <ToolBtn onClick={()=>apply(duplicate(widgets,selectedIds))} title="Duplicate selection" disabled={!selectedIds.length}>D</ToolBtn>
           </>
         )}
 
@@ -481,14 +506,18 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
         </div>
 
         {canEditLayouts ? (
+          <>
           <button
             onClick={handleSave}
             disabled={!activeLayout || saving || !dirty}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-cyan-600 text-white hover:bg-cyan-500 disabled:opacity-40"
           >
             {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-            Save
+            Save Draft
           </button>
+          <button onClick={validateDraft} disabled={!activeId} className="px-3 py-1.5 rounded text-xs bg-violet-700 disabled:opacity-40">Validate</button>
+          <button onClick={publishDraft} disabled={!activeId||!validation.startsWith("Validated")} className="px-3 py-1.5 rounded text-xs bg-emerald-700 disabled:opacity-40">Publish</button>
+          </>
         ) : (
           <span className="text-[10px] text-gray-500 px-2">Read-only (Admin required to edit)</span>
         )}
@@ -516,6 +545,7 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
       {/* ---------- gövde ---------- */}
       <div className="flex-1 min-h-0 flex mt-2 border border-slate-800 rounded-lg overflow-hidden">
         {designMode && <Palette layoutType={layoutType} onAdd={(t) => addWidget(t)} />}
+        {designMode&&<TemplatesPanel onPlace={t=>{const w=createWidget(t.kind==="Symbol"?"symbolInstance":"faceplateInstance",80,80,maxZ+1);w.templateId=t.id;w.templateRevision=t.publishedRevision??t.draftRevision;setWidgets(x=>[...x,w]);setSelectedIds([w.id])}}/>}
 
         <div className="flex-1 min-w-0 relative">
           {loading ? (
@@ -543,6 +573,8 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
                 designMode={designMode}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
+                selectedIds={selectedIds}
+                onSelectionChange={setSelectedIds}
                 onChange={setWidgets}
                 onDropWidget={(type, x, y) => addWidget(type as WidgetType, x, y)}
               />
@@ -562,7 +594,9 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
             onCanvasChange={setCanvas}
           />
         )}
+        {designMode&&<LayersPanel widgets={widgets} selected={selectedIds} onSelect={ids=>{setSelectedIds(ids);setSelectedId(ids.at(-1)??null)}} onChange={setWidgets}/>}
       </div>
+      <div className="text-[10px] px-2 py-1 border-t border-slate-800 text-slate-400">{validation} · PREVIEW / NOT LIVE · {canvas.width??1920}×{canvas.height??1080} · Grid {canvas.showGrid===false?"off":"on"}</div>
     </div>
   );
 }
