@@ -61,7 +61,7 @@ export default function Inspector({
     onChange({ ...widget, binding: { ...binding, ...changes } });
 
   return (
-    <div className="w-72 shrink-0 border-l border-slate-800 bg-slate-950/60 overflow-y-auto">
+    <div className="h-full bg-slate-950/60 overflow-y-auto" data-testid="scada-inspector">
       {/* başlık + eylemler */}
       <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between sticky top-0 bg-slate-950/95 backdrop-blur z-10">
         <div className="min-w-0">
@@ -433,7 +433,7 @@ function CanvasSettingsPanel({
   );
 
   return (
-    <div className="w-72 shrink-0 border-l border-slate-800 bg-slate-950/60 overflow-y-auto">
+    <div className="h-full bg-slate-950/60 overflow-y-auto" data-testid="scada-inspector">
       <div className="px-3 py-2.5 border-b border-slate-800 sticky top-0 bg-slate-950/95 backdrop-blur z-10">
         <div className="text-xs font-semibold text-white flex items-center gap-1.5">
           <Image size={13} /> Canvas Settings

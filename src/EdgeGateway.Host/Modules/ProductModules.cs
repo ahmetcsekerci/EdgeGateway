@@ -149,16 +149,16 @@ internal sealed class HistorianModule() : EdgeModuleBase(EdgeGatewayModules.Hist
 
 internal sealed class AlarmModule() : EdgeModuleBase(EdgeGatewayModules.Alarms, "Alarm evaluation and notification", ModulePlane.Data, [EdgeGatewayModules.Historian], ["Alarm", "Notifications"])
 {
-    public override IReadOnlyList<Type> HostedServices => [typeof(AlarmEvaluatorBootstrap),typeof(AlarmEscalationService)];
-    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IAlarmEngine,AlarmEngine>();s.AddSingleton<IScadaAlarmRepository,SqliteScadaAlarmRepository>();s.AddSingleton<ISmtpSettingsRepository,SqliteSmtpSettingsRepository>();s.AddSingleton<SmtpNotificationService>();s.AddSingleton<AlarmEvaluatorService>();s.AddHostedService<AlarmEvaluatorBootstrap>();s.AddHostedService<AlarmEscalationService>();s.AddSingleton<INotificationRepository,SqliteNotificationRepository>();}
+    public override IReadOnlyList<Type> HostedServices => [typeof(AlarmEvaluatorBootstrap)];
+    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaAlarmRepository,SqliteScadaAlarmRepository>();s.AddSingleton<ISmtpSettingsRepository,SqliteSmtpSettingsRepository>();s.AddSingleton<SmtpNotificationService>();s.AddSingleton<AlarmEvaluatorService>();s.AddHostedService<AlarmEvaluatorBootstrap>();s.AddSingleton<INotificationRepository,SqliteNotificationRepository>();}
     public override void MapEndpoints(WebApplication app)=>app.MapNotificationApi();
 }
 
 internal sealed class VisualizationModule() : EdgeModuleBase(EdgeGatewayModules.Visualization, "SCADA visualization and live telemetry", ModulePlane.Presentation, [EdgeGatewayModules.Historian,EdgeGatewayModules.Alarms,EdgeGatewayModules.Tags], ["Scada"])
 {
     public override IReadOnlyList<Type> HostedServices => [typeof(TelemetryBroadcaster)];
-    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaLayoutRepository,SqliteScadaLayoutRepository>();s.AddSingleton<KioskConfigRepository>();s.AddSingleton<TelemetryBroadcaster>();s.AddHostedService(p=>p.GetRequiredService<TelemetryBroadcaster>());}
-    public override void MapEndpoints(WebApplication app){app.MapScadaApi();app.MapHub<EdgeHub>("/hubs/edge").RequireAuthorization(RbacPolicies.RequireViewer);}
+    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaLayoutRepository,SqliteScadaLayoutRepository>();s.AddSingleton<IScadaEngineeringRepository,SqliteScadaEngineeringRepository>();s.AddSingleton<ScadaRuntimeService>();s.AddSingleton<KioskConfigRepository>();s.AddSingleton<TelemetryBroadcaster>();s.AddHostedService(p=>p.GetRequiredService<TelemetryBroadcaster>());}
+    public override void MapEndpoints(WebApplication app){app.MapScadaApi();app.MapScadaEngineeringApi();app.MapHub<EdgeHub>("/hubs/edge").RequireAuthorization(RbacPolicies.RequireViewer);}
 }
 
 internal sealed class MaintenanceModule() : EdgeModuleBase(EdgeGatewayModules.Maintenance, "Work orders", ModulePlane.Intelligence, [EdgeGatewayModules.Assets,EdgeGatewayModules.Alarms], ["Maintenance"])

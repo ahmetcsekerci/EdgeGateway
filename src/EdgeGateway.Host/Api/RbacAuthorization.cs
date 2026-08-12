@@ -117,9 +117,13 @@ public static class ApiAccessPolicy
         if (resource.Equals("ai", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
         if (resource.Equals("alarm-rules", StringComparison.OrdinalIgnoreCase)) return mutation ? RbacRoleLevel.Supervisor : RbacRoleLevel.Viewer;
         if (resource.Equals("alarm-events", StringComparison.OrdinalIgnoreCase)) return mutation ? RbacRoleLevel.Operator : RbacRoleLevel.Viewer;
+        if (resource.Equals("alarms", StringComparison.OrdinalIgnoreCase) && !mutation) return RbacRoleLevel.Viewer;
         if (resource.Equals("alarms", StringComparison.OrdinalIgnoreCase) && mutation)
-            return segments.Length >= 3 && segments[2].Equals("rules", StringComparison.OrdinalIgnoreCase)
-                ? RbacRoleLevel.Supervisor : RbacRoleLevel.Operator;
+        {
+            if (segments.Length >= 3 && segments[2].Equals("definitions", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
+            if (segments.Length >= 3 && segments[2].Equals("suppressions", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
+            return RbacRoleLevel.Operator;
+        }
         if (resource.Equals("kiosk-configs", StringComparison.OrdinalIgnoreCase) && mutation) return RbacRoleLevel.Admin;
         if (resource.Equals("workorders", StringComparison.OrdinalIgnoreCase))
             return HttpMethods.IsDelete(method) ? RbacRoleLevel.Supervisor : RbacRoleLevel.Operator;

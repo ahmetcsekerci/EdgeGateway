@@ -1,5 +1,25 @@
 # Product Capability Matrix
 
+## C7 addition — Operator SCADA Runtime
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Published-only screen runtime and revision metadata | LOCAL COMPLETE — PR CI PENDING | Viewer-authorized immutable runtime endpoints and C7 lifecycle tests |
+| Batched initial snapshot and semantic rebinding | LOCAL COMPLETE — PR CI PENDING | Runtime resolver, canonical Tag quality/stale metadata, direct and Asset/SemanticRole tests |
+| Race-safe live/reconnect and scoped dispatch | LOCAL COMPLETE — PR CI PENDING | Authenticated SignalR bridge, timestamp-monotonic store, 100/500 subscription cleanup tests |
+| Workstation fit/fullscreen and operator isolation | LOCAL COMPLETE — PR CI PENDING | Uniform fit/letterbox utility and runtime-only canvas without engineering grid/handles |
+| Safe controls, alarm/trend and Faceplate context | COMPLETE (preserved) | Existing SBO/write, Alarm, Historian, pinned template and widget error-boundary paths |
+
+## C6 addition — SCADA Engineering Studio 2.0
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Draft/Validated/Published screens, immutable revisions, atomic publish and rollback | COMPLETE (local; PR CI pending) | C6 screen/revision persistence, runtime-only Published API and lifecycle tests |
+| Multi-select, align/distribute, group, lock/hide, Layers, z-order, grid, zoom/pan, copy and bounded undo | COMPLETE (local; PR CI pending) | Studio toolbar/canvas/Layers and deterministic Vitest suite |
+| Symbol/Faceplate Templates and pinned versions | COMPLETE (local; PR CI pending) | Template/revision persistence and version-isolation tests |
+| Asset + SemanticRole and direct Tag binding | COMPLETE (local; PR CI pending) | Canonical Tags lookup and concrete Tag rebind regression |
+| Validation and versioned import/export | COMPLETE (local; PR CI pending) | Authoritative validator and compatibility/dry-run tests |
+
 **Audit baseline:** `149d322` (current master-equivalent merge), inspected 2026-08-12.
 
 **Rule:** a user-facing capability is `COMPLETE` only when domain, persistence, application workflow, authorized API, UI, observability, and automated tests are connected. Tests alone do not prove runtime integration.
@@ -66,3 +86,13 @@
 ## Intentional boundaries
 
 Safety PLC/SIS behavior, deterministic control, autonomous AI writes, DCS replacement, and mandatory-cloud operation are **INTENTIONALLY OUT OF SCOPE**. Direct PLC/device writes remain human-authorized, server-validated and fail-closed.
+
+## C8 canonical alarm convergence
+
+| Capability | Integration depth | C8 evidence |
+|---|---|---|
+| Canonical alarm definitions and occurrences | Runtime | `alarm_rules` / `alarm_events` are the only evaluator truth; legacy tables are idempotent import sources. |
+| Lifecycle and chatter control | Runtime | Active/Cleared × Ack/Unack state machine, deadband, debounce, on/off delay, quality gating and restart recovery. |
+| Operator actions | Runtime | Authorized, audited acknowledgement, bounded shelving/expiry/unshelve, and distinct definition suppression. |
+| SCADA/Asset/reporting convergence | Runtime | Operations console, widgets, Asset detail, OEE and reporting consume canonical `alarm_events`. |
+| Legacy migration | Qualified | Both AlarmRule/AlarmInstance and ScadaAlarmRule/ScadaAlarmEvent data are preserved with deterministic provenance. |

@@ -25,6 +25,24 @@ public static class ScadaEndpoints
         layouts.MapPost("/{id}/default", SetDefaultLayout);
         layouts.MapDelete("/{id}", DeleteLayout);
 
+        // C8 canonical alarm API. The older /api/alarm-rules and /api/alarm-events
+        // routes below are read/write adapters to these same services and tables.
+        var alarms = app.MapGroup("/api/alarms");
+        alarms.MapGet("/definitions", GetAlarmRules);
+        alarms.MapGet("/definitions/{id}", GetAlarmRule);
+        alarms.MapPost("/definitions", SaveAlarmRule);
+        alarms.MapPut("/definitions/{id}", SaveAlarmRuleById);
+        alarms.MapDelete("/definitions/{id}", DeleteAlarmRule);
+        alarms.MapGet("/active", GetActiveAlarmEvents);
+        alarms.MapGet("/history", GetAlarmEventHistory);
+        alarms.MapGet("/summary", GetAlarmEventSummary);
+        alarms.MapPost("/{id:long}/acknowledge", AcknowledgeAlarmEvent);
+        alarms.MapPost("/acknowledge", AcknowledgeAllAlarmEvents);
+        alarms.MapPost("/{id:long}/shelve", ShelveEvent);
+        alarms.MapPost("/{id:long}/unshelve", UnshelveEvent);
+        alarms.MapPost("/definitions/{id}/suppress", SuppressRule);
+        alarms.MapPost("/definitions/{id}/unsuppress", UnsuppressRule);
+
         // ------------------------------------------- SCADA alarm kuralları
         var rules = app.MapGroup("/api/alarm-rules");
         rules.MapGet("/", GetAlarmRules);
@@ -74,6 +92,9 @@ public static class ScadaEndpoints
         kiosk.MapPost("/", SaveKioskConfig);
         kiosk.MapDelete("/{id}", DeleteKioskConfig);
     }
+
+    public static int NormalizeShelfDurationMinutes(int minutes) => Math.Clamp(minutes, 1, 1440);
+    public static int NormalizeSuppressionDurationMinutes(int minutes) => Math.Clamp(minutes, 1, 10080);
 
     // ======================================================= Kontrol (yazma)
 
@@ -350,9 +371,9 @@ public static class ScadaEndpoints
         ScadaAlarmRule rule,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(rule.TagId))
+        if (string.IsNullOrWhiteSpace(rule.TagId) && (string.IsNullOrWhiteSpace(rule.AssetId) || string.IsNullOrWhiteSpace(rule.SemanticRole)))
         {
-            return Results.BadRequest(new ErrorResponse { Error = "TagId zorunludur." });
+            return Results.BadRequest(new ErrorResponse { Error = "TagId or AssetId + SemanticRole is required." });
         }
 
         if (!AlarmSeverities.IsValid(rule.Severity))
@@ -370,6 +391,11 @@ public static class ScadaEndpoints
                 Error = $"Geçersiz alarmType '{rule.AlarmType}'. " +
                         "Beklenen: HighHigh | High | Low | LowLow | DigitalMatch."
             });
+        }
+
+        if (rule.DelayOnSeconds < 0 || rule.DelayOffSeconds < 0)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "Alarm delays cannot be negative." });
         }
 
         if (rule.Deadband < 0)
@@ -475,7 +501,7 @@ public static class ScadaEndpoints
         ShelveRequest request,
         CancellationToken ct)
     {
-        var duration = Math.Clamp(request.DurationMinutes, 1, 1440); // 1dk - 24sa
+        var duration = NormalizeShelfDurationMinutes(request.DurationMinutes); // 1dk - 24sa
         var until = DateTimeOffset.UtcNow.AddMinutes(duration);
 
         var actor = JwtIdentity.ResolveUser(context.User);
@@ -533,7 +559,7 @@ public static class ScadaEndpoints
         SuppressRequest request,
         CancellationToken ct)
     {
-        var duration = Math.Clamp(request.DurationMinutes, 1, 10080); // 1dk - 7 gün
+        var duration = NormalizeSuppressionDurationMinutes(request.DurationMinutes); // 1dk - 7 gün
         var until = DateTimeOffset.UtcNow.AddMinutes(duration);
 
         var actor = JwtIdentity.ResolveUser(context.User);

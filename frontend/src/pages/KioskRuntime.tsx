@@ -31,7 +31,8 @@ import {
   type ScadaLayout,
   type KioskConfig,
   type KioskMode,
-  getLayouts,
+  getRuntimeLayouts,
+  getRuntimeSnapshot,
   getKioskConfigs,
   saveKioskConfig,
   deleteKioskConfig,
@@ -54,6 +55,7 @@ import {
 import { useTelemetryConnected } from "@/telemetry/useTelemetry";
 import { telemetryStore } from "@/telemetry/TelemetryStore";
 import { useAuth } from "@/auth/AuthContext";
+import { resolveRuntimeDocument, snapshotTagValues, fitScale } from "@/scada/runtime";
 
 // ── Kiosk Health Monitor ──────────────────────────────────────────────────
 /** Tag'lerden gelen son güncellemenin üzerinden STALE_DURATION_THRESHOLD_MS geçmişse "stale" sayılır. */
@@ -121,6 +123,7 @@ export default function KioskRuntime({ layoutType }: Props) {
   const [paused, setPaused] = useState(false);
 
   const [fullscreen, setFullscreen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [barVisible, setBarVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -143,13 +146,15 @@ export default function KioskRuntime({ layoutType }: Props) {
       setError(null);
       try {
         const [ls, cfgs, tg] = await Promise.all([
-          getLayouts(layoutType),
+          getRuntimeLayouts(layoutType),
           getKioskConfigs(layoutType),
           getTags().catch(() => [] as TagDefinition[]),
         ]);
         if (cancelled) return;
 
-        setLayouts(ls);
+        const snapshots = await Promise.all(ls.map(l=>getRuntimeSnapshot(l.id)));
+        snapshots.forEach(s=>telemetryStore.seed(snapshotTagValues(s)));
+        setLayouts(ls.map((l,i)=>({...l,layoutJson:JSON.stringify(resolveRuntimeDocument(parseLayout(l.layoutJson),snapshots[i]))})));
         setConfigs(cfgs);
         setTags(tg);
 
@@ -287,11 +292,13 @@ export default function KioskRuntime({ layoutType }: Props) {
             ? (i - 1 + activeLayouts.length) % activeLayouts.length
             : 0,
         );
+      } else if (e.key === "Escape" && !document.fullscreenElement) {
+        if (settingsOpen) setSettingsOpen(false); else setFocusMode(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleFullscreen, activeLayouts.length]);
+  }, [toggleFullscreen, activeLayouts.length, settingsOpen]);
 
   // ------------------------------------------- otomatik gizlenen kontrol barı
 
@@ -343,9 +350,13 @@ export default function KioskRuntime({ layoutType }: Props) {
   return (
     <div
       ref={rootRef}
-      className="relative w-full bg-[#0b1220] overflow-hidden"
+      className={`bg-[#0b1220] overflow-hidden ${focusMode && !fullscreen ? "fixed inset-x-3 top-3 z-50 shadow-2xl ring-1 ring-cyan-700" : "relative w-full"}`}
       style={{
-        height: fullscreen ? "100vh" : "calc(100vh - 8rem)",
+        height: fullscreen
+          ? "calc(100vh - var(--edge-alarm-banner-height, 0px))"
+          : focusMode
+            ? "calc(100vh - 1.5rem - var(--edge-alarm-banner-height, 0px))"
+            : "calc(100vh - 8rem - var(--edge-alarm-banner-height, 0px))",
         minHeight: 480,
       }}
       onMouseMove={showBar}
@@ -433,13 +444,16 @@ export default function KioskRuntime({ layoutType }: Props) {
           )}
 
           <IconBtn
-            title="Görüntü ayarları"
+            title="Runtime preferences"
             onClick={() => setSettingsOpen((v) => !v)}
             active={settingsOpen}
           >
             <Settings2 size={14} />
           </IconBtn>
-          <IconBtn title="Tam ekran (F11 / F)" onClick={toggleFullscreen}>
+          <IconBtn title={focusMode ? "Exit Runtime Focus" : "Runtime Focus (hide application chrome)"} onClick={() => setFocusMode(v=>!v)} active={focusMode}>
+            <MonitorPlay size={14}/>
+          </IconBtn>
+          <IconBtn title="Browser fullscreen (F11 / F)" onClick={toggleFullscreen}>
             {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </IconBtn>
         </div>
@@ -576,9 +590,8 @@ function ScreenLayer({
     return { designW: w, designH: h };
   }, [doc.widgets]);
 
-  const scale = size.w > 0 && size.h > 0 ? Math.min(size.w / designW, size.h / designH) : 1;
-  const offsetX = Math.max(0, (size.w - designW * scale) / 2);
-  const offsetY = Math.max(0, (size.h - designH * scale) / 2);
+  const fitted = size.w > 0 && size.h > 0 ? fitScale(size.w,size.h,designW,designH) : {scale:1,offsetX:0,offsetY:0};
+  const {scale,offsetX,offsetY}=fitted;
 
   return (
     <div
@@ -608,18 +621,6 @@ function ScreenLayer({
           transformOrigin: "top left",
         }}
       >
-        {/* Izgara arka plan (Grid Engineering teması). */}
-        {canvas.showGrid && (
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              backgroundImage:
-                "linear-gradient(to right, rgba(148,163,184,.14) 1px, transparent 1px)," +
-                "linear-gradient(to bottom, rgba(148,163,184,.14) 1px, transparent 1px)",
-              backgroundSize: `${canvas.gridSize ?? 10}px ${canvas.gridSize ?? 10}px`,
-            }}
-          />
-        )}
         {[...doc.widgets]
           .sort((a, b) => (a.z ?? 0) - (b.z ?? 0))
           .map((w) => {

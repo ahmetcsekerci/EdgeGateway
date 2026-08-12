@@ -87,6 +87,50 @@ public sealed class ScadaLayout
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
+public static class ScadaLifecycle { public const string Draft="Draft"; public const string Validated="Validated"; public const string Published="Published"; }
+public static class ScadaTemplateKinds { public const string Symbol="Symbol"; public const string Faceplate="Faceplate"; }
+
+/// <summary>Stable engineering identity. Runtime configuration is addressed by PublishedRevision only.</summary>
+public sealed class ScadaScreen
+{
+    public string Id { get; set; } = string.Empty; public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty; public string Type { get; set; } = LayoutTypes.ScadaProcess;
+    public int CanvasWidth { get; set; } = 1920; public int CanvasHeight { get; set; } = 1080;
+    public string Lifecycle { get; set; } = ScadaLifecycle.Draft; public int DraftRevision { get; set; } = 1;
+    public int? PublishedRevision { get; set; } public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } public DateTimeOffset? PublishedAt { get; set; }
+    public string? PublishedBy { get; set; } public string MetadataJson { get; set; } = "{}";
+}
+public sealed class ScadaScreenRevision
+{
+    public string ScreenId { get; set; } = string.Empty; public int Revision { get; set; }
+    public string Lifecycle { get; set; } = ScadaLifecycle.Draft; public string DocumentJson { get; set; } = "{}";
+    public string Fingerprint { get; set; } = string.Empty; public string ChangedBy { get; set; } = string.Empty;
+    public string ChangeSummary { get; set; } = string.Empty; public DateTimeOffset ChangedAt { get; set; }
+    public int? PreviousPublishedRevision { get; set; }
+}
+public sealed class ScadaTemplate
+{
+    public string Id { get; set; } = string.Empty; public string Name { get; set; } = string.Empty;
+    public string Kind { get; set; } = ScadaTemplateKinds.Symbol; public int DraftRevision { get; set; } = 1;
+    public int? PublishedRevision { get; set; } public string DocumentJson { get; set; } = "{}";
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+public sealed class ScadaTemplateRevision
+{
+    public string TemplateId { get; set; } = string.Empty; public int Revision { get; set; }
+    public string Kind { get; set; } = string.Empty; public string DocumentJson { get; set; } = "{}";
+    public string Fingerprint { get; set; } = string.Empty; public string ChangedBy { get; set; } = string.Empty;
+    public DateTimeOffset ChangedAt { get; set; }
+}
+public sealed class ScadaValidationIssue { public string Severity { get; set; }="Error"; public string Code { get; set; }=string.Empty; public string Message { get; set; }=string.Empty; public string? ObjectId { get; set; } }
+public sealed class ScadaValidationResult { public bool IsValid => Issues.All(x=>x.Severity!="Error"); public int CandidateRevision { get; set; } public List<ScadaValidationIssue> Issues { get; set; }=[]; }
+public sealed class ScadaPackage { public string Format { get; set; }="EdgeGateway.Scada"; public int FormatVersion { get; set; }=1; public string SchemaCompatibility { get; set; }="C6"; public DateTimeOffset ExportedAt { get; set; } public List<ScadaScreen> Screens { get; set; }=[]; public List<ScadaScreenRevision> Revisions { get; set; }=[]; public List<ScadaTemplate> Templates { get; set; }=[]; public List<ScadaTemplateRevision> TemplateRevisions { get; set; }=[]; }
+public sealed class ScadaRuntimeScreen { public string Id{get;set;}=string.Empty;public string Name{get;set;}=string.Empty;public string Description{get;set;}=string.Empty;public string Type{get;set;}=LayoutTypes.ScadaProcess;public int CanvasWidth{get;set;}public int CanvasHeight{get;set;}public int PublishedRevision{get;set;}public DateTimeOffset? PublishedAt{get;set;}public string DocumentJson{get;set;}="{}"; }
+public sealed class ScadaRuntimeBinding { public string BindingKey{get;set;}=string.Empty;public string? TagId{get;set;}public string? AssetId{get;set;}public string? SemanticRole{get;set;}public bool Resolved{get;set;}public string? Reason{get;set;} }
+public sealed class ScadaRuntimeValue { public string BindingKey{get;set;}=string.Empty;public string? TagId{get;set;}public double? Value{get;set;}public int? Quality{get;set;}public string State{get;set;}="Unavailable";public DateTimeOffset? Timestamp{get;set;}public int? StaleAfterMs{get;set;} }
+public sealed class ScadaRuntimeSnapshot { public string ScreenId{get;set;}=string.Empty;public int PublishedRevision{get;set;}public DateTimeOffset GeneratedAt{get;set;}public List<ScadaRuntimeBinding> Bindings{get;set;}=[];public List<ScadaRuntimeValue> Values{get;set;}=[]; }
+
 /// <summary>
 /// SCADA alarm kuralı: bir etiketi belirli bir eşiğe göre izler.
 /// </summary>
@@ -98,6 +142,15 @@ public sealed class ScadaAlarmRule
     public string TagId { get; set; } = string.Empty;
 
     public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public string? AssetId { get; set; }
+    public string? SemanticRole { get; set; }
+    public int Priority { get; set; } = 500;
+    public bool AcknowledgementRequired { get; set; } = true;
+    public bool Latched { get; set; }
+    public int ConfigurationVersion { get; set; } = 1;
+    public DateTimeOffset? ArchivedAt { get; set; }
 
     /// <summary><see cref="AlarmSeverities"/>.</summary>
     public string Severity { get; set; } = AlarmSeverities.Warning;
@@ -113,6 +166,12 @@ public sealed class ScadaAlarmRule
     /// eşik civarında salınan sinyallerde alarm yağmurunu (chattering) engeller.
     /// </summary>
     public double Deadband { get; set; }
+
+    /// <summary>Condition must remain active for this duration before activation.</summary>
+    public int DelayOnSeconds { get; set; }
+
+    /// <summary>Return condition must remain stable for this duration before return-to-normal.</summary>
+    public int DelayOffSeconds { get; set; }
 
     public bool IsEnabled { get; set; } = true;
 
@@ -140,6 +199,8 @@ public sealed class ScadaAlarmRule
     /// gövdesinden değil JWT principal'ından türetilir.
     /// </summary>
     public string? SuppressedBy { get; set; }
+    public DateTimeOffset? SuppressedAt { get; set; }
+    public string? SuppressionSource { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -168,6 +229,11 @@ public sealed class ScadaAlarmEvent
 
     public double ValueAtTrigger { get; set; }
     public double ThresholdValue { get; set; }
+    public string MessageSnapshot { get; set; } = string.Empty;
+    public string UnitSnapshot { get; set; } = string.Empty;
+    public int? QualitySnapshot { get; set; }
+    public string? AssetIdSnapshot { get; set; }
+    public string? SemanticRoleSnapshot { get; set; }
 
     public DateTimeOffset TriggeredAt { get; set; }
     public DateTimeOffset? ClearedAt { get; set; }
@@ -205,6 +271,7 @@ public sealed class ScadaAlarmEvent
 
     /// <summary>Rafa kaldıran kullanıcı / operatör kimliği.</summary>
     public string? ShelvedBy { get; set; }
+    public DateTimeOffset? ShelvedAt { get; set; }
 
     /// <summary>Rafa kaldırma sebebi (denetim için).</summary>
     public string? ShelvedReason { get; set; }

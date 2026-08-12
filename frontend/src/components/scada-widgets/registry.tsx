@@ -25,6 +25,7 @@ import {
   Cog,
   Waypoints,
   MoveHorizontal,
+  Boxes,
 } from "lucide-react";
 import type { WidgetType } from "./types";
 import {
@@ -55,6 +56,7 @@ import {
   StatusMatrixWidget,
 } from "./ExecutiveWidgets";
 import { TrendWidget } from "./TrendWidget";
+import { FaceplateInstanceWidget, SymbolInstanceWidget } from "./TemplateWidgets";
 
 export interface WidgetDefinition {
   type: WidgetType;
@@ -72,6 +74,14 @@ export interface WidgetDefinition {
 }
 
 export const WIDGET_DEFINITIONS: WidgetDefinition[] = [
+  {
+    type: "symbolInstance", label: "Symbol Template", icon: Boxes,
+    component: SymbolInstanceWidget, group: "process",
+  },
+  {
+    type: "faceplateInstance", label: "Faceplate Template", icon: Gauge,
+    component: FaceplateInstanceWidget, group: "process",
+  },
   // ---------- Süreç ----------
   {
     type: "tank",

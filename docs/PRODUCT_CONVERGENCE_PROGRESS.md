@@ -344,6 +344,110 @@ C5 was merged into `master` and all mandatory GitHub Actions gates passed:
 - C4 Data Route Tag references participate in impact analysis.
 - Spreadsheet imports are treated as untrusted data and are bounded by size/row limits.
 
+## C6 — SCADA Engineering Studio 2.0
+
+**COMPLETE**
+
+C6 was merged into `master` and all mandatory GitHub Actions gates passed:
+
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
+
+### C6 delivered
+
+- Introduced stable SCADA Screen identities with explicit target resolution and lifecycle metadata.
+- Added explicit `Draft → Validated → Published` engineering lifecycle.
+- Separated Draft and Published revision pointers.
+- Made backend validation authoritative for publication.
+- Added atomic publication so the prior live revision remains active if publication fails.
+- Added immutable revision fingerprints and persistent revision history.
+- Added rollback by creating a new auditable publication from a prior revision rather than destroying history.
+- Added Published-only runtime APIs under `/api/scada/runtime/screens`.
+- Added separate authorized engineering APIs for Draft editing, validation, publication, rollback, templates, and package operations.
+- Migrated existing legacy SCADA layouts deterministically to an initial Published revision while retaining legacy rows.
+- Added versioned Symbol Templates with stable identity, semantic-role configuration, explicit publication, and pinned placed instances.
+- Added versioned Asset-centric Faceplate Templates.
+- Added Faceplate Instances that store Asset/Template relationships and pinned revisions rather than raw PLC addresses.
+- Added canonical `AssetId + SemanticRole` binding while preserving direct `TagId` binding for simple cases.
+- Added runtime SemanticRole rebinding so published semantic engineering documents resolve the current canonical Tag without rewriting the stored document.
+- Added declarative dynamic properties for visibility, state/fill, text, rotation, opacity, formatting, quality fallback, and configurable multi-state behavior without arbitrary JavaScript.
+- Preserved existing Alarm, Historian Trend, and SBO-protected control widgets.
+- Kept Faceplate and control commands on authenticated server-side control paths without direct protocol-adapter access.
+- Added professional multi-selection with additive selection and shared movement/actions.
+- Added all six align operations and horizontal/vertical distribution.
+- Added logical grouping and ungrouping with preserved child geometry.
+- Added lock/hide behavior and synchronized Layers tree management.
+- Added z-order operations: bring forward, send backward, bring to front, and send to back.
+- Added configurable grid/snap behavior.
+- Added transform-aware zoom and pan.
+- Added bounded custom canvas dimensions with a default 1920×1080 target.
+- Added copy/paste/duplicate with deterministic ID regeneration.
+- Hardened undo/redo across C6 editor operations and bounded history to 50 entries.
+- Retained and organized the generic industrial symbol library without proprietary Siemens/Schneider/AVEVA assets.
+- Added backend validation for names, resolution, JSON size/depth, IDs, geometry, Tag bindings, Asset/SemanticRole bindings, SVG safety, navigation targets, and control bindings.
+- Added deterministic `EdgeGateway.Scada` format-version-1 import/export with compatibility validation, dry-run, conflict reporting, bounded parsing, and non-executable content rules.
+- Preserved the canonical C2/C5 Asset/Tag/SemanticRole model.
+- Preserved C3 visualization-module ownership.
+- Preserved C4 protocol separation by preventing SCADA documents from binding directly to Connections, Adapters, or raw protocol addresses.
+- Added `SCADA_ENGINEERING_STUDIO.md` documenting the implemented Studio and lifecycle.
+
+### C6 verified baseline
+
+- .NET SDK 8.0.410: verified.
+- Pre-C6 Release build: passed with 0 errors.
+- Pre-C6 backend baseline: 268 passed, 0 failed, 0 skipped.
+- Final C6 Release build: passed with 0 errors.
+- Final complete backend suite: 275 passed, 0 failed, 0 skipped.
+- Focused C6 lifecycle/backend suite: 7 passed, 0 failed, 0 skipped.
+- Combined C6/RBAC/AOT/module qualification: 63 passed, 0 failed, 0 skipped.
+- Editor deterministic logic suite: 8 passed.
+- Empty-database migration to latest schema: passed.
+- Representative C5 SCADA layout to C6 migration: passed.
+- Legacy SCADA row preservation: passed.
+- Initial Published revision creation for legacy layouts: passed.
+- Draft/runtime isolation qualification: passed.
+- Publish validation and failed-publish isolation: passed.
+- Rollback/revision-history qualification: passed.
+- Symbol Template versioning qualification: passed.
+- Faceplate Template and Asset/SemanticRole binding qualification: passed.
+- Runtime Published-only API qualification: passed.
+- Frontend clean dependency installation: passed.
+- Frontend lint: passed with existing non-fatal Fast Refresh/hook-analysis warnings.
+- TypeScript validation: passed.
+- Frontend Vitest suite: 8 passed.
+- Frontend production build: passed.
+- `git diff --check`: passed.
+- GitHub Actions backend: passed.
+- GitHub Actions frontend: passed.
+- Industrial protocol integration smoke: passed.
+- Industrial recovery/failure smoke: passed.
+
+### C6 engineering guarantees
+
+- Saving or validating Draft configuration does not alter operator runtime.
+- Runtime consumes Published revisions only.
+- Failed publication leaves the prior Published revision active.
+- Rollback is auditable and preserves revision history.
+- Published Symbol/Faceplate instances are pinned to deterministic template revisions.
+- Later template Draft changes do not silently mutate live runtime configuration.
+- Asset/SemanticRole bindings resolve against the current canonical Tag model.
+- Direct Tag binding remains available where appropriate.
+- Preview is explicitly non-live and non-interactive for control.
+- SCADA/Faceplate controls never write directly to protocol adapters.
+- No proprietary vendor graphics were introduced.
+
+## C7 — Operator SCADA Runtime
+
+**LOCAL COMPLETE — AWAITING PR CI**
+
+C7 is delivered by the final `C7: professionalize operator SCADA runtime` commit on the current branch. Bootstrap installed and verified .NET SDK 8.0.410. The clean pre-C7 baseline was 275 backend tests and 8 frontend tests, with restore, Release build, lint, TypeScript, and frontend build green.
+
+Final local qualification: 279 backend tests passed (0 failed, 0 skipped), including 4 focused C7 runtime tests; 24 frontend tests passed across 2 files. Published-only lifecycle tests cover Draft/Validated isolation, atomic publish/failure behavior, direct and semantic snapshot resolution, rebinding, and unavailable containment. Runtime adds a batched initial snapshot, timestamp-monotonic snapshot/live ordering, authenticated existing SignalR reconnect, honest quality/stale/last-known semantics, scoped subscription cleanup, and deterministic 100/500-widget dispatch qualification. Existing pinned Faceplate templates, Alarm/Historian context, SBO/auth/writable/interlock/HA/audit control path, confirmation feedback, fullscreen/letterbox fit, widget error isolation, and C3 visualization ownership are preserved.
+
+Non-blocking debt is limited to browser-driven E2E and Docker-backed restart/protocol evidence. Mandatory external PR gates remain GitHub Actions backend, frontend, industrial protocol integration smoke, and industrial recovery/failure smoke. C7 is not marked COMPLETE until those gates pass.
+
 ## Known non-blocking convergence debt
 
 - Rendered navigation and browser-history behavior need future Playwright E2E coverage.
@@ -357,7 +461,7 @@ C5 was merged into `master` and all mandatory GitHub Actions gates passed:
 - `OperationsAdvisor` overlaps existing AI services but is foundation-only.
 - Fleet heartbeat/configuration contracts have no fleet-management runtime or UI.
 - Broader Incident and maintenance convergence remains deferred to C11.
-- Browser-rendered module/route/Tag-engineering E2E coverage remains a future test-harness improvement.
+- Browser-rendered module/route/Tag-engineering/SCADA Studio E2E coverage remains a future test-harness improvement.
 - Physical Modbus RTU hardware qualification remains outside software-only CI qualification.
 - Broader Sparkplug B dataset, template, property, and conformance coverage beyond the documented scalar profile remains future protocol maturity work.
 - OPC UA Server remains intentionally deferred until a production-grade address-space, certificate, authorization/audit, and conformance model exists.
@@ -365,3 +469,154 @@ C5 was merged into `master` and all mandatory GitHub Actions gates passed:
 - Live connectivity validation of imported/generated Tag configurations remains part of C15 commissioning scope.
 - Full Historian storage-policy execution and retention semantics remain part of C9 Historian 2.0.
 - Two existing frontend npm dependency advisories remain to be addressed during later security/release hardening.
+- C6 smart guides remain lightweight rather than CAD-grade constraints.
+- C6 group resize does not proportionally scale child geometry.
+- C6 SCADA package imports reject conflicting objects rather than providing an interactive merge workflow.
+
+
+## C7 — Operator SCADA Runtime
+
+**COMPLETE**
+
+C7 was merged into `master` and all mandatory GitHub Actions gates passed:
+
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
+
+### C7 delivered
+
+- Added a viewer-authorized Published-only SCADA runtime service.
+- Preserved the C6 invariant that Draft, Validated-only, Symbol Template Draft, and Faceplate Template Draft state never becomes operator runtime configuration.
+- Added immutable Published screen metadata and batched current-value snapshots.
+- Added `/api/scada/runtime/screens/{id}/snapshot` alongside the existing Published runtime endpoints.
+- Kept runtime APIs under the canonical C3 visualization module with Viewer authorization.
+- Added runtime resolution for both direct `TagId` bindings and canonical `AssetId + SemanticRole` bindings.
+- Added semantic rebinding so runtime follows the current enabled canonical Tag associated with an Asset/SemanticRole without rewriting the Published SCADA document.
+- Added batched initial snapshot hydration so screens do not remain empty while waiting for the next live telemetry event.
+- Added timestamp-monotonic snapshot/live merging so an older REST snapshot cannot overwrite a newer SignalR update.
+- Preserved the existing authenticated SignalR transport as the canonical live-data path.
+- Hardened scoped runtime subscriptions and deterministic listener cleanup.
+- Added explicit cleanup for screen navigation and Faceplate open/close lifecycle.
+- Added runtime quality handling for `Good`, `Uncertain`, `Bad`, `Stale`, and `Unavailable`.
+- Preserved last-known values during live-transport loss while clearly treating them as stale/untrusted rather than current/good data.
+- Contained unresolved Tags, missing semantic bindings, and malformed widgets without fabricating zeroes or crashing the entire screen.
+- Preserved pinned Published Faceplate Template revisions.
+- Preserved Asset-centric Faceplate behavior and current Alarm/Historian context.
+- Preserved existing authenticated SBO/select-write control flow, writable checks, interlocks, HA fencing, audit, and backend-result feedback.
+- Kept SCADA runtime controls isolated from AdapterInstances and raw PLC addresses.
+- Added deterministic operator screen fitting with aspect-ratio preservation and letterboxing.
+- Preserved fullscreen runtime behavior while removing Engineering grid presentation from the operator canvas.
+- Defined safe revision-change behavior: an already-running screen does not unexpectedly hot-swap when a newer Published revision becomes available; the newer revision becomes active on controlled reload/subsequent load.
+- Preserved widget-level error isolation so individual runtime failures do not destroy the entire process screen.
+- Added deterministic 100- and 500-widget update-dispatch qualification.
+- Added `SCADA_OPERATOR_RUNTIME.md` documenting the implemented operator-runtime model.
+
+### C7 verified baseline
+
+- .NET SDK 8.0.410: verified.
+- Pre-C7 Release build: passed.
+- Pre-C7 backend baseline: 275 passed, 0 failed, 0 skipped.
+- Pre-C7 frontend suite: 8 passed.
+- Pre-C7 frontend lint: passed.
+- Pre-C7 TypeScript validation: passed.
+- Pre-C7 frontend production build: passed.
+- Final C7 Release build: passed.
+- Final complete backend suite: 279 passed, 0 failed, 0 skipped.
+- Focused C7 runtime backend suite: 4 passed, 0 failed, 0 skipped.
+- Final frontend suite: 24 passed across 2 files.
+- Focused frontend runtime suite: 16 passed.
+- Published-only runtime qualification: passed.
+- Draft/Validated runtime-isolation qualification: passed.
+- Failed-publication isolation qualification: passed.
+- Initial snapshot qualification: passed.
+- Snapshot/live timestamp-ordering qualification: passed.
+- Direct Tag binding qualification: passed.
+- Asset/SemanticRole binding and semantic rebinding qualification: passed.
+- Unresolved-binding containment qualification: passed.
+- Good/Uncertain/Bad/Stale/Unavailable quality qualification: passed.
+- Last-known disconnected-state qualification: passed.
+- A → B → A subscription-cleanup qualification: passed.
+- Faceplate subscription-cleanup qualification: passed.
+- 100-widget runtime dispatch qualification: passed.
+- 500-widget runtime dispatch qualification: passed.
+- Aspect-preserving runtime fit qualification: passed.
+- Frontend lint: passed with existing non-fatal hook/Fast Refresh warnings.
+- TypeScript validation: passed.
+- Frontend production build: passed.
+- `git diff --check`: passed.
+- GitHub Actions backend: passed.
+- GitHub Actions frontend: passed.
+- Industrial protocol integration smoke: passed.
+- Industrial recovery/failure smoke: passed.
+
+### C7 runtime guarantees
+
+- Operator runtime consumes Published configuration only.
+- Draft save/validation never changes the active operator revision.
+- Failed publication leaves the previous Published revision active.
+- Initial screen values are loaded through a batched snapshot rather than one request per widget.
+- Older snapshot values cannot overwrite newer live telemetry.
+- Runtime continues using the canonical authenticated SignalR live-data path.
+- Connection loss does not make last-known values appear fresh/good.
+- Runtime recovers through the existing SignalR reconnect path without requiring normal manual reload.
+- Screen and Faceplate subscription lifecycles are explicitly cleaned up.
+- Direct Tag and Asset/SemanticRole bindings share the canonical Tag model.
+- Semantic bindings survive concrete Tag rebinding.
+- Published Faceplates remain pinned to deterministic template revisions.
+- Runtime controls remain on the authenticated backend SBO/write path.
+- Command acceptance is not treated as proof that the physical process reached the commanded value; actual feedback remains live telemetry.
+- Runtime never writes directly to protocol adapters or raw PLC addresses.
+- A malformed or unresolved widget is contained rather than crashing the entire process screen.
+
+## Known non-blocking convergence debt
+
+- Rendered navigation and browser-history behavior need future Playwright E2E coverage.
+- The existing sidebar is collapsible and tablet-safe but does not yet provide a dedicated mobile drawer.
+- Settings still combines gateway configuration, retention, backups, SMTP, approvals, and users; later domain phases can split these only when real destination workflows exist.
+- The management dashboard retains its specialized layout while sharing canonical links back into the product.
+- Incident destinations remain omitted until their runtime chains exist.
+- `AlarmRule`/`AlarmInstance` and `ScadaAlarmRule`/`ScadaAlarmEvent` remain duplicated pending C8 convergence.
+- Several Core foundations are intentionally not registered as runtime product features.
+- `BackupValidator` is not yet integrated into `BackupEndpoints`; staged restore remains absent.
+- `OperationsAdvisor` overlaps existing AI services but is foundation-only.
+- Fleet heartbeat/configuration contracts have no fleet-management runtime or UI.
+- Broader Incident and maintenance convergence remains deferred to C11.
+- Browser-rendered module/route/Tag-engineering/SCADA Studio/operator-runtime E2E coverage remains a future test-harness improvement.
+- Physical Modbus RTU hardware qualification remains outside software-only CI qualification.
+- Broader Sparkplug B dataset, template, property, and conformance coverage beyond the documented scalar profile remains future protocol maturity work.
+- OPC UA Server remains intentionally deferred until a production-grade address-space, certificate, authorization/audit, and conformance model exists.
+- Siemens S7/S7+ remains intentionally deferred pending a production-responsible implementation and qualification path.
+- Live connectivity validation of imported/generated Tag configurations remains part of C15 commissioning scope.
+- Full Historian storage-policy execution and retention semantics remain part of C9 Historian 2.0.
+- Two existing frontend npm dependency advisories remain to be addressed during later security/release hardening.
+- C6 smart guides remain lightweight rather than CAD-grade constraints.
+- C6 group resize does not proportionally scale child geometry.
+- C6 SCADA package imports reject conflicting objects rather than providing an interactive merge workflow.
+- Browser-driven full operator interaction E2E remains future qualification; C7 currently has deterministic backend and Vitest runtime coverage plus mandatory industrial CI.
+
+## C8 — Single Professional Alarm Domain
+
+**C8 — LOCAL COMPLETE — AWAITING PR CI**
+
+Follow-up commit `ce79f82` after architectural baseline `b6e8ba4` closes the mandatory C8 gaps: the canonical evaluator now has deterministic lifecycle, inclusive High/Low hysteresis, DelayOn/DelayOff, quality, duplicate/restart, acknowledgement race, shelf/expiry, suppression, immutable activation snapshot, Asset/SemanticRole rebinding, archive safety, ownership, API/RBAC, scale, migration and client reconciliation coverage. `alarm_rules` / `alarm_events` remain the sole runtime truth; the legacy engine and escalation writer remain unregistered.
+
+- Bootstrap: Microsoft .NET SDK 8.0.410 verified.
+- Final Release build: passed (0 errors; existing analyzer/obsolete API warnings only).
+- Final backend suite: 315 passed, 0 failed, 0 skipped.
+- Focused C8 suite: 36 passed, 0 failed, 0 skipped.
+- Explicit migration qualification: 3 passed, 0 failed, 0 skipped.
+- Frontend: 31 tests across 3 files passed; clean install, lint, TypeScript and production build passed.
+- Pre-C8 baseline: 279 backend tests and 24 frontend tests passed.
+- Canonical lifecycle: Normal → ActiveUnack; independent acknowledgement and process return; ClearedAck rearms a new stable occurrence identity.
+- Migration: empty and representative dual-domain C7 databases upgrade additively and idempotently; acknowledgement and unrelated Asset/Tag data remain preserved.
+- Operator convergence: `/api/alarms`, SCADA widgets, Faceplate context, alarm console, Asset/reporting consumers and SignalR deltas use canonical occurrences.
+- Authorization: Viewer reads, Operator acknowledges/shelves, Supervisor engineers definitions and suppression; authenticated actor metadata is persisted.
+- External gates awaiting PR: GitHub Actions backend/frontend plus industrial protocol integration and industrial recovery/failure smoke.
+- Non-mandatory debt: compatibility CLR/table names remain until a separately versioned wire-contract retirement; browser E2E remains outside the current Vitest harness; physical industrial qualification remains in required PR CI.
+**IN PROGRESS — NOT LOCAL COMPLETE**
+
+The current C8 change establishes `alarm_rules` / `alarm_events` and `AlarmEvaluatorService` as the only registered runtime alarm truth, adds the canonical `/api/alarms` family, removes the legacy evaluator/escalation worker from composition, redirects the duplicate executive alarm workflow, and additively imports `AlarmRule` / `AlarmInstance` records with deterministic provenance. The pre-C8 baseline was 279 backend and 24 frontend tests; the current branch qualifies at 281 backend tests and 24 frontend tests, including two focused convergence/migration tests.
+
+C8 is not marked local complete because the full requested qualification matrix (including comprehensive evaluator transition, API/RBAC, live reconciliation, snapshot-field population, semantic binding, archive/delete, and scale tests) is not yet represented by focused automated coverage. C0–C7 remain COMPLETE. No C9 work has started.

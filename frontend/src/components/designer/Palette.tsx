@@ -32,7 +32,7 @@ export default function Palette({ layoutType, onAdd }: Props) {
   ] as const;
 
   return (
-    <div className="w-44 shrink-0 border-r border-slate-800 bg-slate-950/60 overflow-y-auto">
+    <div className="h-full bg-slate-950/60 overflow-y-auto" data-testid="widget-library">
       {groups.map((g) => (
         <div key={g.key}>
           <div className="px-3 py-2 text-[10px] uppercase tracking-wider text-slate-500 sticky top-0 bg-slate-950/95 backdrop-blur">
@@ -50,7 +50,8 @@ export default function Palette({ layoutType, onAdd }: Props) {
                     e.dataTransfer.effectAllowed = "copy";
                   }}
                   onClick={() => onAdd(def.type)}
-                  title={`${def.label} — sürükleyin veya tıklayın`}
+                  title={`${def.label} — drag to the canvas or click to add`}
+                  aria-label={`Add ${def.label} to canvas`}
                   className="flex flex-col items-center gap-1 p-2 rounded border border-slate-800 bg-slate-900/60 hover:border-cyan-700 hover:bg-slate-800/60 transition-colors cursor-grab active:cursor-grabbing"
                 >
                   <Icon size={16} className="text-cyan-400" />
