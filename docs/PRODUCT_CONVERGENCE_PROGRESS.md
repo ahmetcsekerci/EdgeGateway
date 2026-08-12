@@ -346,19 +346,97 @@ C5 was merged into `master` and all mandatory GitHub Actions gates passed:
 
 ## C6 — SCADA Engineering Studio 2.0
 
-**LOCAL COMPLETE — AWAITING PR CI**
+**COMPLETE**
 
-- C6 commit: `C6: professionalize SCADA engineering studio` (this changeset).
-- Bootstrap: official .NET installer succeeded; SDK 8.0.410 verified.
-- Pre-C6 baseline: Release build passed; 268 backend tests passed, 0 failed, 0 skipped; frontend clean install/lint/TypeScript/build passed.
-- Final backend: Release build passed; 275 passed, 0 failed, 0 skipped. Focused C6 lifecycle suite: 7 passed; combined C6/RBAC/AOT/module qualification: 63 passed.
-- Migration: empty database and representative C5 legacy SCADA layout upgrades passed, retaining the legacy row and creating its initial Published revision.
-- Frontend: clean install, lint (existing warnings only), standalone TypeScript, production build and 8 deterministic editor tests passed.
-- Lifecycle: Draft/Validated/Published, authoritative validation, atomic publish, immutable revision history, failed-publish isolation and rollback are implemented; runtime endpoints expose Published only.
-- Templates/bindings: versioned Symbol and Faceplate Templates, Asset/SemanticRole resolution with concrete Tag rebinding, direct Tag binding and safe control boundaries are implemented.
-- Editor: usable multi-select, all align/distribute modes, group/ungroup, multi-move, lock/hide, Layers, z-order, grid/snap, zoom/pan, custom resolution, copy/paste/duplicate and bounded undo/redo are implemented.
-- Non-blocking debt: smart guides remain lightweight grid/edge aids; browser E2E remains future qualification. No mandatory C6 gap is known.
-- Awaiting external PR gates: GitHub Actions backend/frontend plus industrial protocol integration and recovery/failure smoke.
+C6 was merged into `master` and all mandatory GitHub Actions gates passed:
+
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
+
+### C6 delivered
+
+- Introduced stable SCADA Screen identities with explicit target resolution and lifecycle metadata.
+- Added explicit `Draft → Validated → Published` engineering lifecycle.
+- Separated Draft and Published revision pointers.
+- Made backend validation authoritative for publication.
+- Added atomic publication so the prior live revision remains active if publication fails.
+- Added immutable revision fingerprints and persistent revision history.
+- Added rollback by creating a new auditable publication from a prior revision rather than destroying history.
+- Added Published-only runtime APIs under `/api/scada/runtime/screens`.
+- Added separate authorized engineering APIs for Draft editing, validation, publication, rollback, templates, and package operations.
+- Migrated existing legacy SCADA layouts deterministically to an initial Published revision while retaining legacy rows.
+- Added versioned Symbol Templates with stable identity, semantic-role configuration, explicit publication, and pinned placed instances.
+- Added versioned Asset-centric Faceplate Templates.
+- Added Faceplate Instances that store Asset/Template relationships and pinned revisions rather than raw PLC addresses.
+- Added canonical `AssetId + SemanticRole` binding while preserving direct `TagId` binding for simple cases.
+- Added runtime SemanticRole rebinding so published semantic engineering documents resolve the current canonical Tag without rewriting the stored document.
+- Added declarative dynamic properties for visibility, state/fill, text, rotation, opacity, formatting, quality fallback, and configurable multi-state behavior without arbitrary JavaScript.
+- Preserved existing Alarm, Historian Trend, and SBO-protected control widgets.
+- Kept Faceplate and control commands on authenticated server-side control paths without direct protocol-adapter access.
+- Added professional multi-selection with additive selection and shared movement/actions.
+- Added all six align operations and horizontal/vertical distribution.
+- Added logical grouping and ungrouping with preserved child geometry.
+- Added lock/hide behavior and synchronized Layers tree management.
+- Added z-order operations: bring forward, send backward, bring to front, and send to back.
+- Added configurable grid/snap behavior.
+- Added transform-aware zoom and pan.
+- Added bounded custom canvas dimensions with a default 1920×1080 target.
+- Added copy/paste/duplicate with deterministic ID regeneration.
+- Hardened undo/redo across C6 editor operations and bounded history to 50 entries.
+- Retained and organized the generic industrial symbol library without proprietary Siemens/Schneider/AVEVA assets.
+- Added backend validation for names, resolution, JSON size/depth, IDs, geometry, Tag bindings, Asset/SemanticRole bindings, SVG safety, navigation targets, and control bindings.
+- Added deterministic `EdgeGateway.Scada` format-version-1 import/export with compatibility validation, dry-run, conflict reporting, bounded parsing, and non-executable content rules.
+- Preserved the canonical C2/C5 Asset/Tag/SemanticRole model.
+- Preserved C3 visualization-module ownership.
+- Preserved C4 protocol separation by preventing SCADA documents from binding directly to Connections, Adapters, or raw protocol addresses.
+- Added `SCADA_ENGINEERING_STUDIO.md` documenting the implemented Studio and lifecycle.
+
+### C6 verified baseline
+
+- .NET SDK 8.0.410: verified.
+- Pre-C6 Release build: passed with 0 errors.
+- Pre-C6 backend baseline: 268 passed, 0 failed, 0 skipped.
+- Final C6 Release build: passed with 0 errors.
+- Final complete backend suite: 275 passed, 0 failed, 0 skipped.
+- Focused C6 lifecycle/backend suite: 7 passed, 0 failed, 0 skipped.
+- Combined C6/RBAC/AOT/module qualification: 63 passed, 0 failed, 0 skipped.
+- Editor deterministic logic suite: 8 passed.
+- Empty-database migration to latest schema: passed.
+- Representative C5 SCADA layout to C6 migration: passed.
+- Legacy SCADA row preservation: passed.
+- Initial Published revision creation for legacy layouts: passed.
+- Draft/runtime isolation qualification: passed.
+- Publish validation and failed-publish isolation: passed.
+- Rollback/revision-history qualification: passed.
+- Symbol Template versioning qualification: passed.
+- Faceplate Template and Asset/SemanticRole binding qualification: passed.
+- Runtime Published-only API qualification: passed.
+- Frontend clean dependency installation: passed.
+- Frontend lint: passed with existing non-fatal Fast Refresh/hook-analysis warnings.
+- TypeScript validation: passed.
+- Frontend Vitest suite: 8 passed.
+- Frontend production build: passed.
+- `git diff --check`: passed.
+- GitHub Actions backend: passed.
+- GitHub Actions frontend: passed.
+- Industrial protocol integration smoke: passed.
+- Industrial recovery/failure smoke: passed.
+
+### C6 engineering guarantees
+
+- Saving or validating Draft configuration does not alter operator runtime.
+- Runtime consumes Published revisions only.
+- Failed publication leaves the prior Published revision active.
+- Rollback is auditable and preserves revision history.
+- Published Symbol/Faceplate instances are pinned to deterministic template revisions.
+- Later template Draft changes do not silently mutate live runtime configuration.
+- Asset/SemanticRole bindings resolve against the current canonical Tag model.
+- Direct Tag binding remains available where appropriate.
+- Preview is explicitly non-live and non-interactive for control.
+- SCADA/Faceplate controls never write directly to protocol adapters.
+- No proprietary vendor graphics were introduced.
 
 ## Known non-blocking convergence debt
 
@@ -373,7 +451,7 @@ C5 was merged into `master` and all mandatory GitHub Actions gates passed:
 - `OperationsAdvisor` overlaps existing AI services but is foundation-only.
 - Fleet heartbeat/configuration contracts have no fleet-management runtime or UI.
 - Broader Incident and maintenance convergence remains deferred to C11.
-- Browser-rendered module/route/Tag-engineering E2E coverage remains a future test-harness improvement.
+- Browser-rendered module/route/Tag-engineering/SCADA Studio E2E coverage remains a future test-harness improvement.
 - Physical Modbus RTU hardware qualification remains outside software-only CI qualification.
 - Broader Sparkplug B dataset, template, property, and conformance coverage beyond the documented scalar profile remains future protocol maturity work.
 - OPC UA Server remains intentionally deferred until a production-grade address-space, certificate, authorization/audit, and conformance model exists.
@@ -381,3 +459,6 @@ C5 was merged into `master` and all mandatory GitHub Actions gates passed:
 - Live connectivity validation of imported/generated Tag configurations remains part of C15 commissioning scope.
 - Full Historian storage-policy execution and retention semantics remain part of C9 Historian 2.0.
 - Two existing frontend npm dependency advisories remain to be addressed during later security/release hardening.
+- C6 smart guides remain lightweight rather than CAD-grade constraints.
+- C6 group resize does not proportionally scale child geometry.
+- C6 SCADA package imports reject conflicting objects rather than providing an interactive merge workflow.
