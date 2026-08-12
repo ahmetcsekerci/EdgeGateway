@@ -2,6 +2,7 @@ using System.Globalization;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Infrastructure.Sqlite;
+using Microsoft.Extensions.Options;
 
 namespace EdgeGateway.Host.Workers;
 
@@ -19,13 +20,15 @@ public sealed class DataSyncWorker : BackgroundService
     private readonly IDiskMonitor _diskMonitor;
     private readonly IGatewayLeadership _leadership;
     private readonly ILogger<DataSyncWorker> _logger;
-    private const int SyncIntervalSeconds = 60;
+    private readonly SyncHealthService _health;
+    private readonly TimeSpan _syncInterval;
     private const int BatchSize = 500;
     private const string TableName = "SensorData";
 
     public DataSyncWorker(ISyncTarget syncTarget, ISyncStatusRepository syncRepo,
         ISqliteConnectionFactory database, IRetentionEngine retentionEngine,
-        IDiskMonitor diskMonitor, IGatewayLeadership leadership, ILogger<DataSyncWorker> logger)
+        IDiskMonitor diskMonitor, IGatewayLeadership leadership, SyncHealthService health,
+        IOptions<SyncOptions> options, ILogger<DataSyncWorker> logger)
     {
         _syncTarget = syncTarget;
         _syncRepo = syncRepo;
@@ -33,6 +36,8 @@ public sealed class DataSyncWorker : BackgroundService
         _retentionEngine = retentionEngine;
         _diskMonitor = diskMonitor;
         _leadership = leadership;
+        _health = health;
+        _syncInterval = TimeSpan.FromSeconds(options.Value.IntervalSeconds);
         _logger = logger;
     }
 
@@ -42,7 +47,7 @@ public sealed class DataSyncWorker : BackgroundService
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(SyncIntervalSeconds), stoppingToken);
+                await Task.Delay(_syncInterval, stoppingToken);
                 if (!_leadership.IsReady || !_leadership.IsLeader) continue;
 
                 if (await _diskMonitor.GetUsagePercentageAsync("/data", stoppingToken) > 80)
@@ -63,6 +68,7 @@ public sealed class DataSyncWorker : BackgroundService
         if (records.Count == 0) return;
 
         var result = await _syncTarget.PushAsync(records, ct);
+        _health.RecordAttempt(result.Success, result.ErrorMessage);
         var status = new SyncStatusRecord
         {
             TableName = TableName,

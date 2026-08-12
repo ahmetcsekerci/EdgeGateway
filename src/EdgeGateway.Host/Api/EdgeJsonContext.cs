@@ -6,6 +6,7 @@ using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Scada;
 using EdgeGateway.Host.HighAvailability;
 using EdgeGateway.Host.Reporting;
+using EdgeGateway.Host.Workers;
 
 namespace EdgeGateway.Host.Api;
 
@@ -81,6 +82,7 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(EdgeGateway.Host.Adapters.DiscoveredDevice))]
 [JsonSerializable(typeof(EdgeGateway.Host.Adapters.DeviceDiscoveryResult))]
 [JsonSerializable(typeof(SyncStatusRecord))]
+[JsonSerializable(typeof(SyncHealthSnapshot))]
 [JsonSerializable(typeof(SensorRecord))]
 
 // --- Yapılandırma ---
