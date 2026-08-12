@@ -615,3 +615,8 @@ Follow-up commit `ce79f82` after architectural baseline `b6e8ba4` closes the man
 - Authorization: Viewer reads, Operator acknowledges/shelves, Supervisor engineers definitions and suppression; authenticated actor metadata is persisted.
 - External gates awaiting PR: GitHub Actions backend/frontend plus industrial protocol integration and industrial recovery/failure smoke.
 - Non-mandatory debt: compatibility CLR/table names remain until a separately versioned wire-contract retirement; browser E2E remains outside the current Vitest harness; physical industrial qualification remains in required PR CI.
+**IN PROGRESS — NOT LOCAL COMPLETE**
+
+The current C8 change establishes `alarm_rules` / `alarm_events` and `AlarmEvaluatorService` as the only registered runtime alarm truth, adds the canonical `/api/alarms` family, removes the legacy evaluator/escalation worker from composition, redirects the duplicate executive alarm workflow, and additively imports `AlarmRule` / `AlarmInstance` records with deterministic provenance. The pre-C8 baseline was 279 backend and 24 frontend tests; the current branch qualifies at 281 backend tests and 24 frontend tests, including two focused convergence/migration tests.
+
+C8 is not marked local complete because the full requested qualification matrix (including comprehensive evaluator transition, API/RBAC, live reconciliation, snapshot-field population, semantic binding, archive/delete, and scale tests) is not yet represented by focused automated coverage. C0–C7 remain COMPLETE. No C9 work has started.
