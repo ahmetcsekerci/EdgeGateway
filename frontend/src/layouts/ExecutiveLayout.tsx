@@ -7,7 +7,7 @@ import {
   LayoutDashboard,
   Bell,
   Factory,
-  Zap,
+  ArrowLeft,
   Loader2,
   WifiOff,
 } from "lucide-react";
@@ -16,9 +16,9 @@ import ThemeToggle from "@/components/ThemeToggle";
 
 const navItems = [
   { to: "/dashboard", label: "Overview", icon: LayoutDashboard, end: true },
-  { to: "/dashboard/alarms", label: "Alarm Center", icon: Bell },
-  { to: "/dashboard/oee", label: "OEE", icon: Factory },
-  { to: "/dashboard/energy", label: "Energy", icon: Zap },
+  { to: "/app/analytics/oee", label: "OEE & Downtime", icon: Factory },
+  { to: "/app/operations/alarms", label: "Alarms", icon: Bell },
+  { to: "/app", label: "Product Workspace", icon: ArrowLeft },
 ];
 
 export default function ExecutiveLayout() {
@@ -40,7 +40,7 @@ export default function ExecutiveLayout() {
                   EdgeGateway
                 </span>
                 <span className="ml-2 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
-                  EXECUTIVE
+                  MANAGEMENT
                 </span>
               </div>
             </div>

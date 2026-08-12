@@ -7,6 +7,7 @@ import PageFallback from "./components/PageFallback";
 import LoginPage from "./pages/LoginPage";
 import { useAuth, type RbacRole } from "./auth/AuthContext";
 import { LAYOUT_TYPES } from "./api/scada";
+import { LEGACY_ROUTE_ALIASES } from "./navigation/productNavigation";
 
 /** Kimlik doğrulaması yoksa /login'e yönlendiren rota koruması. */
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -43,10 +44,10 @@ function AccessDenied({ required }: { required: RbacRole }) {
         role or higher.
       </p>
       <Link
-        to="/app/scada/runtime"
+        to="/app/operations/process"
         className="mt-6 px-4 py-2 rounded bg-industrial-600 text-white text-sm hover:bg-industrial-500"
       >
-        Go to SCADA Runtime
+        Go to Process
       </Link>
     </div>
   );
@@ -59,7 +60,6 @@ function AccessDenied({ required }: { required: RbacRole }) {
 //   • ScadaDesigner / KioskRuntime → tasarımcı tuvali + SCADA widget'ları (recharts)
 //   • TagsPage                     → içe/dışa aktarım modalı (xlsx dinamik yüklenir)
 //   • ExecutiveDashboard / AlarmCenter → yönetici KPI grafikleri
-const Dashboard = lazy(() => import("./pages/Dashboard"));
 const TagsPage = lazy(() => import("./pages/TagsPage"));
 const TagDetailPage = lazy(() => import("./pages/TagDetailPage"));
 const AdaptersPage = lazy(() => import("./pages/AdaptersPage"));
@@ -77,6 +77,7 @@ const OeeDashboardPage = lazy(() => import("./pages/OeeDashboardPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
 const DiagnosticsPage = lazy(() => import("./pages/DiagnosticsPage"));
 const WorkspacesPage = lazy(() => import("./pages/WorkspacesPage"));
+const VisualizationPage = lazy(() => import("./pages/VisualizationPage"));
 
 /**
  * Lazy bir sayfa bileşenini Suspense sınırına sarar. Kabuk (kenar çubuğu)
@@ -108,61 +109,41 @@ export default function App() {
       >
         {/* Görüntüleme herkese açık (Viewer+) */}
         <Route index element={view(<WorkspacesPage />)} />
-        <Route path="overview" element={view(<Dashboard />)} />
+        <Route path="operations/overview" element={<Navigate to="/app" replace />} />
+        <Route path="operations/process" element={view(<KioskRuntime layoutType={LAYOUT_TYPES.ScadaProcess} />)} />
+        <Route path="operations/trends" element={view(<LivePage />)} />
+        <Route path="operations/alarms" element={view(<ScadaAlarmConsole />)} />
         {/* Tekil etiket detay görünümü — tüm roller görüntüler (yazma içeride gated) */}
         <Route path="tags/:id" element={view(<TagDetailPage />)} />
-        <Route path="live" element={view(<LivePage />)} />
+        <Route path="maintenance/work-orders" element={roleView("operator", <MaintenanceHub />)} />
+        <Route path="engineering/tags" element={roleView("supervisor", <TagsPage />)} />
+        <Route path="engineering/connectivity" element={roleView("supervisor", <AdaptersPage />)} />
+        <Route path="engineering/visualization" element={roleView("admin", <VisualizationPage />)} />
         <Route
-          path="scada"
-          element={<Navigate to="/app/scada/runtime" replace />}
-        />
-        <Route
-          path="scada/runtime"
-          element={view(<KioskRuntime layoutType={LAYOUT_TYPES.ScadaProcess} />)}
-        />
-        <Route
-          path="dashboard/runtime"
-          element={view(
-            <KioskRuntime layoutType={LAYOUT_TYPES.ExecutiveDashboard} />,
-          )}
-        />
-        <Route path="alarms" element={view(<ScadaAlarmConsole />)} />
-
-        {/* Organizasyon şeması — tüm roller (Viewer+) */}
-        <Route path="org-chart" element={view(<OrgChartPage />)} />
-
-        {/* OEE analytics — all authenticated roles (Viewer+) */}
-        <Route path="oee" element={view(<OeeDashboardPage />)} />
-
-        {/* Bakım merkezi (iş emirleri) — Operator+ */}
-        <Route path="maintenance" element={roleView("operator", <MaintenanceHub />)} />
-
-        {/* Etiket yönetimi & yapılandırma — Supervisor+ */}
-        <Route path="tags" element={roleView("supervisor", <TagsPage />)} />
-        <Route path="adapters" element={roleView("supervisor", <AdaptersPage />)} />
-        <Route path="ai" element={roleView("supervisor", <AiOperations />)} />
-        <Route path="reports" element={roleView("supervisor", <ReportsPage />)} />
-        <Route
-          path="settings/diagnostics"
-          element={roleView("supervisor", <DiagnosticsPage />)}
-        />
-        <Route path="settings" element={roleView("supervisor", <SettingsPage />)} />
-
-        {/* Düzen tasarımı — yalnızca Admin */}
-        <Route
-          path="scada/designer"
+          path="engineering/visualization/process-screens"
           element={roleView(
             "admin",
             <ScadaDesigner fixedType={LAYOUT_TYPES.ScadaProcess} />,
           )}
         />
         <Route
-          path="dashboard/designer"
+          path="engineering/visualization/dashboards"
           element={roleView(
             "admin",
             <ScadaDesigner fixedType={LAYOUT_TYPES.ExecutiveDashboard} />,
           )}
         />
+        <Route path="analytics/oee" element={view(<OeeDashboardPage />)} />
+        <Route path="analytics/reports" element={roleView("supervisor", <ReportsPage />)} />
+        <Route path="analytics/advisory" element={roleView("supervisor", <AiOperations />)} />
+        <Route path="system/gateway" element={roleView("supervisor", <SettingsPage />)} />
+        <Route path="system/diagnostics" element={roleView("supervisor", <DiagnosticsPage />)} />
+        <Route path="system/users/org-chart" element={roleView("admin", <OrgChartPage />)} />
+
+        {LEGACY_ROUTE_ALIASES.map(([path, target]) =>
+          <Route key={path} path={path} element={<Navigate to={target} replace />} />
+        )}
+        <Route path="org-chart" element={<Navigate to="/app/system/users/org-chart" replace />} />
       </Route>
 
       {/* Executive / CEO — High-Level KPIs & Alarms (auth required) */}

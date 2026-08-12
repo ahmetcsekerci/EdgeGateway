@@ -47,6 +47,7 @@
 | AI | PARTIALLY INTEGRATED | Layout/analysis services are wired; Operations Advisor is foundation-only. Architectures overlap and lack one evidence-linked investigation flow. No actuator access is intended. | C20 |
 | support bundle | FOUNDATION ONLY | redacting generator and unit test exist; no authorized runtime workflow/doctor operation. | C18 |
 | offline deployment | PARTIALLY INTEGRATED | Runtime is local and does not require cloud; build/install/upgrade artifacts and documented disconnected validation are incomplete. | C22 |
+| product information architecture | COMPLETE | Job-oriented, role-aware grouped navigation, operational workspace summaries, canonical routes, breadcrumbs/page context, and legacy redirects are connected in the frontend. Backend policies remain authoritative. | C1 baseline; future Playwright E2E |
 
 ## P16–P24 audit
 
