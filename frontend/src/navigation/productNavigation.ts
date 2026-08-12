@@ -36,6 +36,7 @@ export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
     label: "Engineering",
     items: [
       { label: "Devices & Connectivity", to: "/app/engineering/connectivity", icon: "connectivity", minRole: "supervisor" },
+      { label: "Data Routes", to: "/app/engineering/data-routes", icon: "connectivity", minRole: "supervisor" },
       { label: "Asset Model", to: "/app/engineering/assets", icon: "assets", minRole: "supervisor" },
       { label: "Tags", to: "/app/engineering/tags", icon: "tags", minRole: "supervisor" },
       { label: "Visualization", to: "/app/engineering/visualization", icon: "visualization", minRole: "admin" },
