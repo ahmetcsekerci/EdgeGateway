@@ -1,120 +1,108 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
 namespace EdgeGateway.Host.Modules;
 
-public enum ModulePlane
+public enum ModulePlane { Foundation, Data, Control, Intelligence, Presentation }
+
+/// <summary>The single runtime contract for an EdgeGateway product module.</summary>
+public interface IEdgeModule
 {
-    Foundation,
-    Data,
-    Control,
-    Intelligence,
-    Presentation
+    string Id { get; }
+    string Capability { get; }
+    ModulePlane Plane { get; }
+    IReadOnlyList<string> Dependencies { get; }
+    IReadOnlyList<string> OwnedPathPrefixes { get; }
+    IReadOnlyList<Type> HostedServices => [];
+    void RegisterServices(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment);
+    void MapEndpoints(WebApplication app);
 }
 
-public sealed record EdgeModule(
-    string Name,
-    ModulePlane Plane,
-    IReadOnlyList<string> DependsOn,
-    IReadOnlyList<string> OwnedPathPrefixes);
-
-/// <summary>
-/// Executable architecture contract for the EdgeGateway modular monolith.
-/// Module ownership and dependency direction live here rather than being implicit
-/// in folder names. Tests validate the graph and source ownership continuously.
-/// </summary>
-public static class ModuleCatalog
+public sealed class ModuleCatalog
 {
-    public const string Infrastructure = "Infrastructure";
-    public const string Security = "Security";
-    public const string Protocols = "Protocols";
-    public const string Historian = "Historian";
-    public const string Alarms = "Alarms";
-    public const string Control = "Control";
-    public const string Scada = "Scada";
-    public const string Operations = "Operations";
-    public const string Reporting = "Reporting";
-    public const string Ai = "Ai";
-    public const string HighAvailability = "HighAvailability";
+    private readonly Dictionary<string, IEdgeModule> _modules = new(StringComparer.Ordinal);
 
-    public static IReadOnlyList<EdgeModule> All { get; } =
-    [
-        new(Infrastructure, ModulePlane.Foundation, [],
-            ["Infrastructure", "Config", "Deployment"]),
-        new(Security, ModulePlane.Control, [Infrastructure],
-            ["Security", "Auth"]),
-        new(Protocols, ModulePlane.Data, [Infrastructure],
-            ["Adapters"]),
-        new(Historian, ModulePlane.Data, [Infrastructure],
-            ["Workers/DataSync", "Scada/History"]),
-        new(Alarms, ModulePlane.Data, [Historian],
-            ["Alarm"]),
-        new(HighAvailability, ModulePlane.Control, [Infrastructure],
-            ["HighAvailability"]),
-        new(Control, ModulePlane.Control, [Security, Protocols, HighAvailability, Infrastructure],
-            ["Scada/TagWrite", "Scada/Sbo"]),
-        new(Scada, ModulePlane.Presentation, [Historian, Alarms, Control],
-            ["Scada"]),
-        new(Operations, ModulePlane.Intelligence, [Historian, Alarms],
-            ["Maintenance", "Kpi", "Notifications"]),
-        new(Reporting, ModulePlane.Intelligence, [Historian, Alarms, Operations],
-            ["Reporting"]),
-        new(Ai, ModulePlane.Intelligence, [Historian, Alarms, Operations],
-            ["Ai"])
-    ];
+    public IReadOnlyCollection<IEdgeModule> Modules => _modules.Values;
 
-    public static EdgeModule Get(string name) =>
-        All.FirstOrDefault(module => string.Equals(module.Name, name, StringComparison.Ordinal))
-        ?? throw new KeyNotFoundException($"Unknown EdgeGateway module '{name}'.");
-
-    public static bool CanDependOn(string moduleName, string dependencyName)
+    public ModuleCatalog Register(IEdgeModule module)
     {
-        var module = Get(moduleName);
-        return module.DependsOn.Contains(dependencyName, StringComparer.Ordinal);
+        ArgumentNullException.ThrowIfNull(module);
+        if (string.IsNullOrWhiteSpace(module.Id) || string.IsNullOrWhiteSpace(module.Capability))
+            throw new InvalidOperationException("Module ID and capability ownership are required.");
+        if (!_modules.TryAdd(module.Id, module))
+            throw new InvalidOperationException($"Duplicate module registration for '{module.Id}'.");
+        return this;
     }
 
-    public static void Validate()
+    public IReadOnlyList<IEdgeModule> OrderedModules()
     {
-        var modules = All.ToDictionary(x => x.Name, StringComparer.Ordinal);
-        if (modules.Count != All.Count)
-            throw new InvalidOperationException("Module names must be unique.");
+        Validate();
+        var remaining = _modules.ToDictionary(x => x.Key, x => x.Value.Dependencies.Count, StringComparer.Ordinal);
+        var dependents = _modules.Keys.ToDictionary(x => x, _ => new List<string>(), StringComparer.Ordinal);
+        foreach (var module in _modules.Values)
+            foreach (var dependency in module.Dependencies)
+                dependents[dependency].Add(module.Id);
 
-        foreach (var module in All)
+        var ready = new SortedSet<string>(remaining.Where(x => x.Value == 0).Select(x => x.Key), StringComparer.Ordinal);
+        var ordered = new List<IEdgeModule>(_modules.Count);
+        while (ready.Count > 0)
+        {
+            var id = ready.Min!;
+            ready.Remove(id);
+            ordered.Add(_modules[id]);
+            foreach (var dependent in dependents[id].Order(StringComparer.Ordinal))
+                if (--remaining[dependent] == 0) ready.Add(dependent);
+        }
+        if (ordered.Count != _modules.Count)
+            throw new InvalidOperationException($"Module dependency cycle detected involving: {string.Join(", ", remaining.Where(x => x.Value > 0).Select(x => x.Key).Order())}.");
+        return ordered;
+    }
+
+    public void Validate()
+    {
+        foreach (var module in _modules.Values)
         {
             if (module.OwnedPathPrefixes.Count == 0)
-                throw new InvalidOperationException($"Module '{module.Name}' must own at least one source path.");
-
-            foreach (var dependency in module.DependsOn)
+                throw new InvalidOperationException($"Module '{module.Id}' must declare source ownership.");
+            if (module.Dependencies.Distinct(StringComparer.Ordinal).Count() != module.Dependencies.Count)
+                throw new InvalidOperationException($"Module '{module.Id}' declares a dependency more than once.");
+            foreach (var dependency in module.Dependencies)
             {
-                if (!modules.ContainsKey(dependency))
-                    throw new InvalidOperationException($"Module '{module.Name}' depends on unknown module '{dependency}'.");
-                if (dependency == module.Name)
-                    throw new InvalidOperationException($"Module '{module.Name}' cannot depend on itself.");
+                if (dependency == module.Id) throw new InvalidOperationException($"Module '{module.Id}' cannot depend on itself.");
+                if (!_modules.ContainsKey(dependency)) throw new InvalidOperationException($"Module '{module.Id}' depends on missing module '{dependency}'.");
+                var target = _modules[dependency];
+                if (module.Plane == ModulePlane.Data && target.Plane is ModulePlane.Intelligence or ModulePlane.Presentation)
+                    throw new InvalidOperationException($"Data-plane module '{module.Id}' cannot depend on {target.Plane} module '{target.Id}'.");
             }
         }
+        DetectCycles();
+    }
 
-        // Data-plane code is deliberately independent of presentation/intelligence.
-        // A telemetry/alarm path must keep working even if reporting, AI or UI fail.
-        foreach (var module in All.Where(m => m.Plane == ModulePlane.Data))
-        {
-            foreach (var dependency in module.DependsOn.Select(Get))
-            {
-                if (dependency.Plane is ModulePlane.Intelligence or ModulePlane.Presentation)
-                    throw new InvalidOperationException(
-                        $"Data-plane module '{module.Name}' cannot depend on {dependency.Plane} module '{dependency.Name}'.");
-            }
-        }
-
+    private void DetectCycles()
+    {
         var visiting = new HashSet<string>(StringComparer.Ordinal);
         var visited = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var module in All) Visit(module.Name);
-        return;
-
-        void Visit(string name)
+        foreach (var id in _modules.Keys.Order(StringComparer.Ordinal)) Visit(id, []);
+        void Visit(string id, List<string> path)
         {
-            if (visited.Contains(name)) return;
-            if (!visiting.Add(name))
-                throw new InvalidOperationException($"Module dependency cycle detected at '{name}'.");
-            foreach (var dependency in modules[name].DependsOn) Visit(dependency);
-            visiting.Remove(name);
-            visited.Add(name);
+            if (visited.Contains(id)) return;
+            if (!visiting.Add(id)) throw new InvalidOperationException($"Module dependency cycle detected: {string.Join(" -> ", path.Append(id))}.");
+            path.Add(id);
+            foreach (var dependency in _modules[id].Dependencies) Visit(dependency, path);
+            path.RemoveAt(path.Count - 1); visiting.Remove(id); visited.Add(id);
         }
+    }
+
+    public void RegisterServices(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
+    {
+        foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);
+        services.AddSingleton(this);
+    }
+
+    public void MapEndpoints(WebApplication app)
+    {
+        foreach (var module in OrderedModules()) module.MapEndpoints(app);
     }
 }
