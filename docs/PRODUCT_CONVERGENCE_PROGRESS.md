@@ -2,47 +2,43 @@
 
 Updated: 2026-08-12
 
-## Completed phases
+## C0 — Master Recovery & Convergence Audit
 
-None. C0 code and audit work is prepared, but this environment lacks both the .NET SDK and Docker, so the hard green gate cannot be truthfully declared complete.
+**COMPLETE**
 
-## Current phase
+Commit `62bb586b1f163417c8468364770fd63eaaa1ba41` was merged and all mandatory GitHub Actions gates passed: backend, frontend, industrial protocol integration smoke, and industrial recovery/failure smoke.
 
-**C0 — Master Recovery & Convergence Audit**
+## C1 — Product Information Architecture
 
-Completed within C0:
+**LOCAL COMPLETE — AWAITING PR CI**
 
-- created the convergence branch;
-- repaired P16–P24 xUnit convention through one test-project global import;
-- audited and classified required capabilities and P16–P24 foundations;
-- recorded convergence architecture decisions;
-- changed synchronization composition to explicit, validated configuration;
-- disabled the worker entirely when synchronization is disabled;
-- exposed synchronization health at `GET /api/monitoring/sync`;
-- removed the misleading runtime `UseJwtAuth()` call.
+- Replaced the flat technical sidebar with role-aware Operations, Engineering, Maintenance, Analytics, and System groups.
+- Made `/app` a live Operational Overview with real connectivity, alarm, work-order, and gateway availability summaries.
+- Introduced job-oriented canonical routes and one-way redirects for saved legacy URLs.
+- Converged SCADA/executive terminology under Process, Visualization, and Management Dashboards without changing designer internals.
+- Removed the organizational user hierarchy from primary plant navigation while retaining its authorized administrative route.
+- Added consistent page context, active states, collapsed-sidebar tooltips, and narrow-screen-safe header behavior.
+- Documented personas, route aliases, and the role visibility matrix in `PRODUCT_INFORMATION_ARCHITECTURE.md`.
+- C2 was not started.
 
-## Last green commit
+Local verification recorded for the C1 commit:
 
-Unknown. Baseline commit `149d322` is the current master-equivalent checkout, but its backend CI was reported red and cannot be independently validated locally in this container.
+- .NET restore and Release build: passed;
+- backend tests: 244 passed, 0 failed, 0 skipped;
+- frontend install, lint, and production build: passed (existing non-fatal organizational warnings remain);
+- `git diff --check`: passed.
 
-## Remaining C0 gate work
+External PR gates awaiting execution:
 
-1. Run restore, Release build and the complete backend suite in a .NET 8 SDK environment.
-2. Fix any compile/test failures without suppressing tests.
-3. Run both Docker industrial smoke suites.
-4. Push and verify all four GitHub Actions jobs; do not begin C1 until green.
-5. Continue README claim-by-claim corrections based on observed test/runtime evidence.
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
 
-## Remaining roadmap
+## Known non-blocking convergence debt
 
-C1 through C23 remain in the order defined by the product-convergence roadmap. No later phase has been started.
-
-## Known blockers
-
-- `dotnet` is not installed in the execution container.
-- `docker`/`docker compose` are not installed in the execution container.
-- No Git remote is configured, so pushing, querying GitHub Actions, branch protection and remote PR creation are unavailable from Git.
-
-## Architecture decisions
-
-See `PRODUCT_CONVERGENCE_ADR.md`: canonical asset hierarchy, one alarm truth, modular monolith, local-first operation, advisory-only AI, evidence-led SQLite limits, staged HA support, fail-closed synchronization and native ASP.NET Core authorization.
+- Rendered navigation and browser-history behavior need future Playwright E2E coverage; C1 intentionally did not install a new test framework.
+- The existing sidebar is collapsible and tablet-safe but does not yet provide a dedicated mobile drawer.
+- Settings still combines gateway configuration, retention, backups, SMTP, approvals, and users; later domain phases can split these only when real destination workflows exist.
+- The management dashboard retains its specialized layout while sharing canonical links back into the product.
+- Canonical Asset/Equipment and Incident destinations remain omitted until their runtime chains exist.

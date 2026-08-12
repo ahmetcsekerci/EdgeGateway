@@ -17,7 +17,7 @@
 | northbound MQTT | NOT IMPLEMENTED | No explicit persistent DataRoute/publisher workflow. | C4 |
 | northbound HTTP | PARTIALLY INTEGRATED | ACK-validated `HttpStoreAndForwardTarget` is now selected only by explicit `Sync` configuration. No route editor/dead-letter workflow. | C0/C4 |
 | OPC UA Server | NOT IMPLEMENTED | No northbound normalized namespace server. | C4 design and evidence-gated delivery |
-| store-and-forward | PARTIALLY INTEGRATED | Durable row-ID cursor, retrying HTTP target and health API exist. Routing, quarantine and long-outage operational UX remain. | C0/C4 |
+| store-and-forward | PARTIALLY INTEGRATED | Durable row-ID cursor, retrying HTTP target and credential-redacted health API exist; ACK, last error and retry state survive restart. Routing, quarantine and long-outage operational UX remain. | C0/C4 |
 | historian | PARTIALLY INTEGRATED | SQLite samples preserve row ID, quality and timestamps; tiered retention/aggregates and measured limits are absent. | C9/C19 |
 | trends | PARTIALLY INTEGRATED | History queries and basic charts exist; multi-pen investigation and quality-gap workflow are incomplete. | C9 |
 | alarms | DUPLICATED / CONFLICTING | `AlarmRule`/`AlarmInstance` and `ScadaAlarmRule`/`ScadaAlarmEvent` both exist. | C8 preserve history and converge |
@@ -47,6 +47,7 @@
 | AI | PARTIALLY INTEGRATED | Layout/analysis services are wired; Operations Advisor is foundation-only. Architectures overlap and lack one evidence-linked investigation flow. No actuator access is intended. | C20 |
 | support bundle | FOUNDATION ONLY | redacting generator and unit test exist; no authorized runtime workflow/doctor operation. | C18 |
 | offline deployment | PARTIALLY INTEGRATED | Runtime is local and does not require cloud; build/install/upgrade artifacts and documented disconnected validation are incomplete. | C22 |
+| product information architecture | COMPLETE | Job-oriented, role-aware grouped navigation, operational workspace summaries, canonical routes, breadcrumbs/page context, and legacy redirects are connected in the frontend. Backend policies remain authoritative. | C1 baseline; future Playwright E2E |
 
 ## P16–P24 audit
 
