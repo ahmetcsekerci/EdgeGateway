@@ -29,3 +29,27 @@ No Chromium/Chrome binary was available in the task environment, so browser scre
 ## Non-blocking limitations
 
 Dock widths are validated and represented in preferences but this iteration does not add pointer-drag resize handles; the compact tabbed/collapsible design is the primary sizing mechanism. Inspector property-section taxonomy remains the existing domain-oriented grouping and can be refined later without changing the workspace shell.
+
+## Definition-of-Done audit
+
+The follow-up audit checked every mandatory gate against implementation and qualification evidence:
+
+| Mandatory requirement | Result | Evidence |
+| --- | --- | --- |
+| Canvas dominant; closing docks expands it; minimum width protected | PASS | Flexible center, independently conditional docks, 560 px desktop floor, and responsive dock-yield rules. |
+| Library, Templates, Inspector/Canvas Settings, and Layers can be hidden | PASS | Library/Templates and Inspector/Layers use one tabbed dock per side; either dock can be independently closed. |
+| Focus Mode increases space and restores panel state | PASS | Both docks are removed while focused and the pre-focus preference snapshot is restored on exit. |
+| Panel persistence is safe and resettable | PASS | Local preferences validate visibility/tabs and clamp widths; reset returns safe defaults. |
+| Toolbar is discoverable and responsive | PASS | Abbreviations were replaced with named Align/Distribute/Arrange/Group menus; the toolbar wraps rather than overflowing. |
+| Zoom, pan, drag/drop coordinates, grid/snap, and Fit remain correct | PASS | Coordinate transforms remain zoom/pan aware; Fit reads the live canvas viewport and preserves aspect ratio; existing coordinate paths are unchanged. |
+| Design, Preview, and published Runtime are distinct | PASS | Persistent DESIGN or PREVIEW / NOT LIVE treatment; Runtime remains a separate published-only route without engineering controls. |
+| Runtime maximizes process area and has practical focus/fullscreen | PASS | Aspect-preserving runtime canvas, auto-hiding operator toolbar, Runtime Focus overlay, browser fullscreen, and clear exit controls. |
+| Alarm banner remains visible and non-blocking | PASS | Alarm height is reserved in normal/focus/fullscreen runtime, banner stays above overlays, and acknowledgement/audio/console actions remain available. |
+| Faceplates remain bounded and usable | PASS | Template instances have registered renderers; Faceplates open in a viewport-bounded, internally scrolling dialog with close, backdrop, and Escape behavior. |
+| Trend/alarm widgets avoid overflow regressions | PASS | Existing bounded widget shells, responsive chart container, truncated/scrollable labels, and loading/error/empty states remain intact. |
+| 1366/1440/1680/1920/2560 strategy | PASS | At 1366 the right dock yields; from 1440 both compact docks can coexist; wider sizes grow the canvas; extreme widths yield both docks. |
+| Keyboard/accessibility basics | PASS | Accessible icon names, tab semantics, visible focus, keyboard-native menus, and Escape dismissal are present. |
+| SCADA domain behavior unchanged | PASS | Published snapshots, lifecycle, telemetry, bindings, alarms, historian, SBO/control, and safety paths were not altered. |
+| Frontend and backend qualification; diff hygiene | PASS | Complete frontend pipeline, 315-test backend suite, production build, and `git diff --check` pass. |
+
+All original mandatory Definition-of-Done requirements are satisfied. Pointer-drag dock resizing and browser screenshot validation remain non-mandatory limitations under the task's allowed tabbed/collapsible pattern and no-browser fallback.

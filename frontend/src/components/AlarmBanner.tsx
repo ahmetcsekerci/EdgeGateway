@@ -49,6 +49,17 @@ export default function AlarmBanner() {
   );
   const critical = unacked.some((a) => a.severity === "Critical");
 
+  // Reserve the banner's compact row in SCADA viewports, including fixed
+  // Runtime Focus. This keeps acknowledgements visible without covering the
+  // bottom of the process canvas.
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--edge-alarm-banner-height",
+      unacked.length > 0 ? "44px" : "0px",
+    );
+    return () => document.documentElement.style.setProperty("--edge-alarm-banner-height", "0px");
+  }, [unacked.length]);
+
   // --- sesli uyarı (Web Audio; harici dosya gerektirmez) ---
   useEffect(() => {
     if (!audioOn || unacked.length === 0) return;
@@ -120,7 +131,7 @@ export default function AlarmBanner() {
     <>
       {/* Kritik alarmda yanıp sönme — CSS anahtar kareleri index.css'te. */}
       <div
-        className={`fixed bottom-0 left-0 right-0 z-40 border-t ${bg} backdrop-blur px-4 py-2 flex items-center gap-3 ${
+        className={`fixed bottom-0 left-0 right-0 z-[70] min-h-11 border-t ${bg} backdrop-blur px-3 sm:px-4 py-2 flex items-center gap-2 sm:gap-3 ${
           critical ? "edge-alarm-blink" : ""
         }`}
         role="alert"
@@ -147,6 +158,7 @@ export default function AlarmBanner() {
         <button
           onClick={toggleAudio}
           title={audioOn ? "Sesli uyarıyı kapat" : "Sesli uyarıyı aç"}
+          aria-label={audioOn ? "Disable alarm audio" : "Enable alarm audio"}
           className={`p-1.5 rounded hover:bg-black/30 shrink-0 ${audioOn ? accent : "text-slate-500"}`}
         >
           {audioOn ? <BellRing size={15} /> : <BellOff size={15} />}

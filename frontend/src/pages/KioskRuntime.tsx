@@ -350,9 +350,13 @@ export default function KioskRuntime({ layoutType }: Props) {
   return (
     <div
       ref={rootRef}
-      className={`bg-[#0b1220] overflow-hidden ${focusMode && !fullscreen ? "fixed inset-3 z-50 shadow-2xl ring-1 ring-cyan-700" : "relative w-full"}`}
+      className={`bg-[#0b1220] overflow-hidden ${focusMode && !fullscreen ? "fixed inset-x-3 top-3 z-50 shadow-2xl ring-1 ring-cyan-700" : "relative w-full"}`}
       style={{
-        height: fullscreen ? "100vh" : focusMode ? "calc(100vh - 1.5rem)" : "calc(100vh - 8rem)",
+        height: fullscreen
+          ? "calc(100vh - var(--edge-alarm-banner-height, 0px))"
+          : focusMode
+            ? "calc(100vh - 1.5rem - var(--edge-alarm-banner-height, 0px))"
+            : "calc(100vh - 8rem - var(--edge-alarm-banner-height, 0px))",
         minHeight: 480,
       }}
       onMouseMove={showBar}
