@@ -17,8 +17,8 @@ public sealed class AdapterDiagnosticsSnapshot
     public DateTime? LastSuccessfulRead { get; set; }
     public bool IsStale { get; set; }
     public double? StaleForSeconds { get; set; }
-    public string Quality { get; set; } = Quality.Bad.ToString();
-    public string QualityReason { get; set; } = Models.QualityReason.CommunicationFailure.ToString();
+    public string Quality { get; set; } = EdgeGateway.Core.Models.Quality.Bad.ToString();
+    public string QualityReason { get; set; } = EdgeGateway.Core.Models.QualityReason.CommunicationFailure.ToString();
 }
 
 /// <summary>
