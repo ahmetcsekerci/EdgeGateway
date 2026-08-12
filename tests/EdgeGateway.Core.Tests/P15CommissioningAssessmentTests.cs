@@ -17,7 +17,7 @@ public sealed class P15CommissioningAssessmentTests
             Health = "Healthy",
             SubscribedTags = 1,
             SuccessfulReadCount = 10,
-            LastSuccessfulRead = now.AddSeconds(-1),
+            LastSuccessfulRead = now.AddSeconds(-1).UtcDateTime,
         };
         var tags = new[] { new TagDefinition { TagId = "T1", AdapterInstance = "plc-1", Enabled = true } };
         var live = new[] { new TagValue("T1", now.AddSeconds(-1), now.AddSeconds(-1), 42, Quality.Good) };
