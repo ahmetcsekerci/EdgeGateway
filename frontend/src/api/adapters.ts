@@ -34,6 +34,24 @@ export interface AdapterInstanceStatus {
   lastSuccessfulRead: string | null;
 }
 
+export interface CommissioningCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface CommissioningReport {
+  instanceId: string;
+  generatedAt: string;
+  ready: boolean;
+  scorePercent: number;
+  boundTagCount: number;
+  freshTagCount: number;
+  lastSuccessfulRead: string | null;
+  checks: CommissioningCheck[];
+}
+
 /** Protocol-neutral diagnostic semantics returned by GET /api/adapters/diagnostics. */
 export interface AdapterDiagnosticsSnapshot {
   instanceId: string;
@@ -114,6 +132,8 @@ export const reconnectAdapter = (instance: string) =>
   req<AdapterReconnectResult>(`/adapters/${encodeURIComponent(instance)}/reconnect`, { method: "POST" });
 export const listAdapters = () => req<AdapterInstanceStatus[]>("/adapters");
 export const getAdapterDiagnostics = () => req<AdapterDiagnosticsSnapshot[]>("/adapters/diagnostics");
+export const getAdapterCommissioning = (instance: string) =>
+  req<CommissioningReport>(`/adapters/${encodeURIComponent(instance)}/commissioning`);
 export const createAdapter = (record: Partial<AdapterInstanceRecord>) =>
   req<AdapterInstanceRecord>("/adapters", { method: "POST", body: JSON.stringify(record) });
 export const updateAdapter = (id: string, record: Partial<AdapterInstanceRecord>) =>
