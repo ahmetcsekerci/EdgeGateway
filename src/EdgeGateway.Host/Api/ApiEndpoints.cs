@@ -53,6 +53,7 @@ public static class ApiEndpoints
         monitoring.MapGet("/snapshots", GetSnapshots);
         monitoring.MapGet("/series/{tagId}", GetSeries);
         monitoring.MapGet("/status", GetStatus);
+        monitoring.MapGet("/sync", GetSyncHealth);
 
         var config = app.MapGroup("/api/config");
         config.MapGet("/", GetConfig);
@@ -84,7 +85,7 @@ public static class ApiEndpoints
         var auth = app.MapGroup("/api/auth");
         auth.MapPost("/login", Login);
 
-        // Private dashboard endpoints (JWT protected via JwtAuthMiddleware)
+        // Private dashboard endpoints (protected by ASP.NET Core authorization policies)
         var privateDashboard = app.MapGroup("/api/private/dashboard");
         privateDashboard.MapGet("/summary", GetDashboardSummary);
         privateDashboard.MapGet("/kpi/oee", GetOeeSnapshot);
@@ -101,6 +102,9 @@ public static class ApiEndpoints
         app.MapGet("/health", Health);
         app.MapGet("/ready", Ready);
     }
+
+    private static async Task<IResult> GetSyncHealth(SyncHealthService health, CancellationToken ct) =>
+        Results.Ok(await health.GetAsync(ct));
 
     // ---------------------------------------------------------------- Tags
 

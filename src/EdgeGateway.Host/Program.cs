@@ -652,11 +652,40 @@ try
     builder.Services.AddSingleton<IngestionWorker>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<IngestionWorker>());
 
-    // --- Veri senkronizasyon worker'ı (ACK-tabanlı watermark + purge tetikleme) ---
-    // ISyncTarget: NoOp uygulaması (gerçek NAS/S3/Blob hedefi yapılandırılmadığında)
-    builder.Services.AddSingleton<ISyncTarget, NoOpSyncTarget>();
-    builder.Services.AddSingleton<DataSyncWorker>();
-    builder.Services.AddHostedService(sp => sp.GetRequiredService<DataSyncWorker>());
+    // --- Historian store-and-forward (explicitly enabled, ACK-based, fail-closed) ---
+    builder.Services.AddOptions<SyncOptions>()
+        .Bind(builder.Configuration.GetSection(SyncOptions.SectionName))
+        .Validate(options => !options.Enabled ||
+            (Uri.TryCreate(options.Target, UriKind.Absolute, out var target)
+             && target.Scheme is "http" or "https"),
+            "Sync:Enabled=true requires an absolute HTTP(S) Sync:Target.")
+        .Validate(options => options.MaxAttempts is >= 1 and <= 10,
+            "Sync:MaxAttempts must be between 1 and 10.")
+        .Validate(options => options.IntervalSeconds > 0,
+            "Sync:IntervalSeconds must be positive.")
+        .ValidateOnStart();
+    builder.Services.AddSingleton<SyncHealthService>();
+
+    var syncEnabled = builder.Configuration.GetValue<bool>($"{SyncOptions.SectionName}:Enabled");
+    if (syncEnabled)
+    {
+        builder.Services.AddHttpClient("StoreAndForward");
+        builder.Services.AddSingleton<ISyncTarget>(sp =>
+        {
+            var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<SyncOptions>>().Value;
+            return new HttpStoreAndForwardTarget(
+                sp.GetRequiredService<IHttpClientFactory>().CreateClient("StoreAndForward"),
+                new Uri(options.Target!, UriKind.Absolute),
+                options.BearerToken,
+                options.MaxAttempts);
+        });
+        builder.Services.AddSingleton<DataSyncWorker>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<DataSyncWorker>());
+    }
+    else
+    {
+        Log.Information("Historian store-and-forward is disabled; no delivery worker is running.");
+    }
 
     // --- Protokol Adaptör Kayıt Defteri (çoklu adaptör yönetimi) ---
     builder.Services.AddSingleton<ProtocolAdapterRegistry>();
@@ -721,7 +750,6 @@ try
     // --- Güvenlik ara katmanları ---
     app.UseSecurityHeaders();    // HSTS, CSP, X-Frame-Options, X-Content-Type-Options
     app.UseRateLimiting();       // IP tabanlı rate limiting (429)
-    app.UseJwtAuth();            // JWT Bearer token doğrulama + RBAC (özel middleware)
     app.UseHaWriteFence();       // Passive instances reject all state-changing API calls
 
     // --- Sağlık denetimi uç noktaları (K8s / Docker healthcheck) ---
