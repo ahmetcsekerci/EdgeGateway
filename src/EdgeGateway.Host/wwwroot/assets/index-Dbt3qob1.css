@@ -816,6 +816,9 @@ video {
 .col-span-full {
   grid-column: 1 / -1;
 }
+.float-right {
+  float: right;
+}
 .mx-0\.5 {
   margin-left: 0.125rem;
   margin-right: 0.125rem;
@@ -1470,6 +1473,11 @@ video {
 .gap-y-3 {
   row-gap: 0.75rem;
 }
+.space-x-2 > :not([hidden]) ~ :not([hidden]) {
+  --tw-space-x-reverse: 0;
+  margin-right: calc(0.5rem * var(--tw-space-x-reverse));
+  margin-left: calc(0.5rem * calc(1 - var(--tw-space-x-reverse)));
+}
 .space-y-0\.5 > :not([hidden]) ~ :not([hidden]) {
   --tw-space-y-reverse: 0;
   margin-top: calc(0.125rem * calc(1 - var(--tw-space-y-reverse)));
@@ -1931,6 +1939,10 @@ video {
   --tw-bg-opacity: 1;
   background-color: rgb(37 99 235 / var(--tw-bg-opacity, 1));
 }
+.bg-blue-900 {
+  --tw-bg-opacity: 1;
+  background-color: rgb(30 58 138 / var(--tw-bg-opacity, 1));
+}
 .bg-blue-950\/40 {
   background-color: rgb(23 37 84 / 0.4);
 }
@@ -2148,6 +2160,10 @@ video {
 }
 .bg-red-900\/50 {
   background-color: rgb(127 29 29 / 0.5);
+}
+.bg-red-950 {
+  --tw-bg-opacity: 1;
+  background-color: rgb(69 10 10 / var(--tw-bg-opacity, 1));
 }
 .bg-red-950\/20 {
   background-color: rgb(69 10 10 / 0.2);
@@ -3752,6 +3768,10 @@ video {
 
   .lg\:grid-cols-\[1\.4fr_140px_1\.6fr_auto\] {
     grid-template-columns: 1.4fr 140px 1.6fr auto;
+  }
+
+  .lg\:grid-cols-\[340px_1fr\] {
+    grid-template-columns: 340px 1fr;
   }
 
   .lg\:flex-row {

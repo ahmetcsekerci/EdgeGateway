@@ -35,6 +35,9 @@ public sealed class TagRowDto
     public string Description { get; set; } = string.Empty;
     public string Unit { get; set; } = string.Empty;
     public bool Enabled { get; set; }
+    public string? AssetId { get; set; }
+    public string? DeviceId { get; set; }
+    public string? SemanticRole { get; set; }
 
     // Protokol eşlemesi: bu alanlar olmadan içe aktarılan etiket hiçbir
     // adaptöre bağlanamaz (abonelik kurulmaz, telemetri akmaz).
@@ -68,6 +71,9 @@ public sealed class TagRowDto
         Description = Description,
         Unit = Unit,
         Enabled = Enabled,
+        AssetId = AssetId,
+        DeviceId = DeviceId,
+        SemanticRole = SemanticRole,
         Address = Address,
         DataType = DataType,
         Protocol = Protocol,

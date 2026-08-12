@@ -6,9 +6,9 @@
 
 | Capability | Actual state | Runtime evidence / gap | Convergence direction |
 |---|---|---|---|
-| Asset model | NOT IMPLEMENTED | `Incident.AssetId` is an unvalidated string; no persistent industrial hierarchy exists. The organization chart is not an asset model. | C2 canonical Site/IndustrialAsset hierarchy |
-| Device model | PARTIALLY INTEGRATED | Persistent adapter instances represent connections, but there is no canonical Device joined to an asset. | C2/C4 Device + IndustrialConnection |
-| Tags | PARTIALLY INTEGRATED | Persistent `TagDefinition`, API and UI exist; asset/device/semantic-role joining keys do not. | C2/C5 extend without losing tags |
+| Asset model | LOCALLY INTEGRATED — AWAITING PR CI | Persistent Site/Asset hierarchy, templates, authorized API, engineering workflow, safe hierarchy/deletion and real telemetry/alarm/historian/maintenance/diagnostic aggregation are connected. | C2 local gates; external CI pending |
+| Device model | LOCALLY INTEGRATED — AWAITING PR CI | IndustrialDevice is distinct from AdapterInstance and joins optional Adapter, Asset and Tags; connection redesign remains deferred. | C2 complete locally; C4 connectivity depth |
+| Tags | LOCALLY INTEGRATED — AWAITING PR CI | Existing `TagDefinition` is additively linked by nullable AssetId, DeviceId and extensible SemanticRole; legacy tags survive unchanged. | C2 semantic joining; C5 engineering depth |
 | OPC UA client | PARTIALLY INTEGRATED | Southbound adapter, subscriptions and smoke coverage exist; trust workflow and professional browsing/diagnostics are incomplete. | C4 |
 | Modbus TCP | PARTIALLY INTEGRATED | Southbound adapter and smoke coverage exist; grouped scheduling and connection engineering remain incomplete. | C4 |
 | Modbus RTU | PARTIALLY INTEGRATED | Adapter foundation exists; field-grade bus scheduling and integration evidence are incomplete. | C4 |
