@@ -1,5 +1,15 @@
 # Product Capability Matrix
 
+## C7 addition — Operator SCADA Runtime
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Published-only screen runtime and revision metadata | LOCAL COMPLETE — PR CI PENDING | Viewer-authorized immutable runtime endpoints and C7 lifecycle tests |
+| Batched initial snapshot and semantic rebinding | LOCAL COMPLETE — PR CI PENDING | Runtime resolver, canonical Tag quality/stale metadata, direct and Asset/SemanticRole tests |
+| Race-safe live/reconnect and scoped dispatch | LOCAL COMPLETE — PR CI PENDING | Authenticated SignalR bridge, timestamp-monotonic store, 100/500 subscription cleanup tests |
+| Workstation fit/fullscreen and operator isolation | LOCAL COMPLETE — PR CI PENDING | Uniform fit/letterbox utility and runtime-only canvas without engineering grid/handles |
+| Safe controls, alarm/trend and Faceplate context | COMPLETE (preserved) | Existing SBO/write, Alarm, Historian, pinned template and widget error-boundary paths |
+
 ## C6 addition — SCADA Engineering Studio 2.0
 
 | Capability | Status | Evidence |

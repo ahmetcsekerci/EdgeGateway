@@ -19,7 +19,7 @@ type AlarmListener = (event: ScadaAlarmEvent) => void;
 type WorkOrderListener = (event: WorkOrderChangeEvent) => void;
 type StatusListener = (connected: boolean) => void;
 
-class TelemetryStore {
+export class TelemetryStore {
   /** TagId → son bilinen değer. */
   private readonly values = new Map<string, TagValue>();
 
@@ -57,6 +57,10 @@ class TelemetryStore {
   applyBatch(batch: TagValue[]): void {
     for (const tv of batch) {
       if (!tv?.tagId) continue;
+      const previous = this.values.get(tv.tagId);
+      // REST snapshots can complete after SignalR. Source/gateway timestamps make
+      // the merge monotonic so an old snapshot never overwrites a newer delta.
+      if (previous && Date.parse(previous.timestamp) > Date.parse(tv.timestamp)) continue;
       this.values.set(tv.tagId, tv);
 
       const listeners = this.tagListeners.get(tv.tagId);
@@ -156,6 +160,13 @@ class TelemetryStore {
     this.statusListeners.add(cb);
     return () => this.statusListeners.delete(cb);
   }
+
+  listenerCount(tagId?: string): number {
+    if (tagId) return this.tagListeners.get(tagId)?.size ?? 0;
+    return [...this.tagListeners.values()].reduce((n, set) => n + set.size, 0);
+  }
+
+  clear(): void { this.values.clear(); }
 }
 
 /** Uygulama genelinde tek örnek. */

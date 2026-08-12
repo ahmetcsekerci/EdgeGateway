@@ -438,6 +438,16 @@ C6 was merged into `master` and all mandatory GitHub Actions gates passed:
 - SCADA/Faceplate controls never write directly to protocol adapters.
 - No proprietary vendor graphics were introduced.
 
+## C7 — Operator SCADA Runtime
+
+**LOCAL COMPLETE — AWAITING PR CI**
+
+C7 is delivered by the final `C7: professionalize operator SCADA runtime` commit on the current branch. Bootstrap installed and verified .NET SDK 8.0.410. The clean pre-C7 baseline was 275 backend tests and 8 frontend tests, with restore, Release build, lint, TypeScript, and frontend build green.
+
+Final local qualification: 279 backend tests passed (0 failed, 0 skipped), including 4 focused C7 runtime tests; 24 frontend tests passed across 2 files. Published-only lifecycle tests cover Draft/Validated isolation, atomic publish/failure behavior, direct and semantic snapshot resolution, rebinding, and unavailable containment. Runtime adds a batched initial snapshot, timestamp-monotonic snapshot/live ordering, authenticated existing SignalR reconnect, honest quality/stale/last-known semantics, scoped subscription cleanup, and deterministic 100/500-widget dispatch qualification. Existing pinned Faceplate templates, Alarm/Historian context, SBO/auth/writable/interlock/HA/audit control path, confirmation feedback, fullscreen/letterbox fit, widget error isolation, and C3 visualization ownership are preserved.
+
+Non-blocking debt is limited to browser-driven E2E and Docker-backed restart/protocol evidence. Mandatory external PR gates remain GitHub Actions backend, frontend, industrial protocol integration smoke, and industrial recovery/failure smoke. C7 is not marked COMPLETE until those gates pass.
+
 ## Known non-blocking convergence debt
 
 - Rendered navigation and browser-history behavior need future Playwright E2E coverage.

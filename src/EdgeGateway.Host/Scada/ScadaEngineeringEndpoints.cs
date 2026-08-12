@@ -10,7 +10,8 @@ public static class ScadaEngineeringEndpoints
     {
         var runtime=app.MapGroup("/api/scada/runtime").RequireAuthorization(RbacPolicies.RequireViewer);
         runtime.MapGet("/screens",async(IScadaEngineeringRepository r,CancellationToken ct)=>Results.Ok((await r.GetScreensAsync(ct)).Where(x=>x.PublishedRevision is not null)));
-        runtime.MapGet("/screens/{id}",async(string id,IScadaEngineeringRepository r,CancellationToken ct)=>(await r.GetPublishedAsync(id,ct)) is { } x?Results.Ok(x):Results.NotFound());
+        runtime.MapGet("/screens/{id}",async(string id,ScadaRuntimeService r,CancellationToken ct)=>(await r.GetScreenAsync(id,ct)) is { } x?Results.Ok(x):Results.NotFound());
+        runtime.MapGet("/screens/{id}/snapshot",async(string id,ScadaRuntimeService r,CancellationToken ct)=>(await r.SnapshotAsync(id,ct)) is { } x?Results.Ok(x):Results.NotFound());
         var e=app.MapGroup("/api/scada").RequireAuthorization(RbacPolicies.RequireSupervisor);
         e.MapGet("/screens",async(IScadaEngineeringRepository r,CancellationToken ct)=>Results.Ok(await r.GetScreensAsync(ct)));
         e.MapGet("/screens/{id}",async(string id,IScadaEngineeringRepository r,CancellationToken ct)=>(await r.GetScreenAsync(id,ct)) is { } x?Results.Ok(x):Results.NotFound());
