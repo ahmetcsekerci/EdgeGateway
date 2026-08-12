@@ -76,6 +76,7 @@ const OrgChartPage = lazy(() => import("./pages/OrgChartPage"));
 const OeeDashboardPage = lazy(() => import("./pages/OeeDashboardPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
 const DiagnosticsPage = lazy(() => import("./pages/DiagnosticsPage"));
+const WorkspacesPage = lazy(() => import("./pages/WorkspacesPage"));
 
 /**
  * Lazy bir sayfa bileşenini Suspense sınırına sarar. Kabuk (kenar çubuğu)
@@ -106,7 +107,8 @@ export default function App() {
         }
       >
         {/* Görüntüleme herkese açık (Viewer+) */}
-        <Route index element={view(<Dashboard />)} />
+        <Route index element={view(<WorkspacesPage />)} />
+        <Route path="overview" element={view(<Dashboard />)} />
         {/* Tekil etiket detay görünümü — tüm roller görüntüler (yazma içeride gated) */}
         <Route path="tags/:id" element={view(<TagDetailPage />)} />
         <Route path="live" element={view(<LivePage />)} />
