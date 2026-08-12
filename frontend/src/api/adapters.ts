@@ -1,42 +1,19 @@
 // =====================================================
 // EdgeGateway — Adapter provisioning & diagnostics (/api/adapters)
-// Requires a valid Bearer token; backend gates these at Supervisor+.
 // =====================================================
 
 const BASE = "/api";
 const TOKEN_KEY = "edgegateway_token";
 
-/** POST /api/adapters/test payload — a raw TCP reachability probe. */
-export interface AdapterTestRequest {
-  protocol: string;
-  host: string;
-  port: number;
-}
+export interface AdapterTestRequest { protocol: string; host: string; port: number; }
+export interface AdapterTestResult { success: boolean; message: string; latencyMs: number; }
+export interface AdapterApplyResult { applied: number; message: string; }
+export interface AdapterReconnectResult { instance: string; health: string; }
 
-/** Result of a connection probe (Success/Failure drives the toast). */
-export interface AdapterTestResult {
-  success: boolean;
-  message: string;
-  latencyMs: number;
-}
-
-/** Result of "Save & Apply" — how many running adapters were re-provisioned. */
-export interface AdapterApplyResult {
-  applied: number;
-  message: string;
-}
-
-/** Result of a single-adapter force reconnect. */
-export interface AdapterReconnectResult {
-  instance: string;
-  health: string;
-}
-
-/** A persisted adapter instance (device/connection) — C# AdapterInstanceRecord. */
 export interface AdapterInstanceRecord {
   id: string;
   name: string;
-  protocol: string; // "ModbusTcp" | "OpcUa" | "Mqtt"
+  protocol: string;
   host: string;
   port: number;
   slaveId: number;
@@ -48,14 +25,36 @@ export interface AdapterInstanceRecord {
   createdAt?: string;
 }
 
-/** Adapter instance + live health — C# AdapterInstanceStatus (GET /api/adapters). */
 export interface AdapterInstanceStatus {
   instance: AdapterInstanceRecord;
-  health: string; // Healthy | Degraded | Faulted | Stopped
+  health: string;
   subscribedTags: number;
   successfulReadCount: number;
   failedReadCount: number;
   lastSuccessfulRead: string | null;
+}
+
+/** Protocol-neutral diagnostic semantics returned by GET /api/adapters/diagnostics. */
+export interface AdapterDiagnosticsSnapshot {
+  instanceId: string;
+  protocol: string;
+  health: "Stopped" | "Healthy" | "Degraded" | "Faulted" | string;
+  subscribedTags: number;
+  successfulReads: number;
+  failedReads: number;
+  totalReads: number;
+  successRatePercent: number;
+  lastSuccessfulRead: string | null;
+  isStale: boolean;
+  staleForSeconds: number | null;
+  quality: "Good" | "Uncertain" | "Bad" | string;
+  qualityReason:
+    | "None"
+    | "Stale"
+    | "CommunicationFailure"
+    | "ConfigurationError"
+    | "DeviceFault"
+    | string;
 }
 
 export const ADAPTER_PROTOCOLS = [
@@ -66,7 +65,6 @@ export const ADAPTER_PROTOCOLS = [
   { value: "SparkplugB", label: "MQTT Sparkplug B" },
 ] as const;
 
-/** POST /api/adapters/discover-devices request. */
 export interface DeviceDiscoveryRequest {
   protocol: string;
   startIp: string;
@@ -77,7 +75,6 @@ export interface DeviceDiscoveryRequest {
   timeoutMs?: number;
 }
 
-/** A device found by the network scanner. */
 export interface DiscoveredDevice {
   ip: string;
   port: number;
@@ -86,7 +83,6 @@ export interface DiscoveredDevice {
   serverName: string;
   responseTimeMs: number;
 }
-
 export interface DeviceDiscoveryResult {
   devices: DiscoveredDevice[];
   scannedHosts: number;
@@ -101,7 +97,6 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   };
   const token = localStorage.getItem(TOKEN_KEY);
   if (token) headers["Authorization"] = `Bearer ${token}`;
-
   const res = await fetch(`${BASE}${path}`, { headers, ...init });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -112,51 +107,18 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return body ? (JSON.parse(body) as T) : (undefined as T);
 }
 
-/** Fire a real TCP probe against host:port and return Success/Failure. */
 export const testAdapterConnection = (payload: AdapterTestRequest) =>
-  req<AdapterTestResult>("/adapters/test", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-
-/** Push the persisted RuntimeConfig into the running adapters (reconnect in place). */
-export const applyAdapterConfig = () =>
-  req<AdapterApplyResult>("/adapters/apply", { method: "POST" });
-
-/** Force a single adapter instance to tear down and re-establish its socket. */
+  req<AdapterTestResult>("/adapters/test", { method: "POST", body: JSON.stringify(payload) });
+export const applyAdapterConfig = () => req<AdapterApplyResult>("/adapters/apply", { method: "POST" });
 export const reconnectAdapter = (instance: string) =>
-  req<AdapterReconnectResult>(
-    `/adapters/${encodeURIComponent(instance)}/reconnect`,
-    { method: "POST" },
-  );
-
-// ----------------------------------------------------- multi-instance CRUD
-
-/** List all configured adapter instances (devices) with live health. */
-export const listAdapters = () =>
-  req<AdapterInstanceStatus[]>("/adapters");
-
-/** Create a new device / adapter instance. */
+  req<AdapterReconnectResult>(`/adapters/${encodeURIComponent(instance)}/reconnect`, { method: "POST" });
+export const listAdapters = () => req<AdapterInstanceStatus[]>("/adapters");
+export const getAdapterDiagnostics = () => req<AdapterDiagnosticsSnapshot[]>("/adapters/diagnostics");
 export const createAdapter = (record: Partial<AdapterInstanceRecord>) =>
-  req<AdapterInstanceRecord>("/adapters", {
-    method: "POST",
-    body: JSON.stringify(record),
-  });
-
-/** Update an existing adapter instance's IP/Port/settings. */
+  req<AdapterInstanceRecord>("/adapters", { method: "POST", body: JSON.stringify(record) });
 export const updateAdapter = (id: string, record: Partial<AdapterInstanceRecord>) =>
-  req<AdapterInstanceRecord>(`/adapters/${encodeURIComponent(id)}`, {
-    method: "PUT",
-    body: JSON.stringify(record),
-  });
-
-/** Delete an adapter instance (connection). */
+  req<AdapterInstanceRecord>(`/adapters/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(record) });
 export const deleteAdapter = (id: string) =>
   req<void>(`/adapters/${encodeURIComponent(id)}`, { method: "DELETE" });
-
-/** Scan an IP range for online devices of the given protocol. */
 export const discoverDevices = (payload: DeviceDiscoveryRequest) =>
-  req<DeviceDiscoveryResult>("/adapters/discover-devices", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  req<DeviceDiscoveryResult>("/adapters/discover-devices", { method: "POST", body: JSON.stringify(payload) });

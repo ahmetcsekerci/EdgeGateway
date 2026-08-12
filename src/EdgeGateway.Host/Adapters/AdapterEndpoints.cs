@@ -7,29 +7,40 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace EdgeGateway.Host.Adapters;
 
-/// <summary>
-/// Çok-cihazlı adaptör örneği yönetimi ve tanılama uç noktaları (<c>/api/adapters</c>).
-/// Tüm yöntemler mutasyondur ve <see cref="Api.JwtAuthMiddleware"/> tarafından en az
-/// Supervisor rolü gerektirir (sistem yapılandırması ile aynı seviye).
-/// </summary>
+/// <summary>Multi-device adapter management and diagnostics endpoints.</summary>
 public static class AdapterEndpoints
 {
     public static void MapAdapterApi(this WebApplication app)
     {
         var a = app.MapGroup("/api/adapters");
 
-        a.MapGet("/", ListInstances);          // Tüm adaptör örnekleri + canlı sağlık
-        a.MapPost("/", CreateInstance);        // Yeni cihaz/adaptör örneği oluştur
-        a.MapPost("/test", TestConnection);    // TCP/protokol probe (herhangi hedef)
-        a.MapPost("/discover-devices", DiscoverDevices); // IP aralığı ağ/cihaz taraması
-        a.MapPost("/apply", Apply);            // Varsayılan örnekleri RuntimeConfig'den yenile (legacy)
-        a.MapPut("/{id}", UpdateInstance);     // Örnek IP/Port/ayarlarını güncelle
-        a.MapDelete("/{id}", DeleteInstance);  // Örneği sil
-        a.MapPost("/{id}/reconnect", Reconnect); // Tek örneği zorla yeniden bağla
+        a.MapGet("/", ListInstances);
+        a.MapGet("/diagnostics", GetDiagnostics);
+        a.MapPost("/", CreateInstance);
+        a.MapPost("/test", TestConnection);
+        a.MapPost("/discover-devices", DiscoverDevices);
+        a.MapPost("/apply", Apply);
+        a.MapPut("/{id}", UpdateInstance);
+        a.MapDelete("/{id}", DeleteInstance);
+        a.MapPost("/{id}/reconnect", Reconnect);
     }
 
     private static async Task<IResult> ListInstances(AdapterManager manager, CancellationToken ct)
         => Results.Ok(await manager.ListWithHealthAsync(ct));
+
+    private static async Task<IResult> GetDiagnostics(
+        IAdapterInstanceRepository repo,
+        ProtocolAdapterRegistry registry,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var records = await repo.GetAllAsync(ct);
+        var now = clock.GetUtcNow();
+        var snapshots = records
+            .Select(record => AdapterDiagnostics.Create(record, registry.Get(record.Id), now))
+            .ToList();
+        return Results.Ok(snapshots);
+    }
 
     private static async Task<IResult> CreateInstance(
         AdapterManager manager,
@@ -41,14 +52,10 @@ public static class AdapterEndpoints
         if (error is not null) return Results.BadRequest(new ErrorResponse { Error = error });
 
         if (string.IsNullOrWhiteSpace(request.Id))
-        {
             request.Id = $"{AdapterTypeKey.Normalize(request.Protocol)}-{Guid.NewGuid().ToString("N")[..6]}";
-        }
 
         if (await repo.GetByIdAsync(request.Id, ct) is not null)
-        {
             return Results.Conflict(new ErrorResponse { Error = $"'{request.Id}' kimlikli adaptör zaten mevcut." });
-        }
 
         var created = await manager.CreateAsync(request, ct);
         return Results.Created($"/api/adapters/{created.Id}", created);
@@ -78,11 +85,7 @@ public static class AdapterEndpoints
         AdapterProvisioningService provisioning,
         [FromBody] AdapterTestRequest request,
         CancellationToken ct)
-    {
-        var result = await provisioning.TestConnectionAsync(request.Protocol, request.Host, request.Port, ct);
-        // Başarısız probe bile 200 döner — sonuç gövdedeki Success alanıyla taşınır (Toast bunu okur).
-        return Results.Ok(result);
-    }
+        => Results.Ok(await provisioning.TestConnectionAsync(request.Protocol, request.Host, request.Port, ct));
 
     private static async Task<IResult> Apply(AdapterProvisioningService provisioning, CancellationToken ct)
         => Results.Ok(await provisioning.ApplyAsync(ct));
@@ -95,8 +98,7 @@ public static class AdapterEndpoints
         if (string.IsNullOrWhiteSpace(request.StartIp))
             return Results.BadRequest(new ErrorResponse { Error = "StartIp zorunludur." });
 
-        var result = await discovery.DiscoverDevicesAsync(request, ct);
-        return Results.Ok(result);
+        return Results.Ok(await discovery.DiscoverDevicesAsync(request, ct));
     }
 
     private static async Task<IResult> Reconnect(AdapterManager manager, string id, CancellationToken ct)
