@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Save, Plus, Copy, Trash2, Star, Play, Pencil, Loader2, AlertTriangle, Check, Sparkles,
   Undo2, Redo2,
+  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Focus, RotateCcw, ChevronDown,
 } from "lucide-react";
 import {
   LAYOUT_TYPES, type LayoutType, type ScadaLayout,
@@ -33,6 +34,7 @@ import {
   createWidget, parseLayout, serializeLayout,
   type CanvasSettings, type WidgetModel, type WidgetType,
 } from "@/components/scada-widgets/types";
+import { DEFAULT_WORKSPACE, loadWorkspacePreferences, saveWorkspacePreferences, type WorkspacePreferences } from "@/scada/workspace";
 
 interface DesignerProps {
   /** Sabit ekran tipi. Verilirse tip sekmeleri gizlenir (ayrı tasarımcı sayfaları). */
@@ -82,6 +84,26 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
 
   // "Create with AI" penceresi.
   const [aiOpen, setAiOpen] = useState(false);
+  const [workspace, setWorkspace] = useState<WorkspacePreferences>(() => loadWorkspacePreferences());
+  const [focusMode, setFocusMode] = useState(false);
+  const beforeFocusRef = useRef<WorkspacePreferences | null>(null);
+
+  const updateWorkspace = (patch: Partial<WorkspacePreferences>) => {
+    setWorkspace((current) => {
+      const next = { ...current, ...patch };
+      saveWorkspacePreferences(next);
+      return next;
+    });
+  };
+  const toggleFocus = () => {
+    if (!focusMode) {
+      beforeFocusRef.current = workspace;
+      setFocusMode(true);
+    } else {
+      if (beforeFocusRef.current) setWorkspace(beforeFocusRef.current);
+      setFocusMode(false);
+    }
+  };
 
   // Düzen değiştirilirken "dirty" bayrağının tetiklenmesini engellemek için.
   const loadingLayoutRef = useRef(false);
@@ -444,25 +466,33 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
             <span className="w-px h-5 bg-slate-700 mx-0.5" />
             <ToolBtn onClick={undo} title="Geri al (Ctrl+Z)" disabled={!canUndo}><Undo2 size={13} /></ToolBtn>
             <ToolBtn onClick={redo} title="Yinele (Ctrl+Shift+Z)" disabled={!canRedo}><Redo2 size={13} /></ToolBtn>
-            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"left"))} title="Align left" disabled={selectedIds.length<2}>AL</ToolBtn>
-            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"top"))} title="Align top" disabled={selectedIds.length<2}>AT</ToolBtn>
-            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"center"))} title="Align center" disabled={selectedIds.length<2}>AC</ToolBtn>
-            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"right"))} title="Align right" disabled={selectedIds.length<2}>AR</ToolBtn>
-            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"middle"))} title="Align middle" disabled={selectedIds.length<2}>AM</ToolBtn>
-            <ToolBtn onClick={()=>apply(align(widgets,selectedIds,"bottom"))} title="Align bottom" disabled={selectedIds.length<2}>AB</ToolBtn>
-            <ToolBtn onClick={()=>apply(distribute(widgets,selectedIds,"horizontal"))} title="Distribute horizontally" disabled={selectedIds.length<3}>DH</ToolBtn>
-            <ToolBtn onClick={()=>apply(distribute(widgets,selectedIds,"vertical"))} title="Distribute vertically" disabled={selectedIds.length<3}>DV</ToolBtn>
-            <ToolBtn onClick={()=>apply(group(widgets,selectedIds))} title="Group" disabled={selectedIds.length<2}>G</ToolBtn>
-            <ToolBtn onClick={()=>apply(ungroup(widgets,selectedIds))} title="Ungroup" disabled={!selectedIds.length}>UG</ToolBtn>
-            <ToolBtn onClick={()=>apply(reorder(widgets,selectedIds,"front"))} title="Bring to front" disabled={!selectedIds.length}>↑</ToolBtn>
-            <ToolBtn onClick={()=>apply(reorder(widgets,selectedIds,"forward"))} title="Bring forward" disabled={!selectedIds.length}>+</ToolBtn>
-            <ToolBtn onClick={()=>apply(reorder(widgets,selectedIds,"backward"))} title="Send backward" disabled={!selectedIds.length}>−</ToolBtn>
-            <ToolBtn onClick={()=>apply(reorder(widgets,selectedIds,"back"))} title="Send to back" disabled={!selectedIds.length}>↓</ToolBtn>
-            <ToolBtn onClick={()=>apply(duplicate(widgets,selectedIds))} title="Duplicate selection" disabled={!selectedIds.length}>D</ToolBtn>
+            <CommandMenu label="Align" disabled={selectedIds.length < 2} commands={[
+              ["Align left",()=>apply(align(widgets,selectedIds,"left"))], ["Align horizontal centers",()=>apply(align(widgets,selectedIds,"center"))],
+              ["Align right",()=>apply(align(widgets,selectedIds,"right"))], ["Align top",()=>apply(align(widgets,selectedIds,"top"))],
+              ["Align vertical centers",()=>apply(align(widgets,selectedIds,"middle"))], ["Align bottom",()=>apply(align(widgets,selectedIds,"bottom"))],
+            ]}/>
+            <CommandMenu label="Distribute" disabled={selectedIds.length < 3} commands={[
+              ["Distribute horizontally",()=>apply(distribute(widgets,selectedIds,"horizontal"))], ["Distribute vertically",()=>apply(distribute(widgets,selectedIds,"vertical"))],
+            ]}/>
+            <CommandMenu label="Arrange" disabled={!selectedIds.length} commands={[
+              ["Bring to front",()=>apply(reorder(widgets,selectedIds,"front"))], ["Bring forward",()=>apply(reorder(widgets,selectedIds,"forward"))],
+              ["Send backward",()=>apply(reorder(widgets,selectedIds,"backward"))], ["Send to back",()=>apply(reorder(widgets,selectedIds,"back"))],
+            ]}/>
+            <CommandMenu label="Group" disabled={!selectedIds.length} commands={[
+              ["Group selection",()=>apply(group(widgets,selectedIds))], ["Ungroup selection",()=>apply(ungroup(widgets,selectedIds))],
+              ["Duplicate selection",()=>apply(duplicate(widgets,selectedIds))],
+            ]}/>
           </>
         )}
 
         <div className="flex-1" />
+
+        {designMode && <div className="flex items-center gap-1" aria-label="Workspace panels">
+          <ToolBtn onClick={() => updateWorkspace({ leftOpen: !workspace.leftOpen })} title={workspace.leftOpen ? "Hide Library dock" : "Show Library dock"}>{workspace.leftOpen ? <PanelLeftClose size={14}/> : <PanelLeftOpen size={14}/>}</ToolBtn>
+          <ToolBtn onClick={() => updateWorkspace({ rightOpen: !workspace.rightOpen })} title={workspace.rightOpen ? "Hide Inspector dock" : "Show Inspector dock"}>{workspace.rightOpen ? <PanelRightClose size={14}/> : <PanelRightOpen size={14}/>}</ToolBtn>
+          <ToolBtn onClick={toggleFocus} title={focusMode ? "Exit Engineering Focus Mode" : "Enter Engineering Focus Mode"}><Focus size={14}/><span className="hidden 2xl:inline ml-1">{focusMode ? "Exit Focus" : "Focus"}</span></ToolBtn>
+          <ToolBtn onClick={() => { setWorkspace(DEFAULT_WORKSPACE); saveWorkspacePreferences(DEFAULT_WORKSPACE); setFocusMode(false); }} title="Reset workspace layout"><RotateCcw size={14}/></ToolBtn>
+        </div>}
 
         {dirty && <span className="text-[10px] text-amber-400">kaydedilmemiş değişiklik</span>}
         {!dirty && savedAt && (
@@ -543,11 +573,16 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
       )}
 
       {/* ---------- gövde ---------- */}
-      <div className="flex-1 min-h-0 flex mt-2 border border-slate-800 rounded-lg overflow-hidden">
-        {designMode && <Palette layoutType={layoutType} onAdd={(t) => addWidget(t)} />}
-        {designMode&&<TemplatesPanel onPlace={t=>{const w=createWidget(t.kind==="Symbol"?"symbolInstance":"faceplateInstance",80,80,maxZ+1);w.templateId=t.id;w.templateRevision=t.publishedRevision??t.draftRevision;setWidgets(x=>[...x,w]);setSelectedIds([w.id])}}/>}
+      <div className="flex-1 min-h-0 flex mt-2 border border-slate-800 rounded-lg overflow-hidden bg-slate-950" data-testid="scada-workspace">
+        {designMode && workspace.leftOpen && !focusMode && <aside className="shrink-0 border-r border-slate-800 min-w-[208px] max-w-[360px] flex flex-col" style={{width: workspace.leftWidth}} aria-label="Library dock" data-scada-dock="left">
+          <DockTabs tabs={[["library","Library"],["templates","Symbols & Faceplates"]]} active={workspace.leftTool} onSelect={(leftTool)=>updateWorkspace({leftTool:leftTool as WorkspacePreferences["leftTool"]})}/>
+          <div className="flex-1 min-h-0">{workspace.leftTool === "library"
+            ? <Palette layoutType={layoutType} onAdd={(t) => addWidget(t)} />
+            : <TemplatesPanel onPlace={t=>{const w=createWidget(t.kind==="Symbol"?"symbolInstance":"faceplateInstance",80,80,maxZ+1);w.templateId=t.id;w.templateRevision=t.publishedRevision??t.draftRevision;setWidgets(x=>[...x,w]);setSelectedIds([w.id])}}/>}
+          </div>
+        </aside>}
 
-        <div className="flex-1 min-w-0 relative">
+        <div className="flex-1 min-w-[560px] relative" aria-label="SCADA canvas workspace">
           {loading ? (
             <div className="absolute inset-0 flex items-center justify-center text-slate-500 gap-2 text-sm">
               <Loader2 size={16} className="animate-spin" /> Yükleniyor…
@@ -582,8 +617,9 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
           )}
         </div>
 
-        {designMode && (
-          <Inspector
+        {designMode && workspace.rightOpen && !focusMode && <aside className="shrink-0 border-l border-slate-800 min-w-[264px] max-w-[400px] flex flex-col" style={{width:workspace.rightWidth}} aria-label="Inspector and Layers dock" data-scada-dock="right">
+          <DockTabs tabs={[["inspector",selectedWidget ? "Inspector" : "Canvas"],["layers","Layers"]]} active={workspace.rightTool} onSelect={(rightTool)=>updateWorkspace({rightTool:rightTool as WorkspacePreferences["rightTool"]})}/>
+          <div className="flex-1 min-h-0">{workspace.rightTool === "inspector" ? <Inspector
             widget={selectedWidget}
             tags={tags}
             onChange={updateWidget}
@@ -592,11 +628,10 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
             onLayer={layerSelected}
             canvas={canvas}
             onCanvasChange={setCanvas}
-          />
-        )}
-        {designMode&&<LayersPanel widgets={widgets} selected={selectedIds} onSelect={ids=>{setSelectedIds(ids);setSelectedId(ids.at(-1)??null)}} onChange={setWidgets}/>}
+          /> : <LayersPanel widgets={widgets} selected={selectedIds} onSelect={ids=>{setSelectedIds(ids);setSelectedId(ids.at(-1)??null)}} onChange={setWidgets}/>}</div>
+        </aside>}
       </div>
-      <div className="text-[10px] px-2 py-1 border-t border-slate-800 text-slate-400">{validation} · PREVIEW / NOT LIVE · {canvas.width??1920}×{canvas.height??1080} · Grid {canvas.showGrid===false?"off":"on"}</div>
+      <div className={`text-[10px] px-2 py-1 border-t flex gap-2 ${designMode ? "border-cyan-800 bg-cyan-950/30 text-cyan-200" : "border-amber-700 bg-amber-950/40 text-amber-200"}`}><strong>{designMode ? "DESIGN" : "PREVIEW / NOT LIVE"}</strong><span>· {validation} · {canvas.width??1920}×{canvas.height??1080} · Grid {canvas.showGrid===false?"off":"on"}</span></div>
     </div>
   );
 }
@@ -613,6 +648,7 @@ function ToolBtn({
   return (
     <button
       title={title}
+      aria-label={title}
       onClick={onClick}
       disabled={disabled}
       className={`p-1.5 rounded border border-slate-700 bg-slate-900 disabled:opacity-30 ${
@@ -622,4 +658,17 @@ function ToolBtn({
       {children}
     </button>
   );
+}
+
+function CommandMenu({label,disabled,commands}:{label:string;disabled?:boolean;commands:[string,()=>void][]}) {
+  return <details className="relative group">
+    <summary aria-label={`${label} commands`} aria-disabled={disabled} className={`list-none flex items-center gap-1 px-2 py-1.5 rounded border border-slate-700 bg-slate-900 text-[11px] text-slate-300 focus-visible:ring-2 focus-visible:ring-cyan-400 ${disabled ? "opacity-40 pointer-events-none" : "cursor-pointer hover:bg-slate-800"}`}>{label}<ChevronDown size={11}/></summary>
+    <div className="absolute top-full left-0 z-50 mt-1 min-w-48 rounded border border-slate-700 bg-slate-950 p-1 shadow-xl">
+      {commands.map(([name,run])=><button key={name} className="block w-full rounded px-2 py-1.5 text-left text-xs text-slate-300 hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-cyan-400" onClick={(e)=>{run();(e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open")}}>{name}</button>)}
+    </div>
+  </details>;
+}
+
+function DockTabs({tabs,active,onSelect}:{tabs:[string,string][];active:string;onSelect:(key:string)=>void}) {
+  return <div className="flex items-center border-b border-slate-800 p-1 gap-1" role="tablist">{tabs.map(([key,label])=><button key={key} role="tab" aria-selected={active===key} onClick={()=>onSelect(key)} className={`min-w-0 flex-1 truncate rounded px-2 py-1.5 text-[11px] font-medium focus-visible:ring-2 focus-visible:ring-cyan-400 ${active===key?"bg-cyan-900/60 text-cyan-200":"text-slate-400 hover:bg-slate-900"}`}>{label}</button>)}</div>;
 }

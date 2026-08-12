@@ -15,7 +15,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasSettings, WidgetModel } from "../scada-widgets/types";
 import { DEFAULT_CANVAS } from "../scada-widgets/types";
 import { getWidgetDefinition, UnknownWidget } from "../scada-widgets/registry";
-import { ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
+import { ZoomIn, ZoomOut, RotateCcw, Scan } from "lucide-react";
 
 // ── Types ──────────────────────────────────
 type DragMode = "move" | "resize";
@@ -227,6 +227,13 @@ export default function DesignerCanvas({
     setPanX(0);
     setPanY(0);
   }, []);
+  const zoomFit = useCallback(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const next = Math.min((el.clientWidth - 32) / settings.width, (el.clientHeight - 32) / settings.height);
+    setZoom(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next)));
+    setPanX(16); setPanY(16);
+  }, [settings.height, settings.width]);
 
   // ── Keyboard: move selected widget ─────
   useEffect(() => {
@@ -331,8 +338,8 @@ export default function DesignerCanvas({
           className="absolute inset-0 origin-top-left"
           style={{
             transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
-            width: "100%",
-            height: "100%",
+            width: settings.width,
+            height: settings.height,
           }}
         >
           {/* ızgara katmanı */}
@@ -443,13 +450,14 @@ export default function DesignerCanvas({
           </button>
           <div className="w-px h-3 bg-slate-700 mx-0.5" />
           <button
-            onClick={zoomReset}
+            onClick={zoomFit}
             className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-            aria-label="Fit to screen"
-            title="Sıfırla"
+            aria-label="Fit canvas to workspace"
+            title="Fit canvas to workspace"
           >
-            <RotateCcw size={13} />
+            <Scan size={13} />
           </button>
+          <button onClick={zoomReset} className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800" aria-label="Reset canvas view" title="Reset canvas view"><RotateCcw size={13}/></button>
         </div>
       )}
     </div>
