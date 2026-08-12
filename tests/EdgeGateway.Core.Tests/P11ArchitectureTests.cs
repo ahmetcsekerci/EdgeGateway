@@ -1,57 +1,107 @@
 using EdgeGateway.Host.Modules;
+using EdgeGateway.Host.Config;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Xunit;
 
 namespace EdgeGateway.Core.Tests;
 
 public sealed class P11ArchitectureTests
 {
+    [Fact] public void Production_graph_is_valid_and_acyclic() => EdgeGatewayModules.CreateCatalog().Validate();
+
     [Fact]
-    public void Module_graph_is_valid_and_acyclic()
+    public void Production_order_is_deterministic_independent_of_registration_order()
     {
-        ModuleCatalog.Validate();
+        var expected = EdgeGatewayModules.CreateCatalog().OrderedModules().Select(x => x.Id).ToArray();
+        var shuffled = new ModuleCatalog();
+        foreach (var module in EdgeGatewayModules.CreateCatalog().Modules.Reverse()) shuffled.Register(module);
+        Assert.Equal(expected, shuffled.OrderedModules().Select(x => x.Id));
+    }
+
+    [Fact]
+    public void Duplicate_registration_is_rejected()
+    {
+        var module = new Stub("one"); var catalog = new ModuleCatalog().Register(module);
+        Assert.Contains("Duplicate module", Assert.Throws<InvalidOperationException>(() => catalog.Register(module)).Message);
+    }
+
+    [Fact]
+    public void Missing_dependency_is_rejected_with_module_names()
+    {
+        var catalog = new ModuleCatalog().Register(new Stub("consumer", ["absent"]));
+        var error = Assert.Throws<InvalidOperationException>(() => catalog.Validate());
+        Assert.Contains("consumer", error.Message); Assert.Contains("absent", error.Message);
+    }
+
+    [Fact]
+    public void Cycle_is_rejected_with_useful_path()
+    {
+        var catalog = new ModuleCatalog().Register(new Stub("a", ["b"])).Register(new Stub("b", ["a"]));
+        Assert.Contains("cycle", Assert.Throws<InvalidOperationException>(() => catalog.Validate()).Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Every_active_module_has_unique_identity_capability_and_ownership()
+    {
+        var modules = EdgeGatewayModules.CreateCatalog().Modules;
+        Assert.Equal(modules.Count, modules.Select(x => x.Capability).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(modules, m => { Assert.False(string.IsNullOrWhiteSpace(m.Id)); Assert.False(string.IsNullOrWhiteSpace(m.Capability)); Assert.NotEmpty(m.OwnedPathPrefixes); });
     }
 
     [Fact]
     public void Data_plane_is_independent_from_intelligence_and_presentation()
     {
-        var modules = ModuleCatalog.All.ToDictionary(x => x.Name, StringComparer.Ordinal);
-
-        foreach (var module in ModuleCatalog.All.Where(x => x.Plane == ModulePlane.Data))
-        {
-            foreach (var dependencyName in module.DependsOn)
-            {
-                var dependency = modules[dependencyName];
-                Assert.DoesNotContain(
-                    dependency.Plane,
-                    new[] { ModulePlane.Intelligence, ModulePlane.Presentation });
-            }
-        }
+        var modules = EdgeGatewayModules.CreateCatalog().Modules.ToDictionary(x => x.Id);
+        Assert.All(modules.Values.Where(x => x.Plane == ModulePlane.Data), module =>
+            Assert.DoesNotContain(module.Dependencies, id => modules[id].Plane is ModulePlane.Intelligence or ModulePlane.Presentation));
     }
 
     [Fact]
-    public void Intelligence_modules_do_not_own_control_or_protocol_paths()
+    public void Foundation_only_features_are_not_activated()
     {
-        foreach (var module in ModuleCatalog.All.Where(x => x.Plane == ModulePlane.Intelligence))
-        {
-            Assert.DoesNotContain(module.OwnedPathPrefixes,
-                path => path.StartsWith("Adapters", StringComparison.OrdinalIgnoreCase));
-            Assert.DoesNotContain(module.OwnedPathPrefixes,
-                path => path.Contains("TagWrite", StringComparison.OrdinalIgnoreCase));
-        }
+        var ids = EdgeGatewayModules.CreateCatalog().Modules.Select(x => x.Id).ToArray();
+        Assert.DoesNotContain(ids, x => x.Contains("fleet", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(ids, x => x.Contains("operations-advisor", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(ids, x => x.Contains("incident", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(ids, x => x.Contains("backup-validator", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
-    public void Control_requires_explicit_protocol_and_HA_dependencies()
+    public void Hosted_services_have_explicit_module_ownership()
     {
-        var control = ModuleCatalog.Get(ModuleCatalog.Control);
-        Assert.Contains(ModuleCatalog.Protocols, control.DependsOn);
-        Assert.Contains(ModuleCatalog.HighAvailability, control.DependsOn);
-        Assert.Contains(ModuleCatalog.Security, control.DependsOn);
+        var workers = EdgeGatewayModules.CreateCatalog().Modules.SelectMany(x => x.HostedServices.Select(t => (x.Id, Worker:t))).ToArray();
+        Assert.NotEmpty(workers); Assert.Equal(workers.Length, workers.Select(x => x.Worker).Distinct().Count());
     }
 
     [Fact]
-    public void Every_module_has_explicit_source_ownership()
+    public void Production_registration_and_endpoint_mapping_smoke()
     {
-        Assert.All(ModuleCatalog.All, module => Assert.NotEmpty(module.OwnedPathPrefixes));
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Configuration["Sync:Enabled"] = "false";
+        builder.Services.AddSignalR();
+        builder.Services.AddSingleton(new RuntimeConfig());
+        builder.Services.AddSingleton(TimeProvider.System);
+        var catalog = builder.AddEdgeGatewayModules();
+        using var app = builder.Build();
+        catalog.MapEndpoints(app);
+        Assert.Same(catalog, app.Services.GetRequiredService<ModuleCatalog>());
+        var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(x => x.Endpoints).OfType<RouteEndpoint>().Select(x => x.RoutePattern.RawText).ToArray();
+        Assert.Contains(routes, x => x?.StartsWith("/api/assets", StringComparison.Ordinal) == true); Assert.Contains("/hubs/edge", routes); Assert.Contains("/api/admin/backup", routes);
+        var hub = ((IEndpointRouteBuilder)app).DataSources.SelectMany(x => x.Endpoints).OfType<RouteEndpoint>().Single(x => x.RoutePattern.RawText == "/hubs/edge");
+        Assert.Contains(hub.Metadata.GetOrderedMetadata<IAuthorizeData>(), x => x.Policy == "RequireViewer");
+    }
+
+    private sealed class Stub(string id, string[]? dependencies = null) : IEdgeModule
+    {
+        public string Id => id; public string Capability => id; public ModulePlane Plane => ModulePlane.Foundation;
+        public IReadOnlyList<string> Dependencies => dependencies ?? []; public IReadOnlyList<string> OwnedPathPrefixes => [id];
+        public void RegisterServices(IServiceCollection s, IConfiguration c, IHostEnvironment e) { }
+        public void MapEndpoints(WebApplication app) { }
     }
 }

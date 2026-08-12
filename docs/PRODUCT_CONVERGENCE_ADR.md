@@ -16,6 +16,8 @@ Keep one deployable runtime with module registration and endpoint mapping bounda
 
 The data plane has no dependency on AI, reporting, the browser, a fleet manager or internet availability. Module dependency and endpoint-authorization architecture tests will enforce this boundary.
 
+C3 establishes `IEdgeModule` plus `ModuleCatalog` as the single executable runtime module model. Active modules are explicitly listed rather than discovered by assembly scanning. The catalog owns validation and deterministic topological composition; modules own product DI, endpoints, and hosted-service metadata. `Program.cs` retains cross-cutting Host and startup orchestration. Foundation-only types are deliberately absent from the catalog, and module registration is technical availability rather than commercial packaging.
+
 ## ADR-4 — Local-first and offline
 
 Acquisition, historian, alarms, authorized control, SCADA runtime, identity and recovery operate locally. Cloud AI and fleet services are optional and must fail independently. Normal runtime requires no internet. Remote management cannot bypass local authorization, HA fencing, audit or control safety.

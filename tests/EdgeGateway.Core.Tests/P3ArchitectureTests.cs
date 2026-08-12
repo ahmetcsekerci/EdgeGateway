@@ -9,18 +9,19 @@ public sealed class P3ArchitectureTests
     [Fact]
     public void ModuleCatalog_HasKnownAcyclicDependencies()
     {
-        ModuleCatalog.Validate();
-        Assert.Equal(ModuleCatalog.All.Count, ModuleCatalog.All.Select(x => x.Name).Distinct().Count());
+        var catalog = EdgeGatewayModules.CreateCatalog();
+        catalog.Validate();
+        Assert.Equal(catalog.Modules.Count, catalog.Modules.Select(x => x.Id).Distinct().Count());
     }
 
     [Fact]
-    public void ControlModule_DoesNotDependOnScadaOrAi()
+    public void Tag_control_does_not_depend_on_visualization_or_AI()
     {
-        var control = Assert.Single(ModuleCatalog.All, x => x.Name == ModuleCatalog.Control);
-        Assert.Contains(ModuleCatalog.Security, control.DependsOn);
-        Assert.Contains(ModuleCatalog.Protocols, control.DependsOn);
-        Assert.DoesNotContain(ModuleCatalog.Scada, control.DependsOn);
-        Assert.DoesNotContain(ModuleCatalog.Ai, control.DependsOn);
+        var tags = Assert.Single(EdgeGatewayModules.CreateCatalog().Modules, x => x.Id == EdgeGatewayModules.Tags);
+        Assert.Contains(EdgeGatewayModules.Connectivity, tags.Dependencies);
+        Assert.Contains(EdgeGatewayModules.HighAvailability, tags.Dependencies);
+        Assert.DoesNotContain(EdgeGatewayModules.Visualization, tags.Dependencies);
+        Assert.DoesNotContain(EdgeGatewayModules.AiAdvisory, tags.Dependencies);
     }
 
     [Fact]

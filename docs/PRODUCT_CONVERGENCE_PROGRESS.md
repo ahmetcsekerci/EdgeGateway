@@ -129,4 +129,37 @@ C2 was merged into `master` and all mandatory GitHub Actions gates passed:
 - Deeper connectivity engineering remains deferred to C4.
 - Full Tag Engineering 2.0 remains deferred to C5.
 - Broader Incident and maintenance convergence remains deferred to C11.
-- `Program.cs` remains a large composition root; modular extraction is deferred to C3.
+- Browser-rendered module/route E2E coverage remains a future test-harness improvement; C3 composition smoke tests exercise production registration and endpoint metadata without industrial simulators.
+
+## C3 — Module Convergence
+
+**LOCAL COMPLETE — AWAITING PR CI**
+
+C3 phase commit: `C3: converge modular application architecture` (the commit containing this entry).
+
+### C3 delivered
+
+- Established `IEdgeModule` as the single runtime module contract and made capability, dependency, source, service, endpoint, and hosted-service ownership explicit.
+- Replaced the static descriptive catalog with an executable catalog that rejects duplicate IDs, blank ownership, self/missing/duplicate dependencies, invalid data-plane directions, and cycles, and produces deterministic topological order.
+- Explicitly composed 13 active modules: platform, identity, assets, high availability, connectivity, tags, historian, alarms, visualization, maintenance, analytics, AI advisory, and system.
+- Moved product DI registrations, conditional workers, endpoint families, and the authenticated SignalR hub out of `Program.cs` into owning modules; `Program.cs` now retains cross-cutting Host configuration, middleware/startup order, schema/report/user initialization, SPA fallback, and process lifetime.
+- Kept Fleet, Operations Advisor, incidents, BackupValidator, support-bundle, configuration-package, and other foundation-only types out of runtime activation.
+- Preserved native JwtBearer/RBAC, source-generated JSON, all existing route extension methods, C2 Asset services/migrations, and the existing single-process/shared-SQLite architecture.
+
+### C3 local qualification
+
+- .NET SDK 8.0.410 installed with Microsoft's official `dotnet-install.sh` and verified.
+- Pre-C3 restore/build: passed; backend baseline: 247 passed, 0 failed, 0 skipped.
+- Final restore and Release build: passed with 0 errors.
+- Final backend suite: 252 passed, 0 failed, 0 skipped.
+- Focused C3 P3/P11 architecture and composition suite: 13 passed, 0 failed, 0 skipped; includes the production registration/endpoint smoke and SignalR authorization metadata assertion.
+- Migration/C2 regression filter: 4 passed, 0 failed, 0 skipped.
+- Frontend clean install, lint, standalone TypeScript validation, and production build: passed; existing non-fatal lint, npm-audit, and Vite configuration warnings remain.
+- `git diff --check`: passed.
+
+### Awaiting external PR gates
+
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
