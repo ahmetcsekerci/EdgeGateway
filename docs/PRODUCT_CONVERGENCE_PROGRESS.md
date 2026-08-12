@@ -35,7 +35,16 @@ Commit `62bb586b1f163417c8468364770fd63eaaa1ba41` was merged and all mandatory G
 
 ## C1 — Product Information Architecture
 
-**LOCAL COMPLETE — AWAITING PR CI**
+**COMPLETE**
+
+C1 was merged into `master` and all mandatory GitHub Actions gates passed:
+
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
+
+### C1 delivered
 
 - Replaced the flat technical sidebar with role-aware Operations, Engineering, Maintenance, Analytics, and System groups.
 - Made `/app` a live Operational Overview with real connectivity, alarm, work-order, and gateway availability summaries.
@@ -46,20 +55,17 @@ Commit `62bb586b1f163417c8468364770fd63eaaa1ba41` was merged and all mandatory G
 - Documented personas, route aliases, and the role visibility matrix in `PRODUCT_INFORMATION_ARCHITECTURE.md`.
 - C2 was not started.
 
-### C1 local verification
+### C1 verified baseline
 
 - .NET restore and Release build: passed.
 - Backend tests: 244 passed, 0 failed, 0 skipped.
 - Frontend install, lint, TypeScript validation, and production build: passed; existing non-fatal organizational warnings remain.
 - Legacy route aliases were structurally checked for duplicate sources, redirect chains, and loops.
 - `git diff --check`: passed.
-
-### C1 external PR gates awaiting execution
-
-- GitHub Actions backend;
-- GitHub Actions frontend;
-- industrial protocol integration smoke;
-- industrial recovery/failure smoke.
+- GitHub Actions backend: passed.
+- GitHub Actions frontend: passed.
+- Industrial protocol integration smoke: passed.
+- Industrial recovery/failure smoke: passed.
 
 ## Known non-blocking convergence debt
 
