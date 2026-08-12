@@ -258,6 +258,92 @@ C4 was merged into `master` and all mandatory GitHub Actions gates passed:
 - OPC UA Server — evaluated and intentionally not exposed yet.
 - Siemens S7/S7+ — evaluated and intentionally not supported yet.
 
+## C5 — Tag Engineering 2.0
+
+**COMPLETE**
+
+C5 was merged into `master` and all mandatory GitHub Actions gates passed:
+
+- GitHub Actions backend;
+- GitHub Actions frontend;
+- industrial protocol integration smoke;
+- industrial recovery/failure smoke.
+
+### C5 delivered
+
+- Kept `TagDefinition` as the single canonical Tag model.
+- Added canonical engineering paths derived from the current Asset hierarchy and Tag name while preserving stable Tag identity.
+- Added reusable Scan Classes with polling and event-driven semantics.
+- Migrated legacy `ScanRateMs` behavior deterministically into the reusable Scan Class model.
+- Added reusable Historian Policies with `None`, `OnChange`, `Periodic`, and `Always` engineering intent.
+- Extended the existing C2 Asset Template model for reusable Tag engineering rather than creating a disconnected UDT system.
+- Added deterministic Asset Template instantiation based on Asset, Template, and Semantic Role.
+- Added protocol-specific per-instance address bindings without embedding concrete protocol addresses inside generic templates.
+- Added professional bulk Tag engineering for safe shared fields.
+- Centralized Tag validation across manual, bulk, CSV, XLSX, and template-instantiation workflows.
+- Added deterministic CSV import/export using a documented shared schema.
+- Added bounded XLSX import/export using ClosedXML without Office automation or formula/macro execution.
+- Routed CSV and XLSX through one shared canonical parse/normalize/validate/plan/apply pipeline.
+- Added dry-run planning with `Create`, `Update`, `Unchanged`, `Conflict`, and `Invalid` classifications.
+- Added field-level differences and `CanApply` validation before mutations.
+- Added reviewed transactional apply so Tag changes, revision records, and batch audit either commit together or roll back together.
+- Added plan fingerprints to prevent mutation between preview and apply.
+- Added immutable Tag engineering batch and per-Tag configuration revision records.
+- Added centralized protocol-aware configuration validation for OPC UA, Modbus, MQTT, Sparkplug, and calculated Tags.
+- Preserved calculated Tag semantics: no physical Connection/address requirement, non-writable, and compatible with Asset/SemanticRole/Historian context.
+- Added dependency-aware Tag deletion with `409 Conflict` instead of silent cascading.
+- Added impact analysis covering Alarm, SCADA, calculated expression, and C4 Data Route references.
+- Added server-side search/filter/pagination with bounded page sizes and filters for Asset, Device, Connection, Protocol, Semantic Role, Enabled, Writable, Scan Class, and Historian Policy.
+- Upgraded Engineering → Tags with professional import/export, bulk preview/apply, Asset Template preview, row-level validation, and field-diff workflows.
+- Preserved C2 Asset/Device/SemanticRole integration.
+- Preserved C4 Southbound Connection and Northbound Data Route relationships.
+- Kept Tag engineering owned by the canonical C3 `tags` module.
+- Added `TAG_ENGINEERING.md` documenting the implemented engineering model and workflow.
+
+### C5 verified baseline
+
+- .NET SDK 8.0.410: verified.
+- Pre-C5 Release build: passed.
+- Pre-C5 backend baseline: 257 passed, 0 failed, 0 skipped.
+- Final C5 Release build: passed with 0 errors.
+- Final backend suite: 268 passed, 0 failed, 0 skipped.
+- Direct C5 focused suite: 11 passed, 0 failed, 0 skipped.
+- Combined C2/C3/C4/C5/RBAC/migration qualification: 77 passed, 0 failed, 0 skipped.
+- Empty-database migration to latest schema: passed.
+- Representative existing-database upgrade to C5: passed.
+- Legacy Tags were preserved.
+- Legacy Scan Rate behavior migrated deterministically.
+- C5 additive Scan Class, Historian Policy, engineering batch, revision, index, and default structures migrated successfully.
+- CSV dry-run/import/export qualification: passed.
+- XLSX dry-run/import/export qualification: passed.
+- CSV/XLSX shared-pipeline qualification: passed.
+- Transaction/rollback qualification: passed.
+- Template deterministic re-run qualification: passed.
+- Data Route deletion-protection qualification: passed.
+- 1,000-Tag engineering plan qualification: passed.
+- Frontend clean dependency installation: passed.
+- Frontend lint: passed with existing non-fatal Fast Refresh/hook warnings.
+- TypeScript validation: passed.
+- Frontend production build: passed.
+- `git diff --check`: passed.
+- GitHub Actions backend: passed.
+- GitHub Actions frontend: passed.
+- Industrial protocol integration smoke: passed.
+- Industrial recovery/failure smoke: passed.
+
+### C5 engineering guarantees
+
+- CSV and XLSX use the same canonical planning/apply pipeline.
+- Dry-run does not mutate persistence.
+- Bulk/import apply uses SQLite transactional boundaries.
+- Failed mandatory apply operations roll back as one configuration operation.
+- Preview/apply fingerprinting detects post-preview change/tampering.
+- Tag deletion does not silently cascade through dependent product configuration.
+- Stable Tag identity is independent from mutable engineering path.
+- Semantic Roles remain extensible strings rather than a closed enum.
+- C4 Data Route Tag references participate in impact analysis.
+- Spreadsheet imports are treated as untrusted data and are bounded by size/row limits.
+
 ## Known non-blocking convergence debt
 
 - Rendered navigation and browser-history behavior need future Playwright E2E coverage.
@@ -270,28 +356,12 @@ C4 was merged into `master` and all mandatory GitHub Actions gates passed:
 - `BackupValidator` is not yet integrated into `BackupEndpoints`; staged restore remains absent.
 - `OperationsAdvisor` overlaps existing AI services but is foundation-only.
 - Fleet heartbeat/configuration contracts have no fleet-management runtime or UI.
-- Full Tag Engineering 2.0 remains deferred to C5.
 - Broader Incident and maintenance convergence remains deferred to C11.
-- Browser-rendered module/route E2E coverage remains a future test-harness improvement.
+- Browser-rendered module/route/Tag-engineering E2E coverage remains a future test-harness improvement.
 - Physical Modbus RTU hardware qualification remains outside software-only CI qualification.
 - Broader Sparkplug B dataset, template, property, and conformance coverage beyond the documented scalar profile remains future protocol maturity work.
 - OPC UA Server remains intentionally deferred until a production-grade address-space, certificate, authorization/audit, and conformance model exists.
 - Siemens S7/S7+ remains intentionally deferred pending a production-responsible implementation and qualification path.
-## C5 — Tag Engineering 2.0
-
-**LOCAL COMPLETE — AWAITING PR CI**
-
-### C5 delivered and locally qualified
-
-- Completion commit: the C5 completion commit containing this record (see repository history).
-- .NET bootstrap: official `dotnet-install.sh` installed and verified SDK 8.0.410 in `$HOME/.dotnet`.
-- Pre-C5 baseline: Release build passed; complete backend suite 257 passed, 0 failed, 0 skipped; frontend clean install, lint, TypeScript, and production build passed with existing non-fatal warnings.
-- Final backend: Release build passed; complete suite 268 passed, 0 failed, 0 skipped.
-- Focused C5/C2/C3/C4/RBAC/migration suite: 77 passed, 0 failed, 0 skipped; direct C5 suite 11 passed, 0 failed, 0 skipped.
-- Migration: empty database to latest and representative pre-C5/C4 data upgrades passed; Tags, Assets, Devices, Connections, Data Routes, historian/alarm/SCADA/user/work-order/sync tables remain additive and preserved.
-- Frontend: `npm ci`, lint, standalone TypeScript validation, and production build passed; existing Fast Refresh/hook warnings and npm audit dependency advisories remain non-blocking.
-- CSV/XLSX: deterministic export and bounded parsing feed one validation/change-plan pipeline with dry-run, field diff, transactional apply, and formula-injection defenses.
-- Template/bulk/import: deterministic C2 Asset Template instantiation, multi-select bulk preview, conflict blocking, explicit reviewed apply, rollback, revision, and batch audit are active.
-- Scale test: a bounded 1,000-Tag import plan completed as a no-mutation dry run; API pages are capped at 250 and imports at 10,000 rows/10 MiB.
-- Non-blocking debt: live connectivity testing belongs to C15; broader historian storage policy execution belongs to C9; browser E2E harness coverage remains future work.
-- Awaiting external PR gates: GitHub Actions backend, frontend, industrial protocol integration smoke, and industrial recovery/failure smoke. C5 is not marked COMPLETE before those gates.
+- Live connectivity validation of imported/generated Tag configurations remains part of C15 commissioning scope.
+- Full Historian storage-policy execution and retention semantics remain part of C9 Historian 2.0.
+- Two existing frontend npm dependency advisories remain to be addressed during later security/release hardening.
