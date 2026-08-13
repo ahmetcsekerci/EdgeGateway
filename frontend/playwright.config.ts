@@ -25,5 +25,13 @@ export default defineConfig({
     stdout: "pipe",
     stderr: "pipe",
   },
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+  projects: [
+    { name: "auth-setup", testMatch: /auth\.setup\.ts/, use: { browserName: "chromium" } },
+    {
+      name: "chromium",
+      testIgnore: /auth\.setup\.ts/,
+      dependencies: ["auth-setup"],
+      use: { browserName: "chromium", storageState: "test-results/auth/admin.json" },
+    },
+  ],
 });

@@ -15,8 +15,6 @@ export Jwt__Secret="STAB-1-testing-signing-secret-not-for-production-0123456789"
 export Jwt__Username=admin
 export Jwt__Password="Stability-Only-Password!42"
 export StabilityTesting__Enabled=true
-export StabilityTesting__Secret="${STABILITY_TEST_SECRET:-stab1-random-process-secret}"
-export RateLimit__LoginMaxRequests=200
-export RateLimit__MaxRequestsPerWindow=100000
+export StabilityTesting__Secret="${STABILITY_TEST_SECRET:?run.mjs must provide a process-scoped secret}"
 cd "$ROOT/src/EdgeGateway.Host"
 exec dotnet "$ROOT/src/EdgeGateway.Host/bin/Release/net8.0/EdgeGateway.Host.dll"

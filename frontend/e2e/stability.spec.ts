@@ -1,14 +1,24 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { canonicalRoutes, legacyRoutes } from "./routes";
 
 const password = "Stability-Only-Password!42";
 
-async function login(page: Page, role = "admin") {
+async function realLogin(page: Page, role = "admin") {
   await page.goto("/login");
   await page.getByLabel(/username/i).fill(role);
   await page.getByLabel(/password/i).fill(password);
   await page.getByRole("button", { name: /login|sign in/i }).click();
   await expect(page).toHaveURL(/\/app/);
+}
+
+async function rolePage(browser: Browser, role: string) {
+  const context = await browser.newContext({
+    baseURL: process.env.E2E_BASE_URL,
+    storageState: `test-results/auth/${role}.json`,
+  });
+  const page = await context.newPage();
+  await page.goto("/app");
+  return { context, page };
 }
 
 function diagnostics(page: Page, testInfo: TestInfo) {
@@ -42,14 +52,13 @@ async function expectRendered(page: Page) {
 }
 
 test.beforeEach(async ({ request }) => {
-  const result = await request.post("/__testing/reset", { headers: { "X-Stability-Secret": process.env.STABILITY_TEST_SECRET ?? "stab1-random-process-secret" } });
+  const result = await request.post("/__testing/reset", { headers: { "X-Stability-Secret": process.env.STABILITY_TEST_SECRET! } });
   expect(result.ok()).toBeTruthy();
 });
 
 test("route inventory is derived from product navigation and covers every route", async ({ page }, testInfo) => {
   // Twenty authenticated route patterns plus the public login document.
   expect(new Set(canonicalRoutes).size).toBe(21);
-  await login(page);
   const stop = diagnostics(page, testInfo);
   for (const route of canonicalRoutes.filter((route) => route !== "/login")) {
     const started = performance.now();
@@ -67,7 +76,6 @@ test("route inventory is derived from product navigation and covers every route"
 });
 
 test("legacy routes resolve to canonical destinations", async ({ page }) => {
-  await login(page);
   for (const [source, target] of legacyRoutes) {
     await page.goto(source);
     await expect(page).toHaveURL(new RegExp(`${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/?$`));
@@ -76,8 +84,8 @@ test("legacy routes resolve to canonical destinations", async ({ page }) => {
 });
 
 for (const role of ["viewer", "operator", "supervisor", "admin"] as const) {
-  test(`${role} navigation and protected deep links match the role matrix`, async ({ page }) => {
-    await login(page, role);
+  test(`${role} navigation and protected deep links match the role matrix`, async ({ browser }) => {
+    const { context, page } = await rolePage(browser, role);
     await expect(page.getByRole("navigation", { name: "Product navigation" })).toBeVisible();
     await page.goto("/app/engineering/tags");
     if (role === "admin" || role === "supervisor") await expectRendered(page);
@@ -85,13 +93,28 @@ for (const role of ["viewer", "operator", "supervisor", "admin"] as const) {
     await page.goto("/app/maintenance/work-orders");
     if (role === "viewer") await expect(page.getByText(/403.*Access Denied/i)).toBeVisible();
     else await expectRendered(page);
+    await context.close();
   });
 }
 
-test("logout and expired session return to login", async ({ page }) => {
-  await login(page);
+test("successful real login reaches the authenticated application", async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: process.env.E2E_BASE_URL });
+  const page = await context.newPage();
+  await page.goto("/login");
+  await page.evaluate(() => localStorage.clear());
+  await realLogin(page);
+  await expectRendered(page);
+  await context.close();
+});
+
+test("logout returns to login", async ({ page }) => {
+  await page.goto("/app");
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL(/\/login$/);
+});
+
+test("expired session returns to login", async ({ page }) => {
+  await page.goto("/login");
   await page.evaluate(() => localStorage.setItem("edgegateway_token", "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4IiwiZXhwIjoxfQ."));
   await page.goto("/app");
   await expect(page).toHaveURL(/\/login$/);
@@ -99,7 +122,6 @@ test("logout and expired session return to login", async ({ page }) => {
 
 test("20 navigation cycles and A-B-A never expose a blank shell", async ({ page }, testInfo) => {
   test.setTimeout(180_000);
-  await login(page);
   const stop = diagnostics(page, testInfo);
   const cycle = ["/app", "/app/operations/alarms", "/app/engineering/tags", "/app/maintenance/work-orders"];
   for (let index = 0; index < 20; index++) for (const route of cycle) {
@@ -112,12 +134,12 @@ test("20 navigation cycles and A-B-A never expose a blank shell", async ({ page 
 });
 
 for (const width of [1366, 1440, 1920]) test(`rendered smoke at ${width}px`, async ({ page }) => {
-  await page.setViewportSize({ width, height: 900 }); await login(page); await page.goto("/app"); await expectRendered(page);
+  await page.setViewportSize({ width, height: 900 }); await page.goto("/app"); await expectRendered(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBeTruthy();
 });
 
 test("fixture reset restores linked CRUD data", async ({ page, request }) => {
-  await login(page); await page.goto("/app/tags/stability-temperature"); await expectRendered(page);
+  await page.goto("/app/tags/stability-temperature"); await expectRendered(page);
   const crud = await page.evaluate(async () => {
     const token = localStorage.getItem("edgegateway_token");
     const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
@@ -128,7 +150,7 @@ test("fixture reset restores linked CRUD data", async ({ page, request }) => {
     return [created.status, updated.status, deleted.status];
   });
   expect(crud).toEqual([201, 200, 204]);
-  const reset = await request.post("/__testing/reset", { headers: { "X-Stability-Secret": process.env.STABILITY_TEST_SECRET ?? "stab1-random-process-secret" } });
+  const reset = await request.post("/__testing/reset", { headers: { "X-Stability-Secret": process.env.STABILITY_TEST_SECRET! } });
   expect(reset.ok()).toBeTruthy();
   await page.reload(); await expectRendered(page); await expect(page.getByText("Line Temperature").first()).toBeVisible();
 });
