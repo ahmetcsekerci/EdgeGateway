@@ -5,9 +5,10 @@ TEMP_ROOT="$(mktemp -d -t edgegateway-stab1-XXXXXX)"
 trap 'rm -rf "$TEMP_ROOT"' EXIT
 : "${E2E_PORT:?E2E_PORT is required}"
 npm run build
-dotnet build "$ROOT/src/EdgeGateway.Host/EdgeGateway.Host.csproj" \
+dotnet publish "$ROOT/src/EdgeGateway.Host/EdgeGateway.Host.csproj" \
   --configuration Release \
-  --disable-build-servers
+  --disable-build-servers \
+  --output "$TEMP_ROOT/publish"
 ( until curl --silent --fail "http://127.0.0.1:${E2E_PORT}/health/live" >/dev/null; do sleep 0.02; done
   date +%s%3N > "/tmp/edgegateway-e2e-${E2E_PORT}.live-at" ) &
 export ASPNETCORE_ENVIRONMENT=Testing
@@ -22,4 +23,4 @@ export StabilityTesting__Enabled=true
 export StabilityTesting__Secret="${STABILITY_TEST_SECRET:?run.mjs must provide a process-scoped secret}"
 export StabilityTesting__LivenessMarkerPath="/tmp/edgegateway-e2e-${E2E_PORT}.run-at"
 cd "$ROOT/src/EdgeGateway.Host"
-exec dotnet "$ROOT/src/EdgeGateway.Host/bin/Release/net8.0/EdgeGateway.Host.dll"
+exec dotnet "$TEMP_ROOT/publish/EdgeGateway.Host.dll"

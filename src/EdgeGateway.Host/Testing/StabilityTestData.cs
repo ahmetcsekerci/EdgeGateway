@@ -54,9 +54,21 @@ internal sealed class StabilityTestData(ISqliteConnectionFactory connections)
             INSERT INTO scada_screens(id,name,description,type,canvas_width,canvas_height,lifecycle,draft_revision,published_revision,created_at,updated_at,published_at,published_by,metadata_json)
               VALUES('stability-screen','Stability Process','E2E published screen','scada_process',1366,768,'Published',1,1,$now,$now,$now,'stability-admin','{}');
             INSERT INTO scada_screen_revisions(screen_id,revision,lifecycle,document_json,fingerprint,changed_by,change_summary,changed_at)
-              VALUES('stability-screen',1,'Published','{"widgets":[]}','stability-fixture','stability-admin','STAB-1 fixture',$now);
+              VALUES('stability-screen',1,'Published','{"widgets":[{"id":"tank-1","type":"tank","x":40,"y":40,"width":180,"height":260,"config":{"label":"Feed tank"}},{"id":"trend-1","type":"trend","x":260,"y":40,"width":620,"height":300,"config":{"tagIds":["stability-temperature"]}},{"id":"value-1","type":"value","x":920,"y":40,"width":220,"height":120,"config":{"tagId":"stability-temperature","label":"Temperature"}},{"id":"alarm-1","type":"alarmList","x":260,"y":380,"width":880,"height":260,"config":{}}]}','stability-fixture','stability-admin','STAB-1 fixture',$now);
             """, cancellationToken, ("$now", now), ("$past", DateTimeOffset.UtcNow.AddMinutes(-5).ToString("O")),
             ("$future", DateTimeOffset.UtcNow.AddDays(1).ToString("O")));
+
+        // Roadmap-required representative large table. The canonical tag page
+        // paginates this set, so the fixture detects accidental 1,000-row DOM
+        // rendering without adding production-only virtualization.
+        await ExecuteAsync(connection, transaction, """
+            WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM n WHERE value < 999)
+            INSERT INTO Tags(TagId,Name,Description,Unit,Enabled,Address,DataType,Protocol,AdapterInstance,ScanRateMs,Deadband,CreatedAt,UpdatedAt,AssetId,DeviceId,CanonicalPath,SemanticRole,ScanClassId,HistorianPolicyId)
+            SELECT printf('stability-zzbulk-%04d',value), printf('Fixture Tag %04d',value),'STAB-4 1000-row fixture','',1,
+                   printf('%d',41000+value),'float','ModbusTcp','stability-adapter',1000,0,$now,$now,
+                   'stability-line','stability-device',printf('Plant/Packaging/Fixture/%04d',value),'Measurement','normal','never'
+            FROM n;
+            """, cancellationToken, ("$now", now));
         await transaction.CommitAsync(cancellationToken);
     }
 

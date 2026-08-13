@@ -183,6 +183,11 @@ public sealed class AdapterManager
                 SuccessfulReadCount = entry?.Adapter.SuccessfulReadCount ?? 0,
                 FailedReadCount = entry?.Adapter.FailedReadCount ?? 0,
                 LastSuccessfulRead = entry?.Adapter.LastSuccessfulRead,
+                OutageCount = (entry?.Adapter as IAdapterOutageDiagnostics)?.OutageDiagnostics.OutageCount ?? 0,
+                RetryAttemptCount = (entry?.Adapter as IAdapterOutageDiagnostics)?.OutageDiagnostics.AttemptCount ?? 0,
+                LastError = (entry?.Adapter as IAdapterOutageDiagnostics)?.OutageDiagnostics.LastError,
+                LastFailureAt = (entry?.Adapter as IAdapterOutageDiagnostics)?.OutageDiagnostics.LastFailureAt,
+                LastTransitionAt = (entry?.Adapter as IAdapterOutageDiagnostics)?.OutageDiagnostics.LastTransitionAt,
             };
         }).ToList();
     }
@@ -492,4 +497,9 @@ public sealed class AdapterInstanceStatus
     public long SuccessfulReadCount { get; set; }
     public long FailedReadCount { get; set; }
     public DateTime? LastSuccessfulRead { get; set; }
+    public long OutageCount { get; set; }
+    public long RetryAttemptCount { get; set; }
+    public string? LastError { get; set; }
+    public DateTimeOffset? LastFailureAt { get; set; }
+    public DateTimeOffset? LastTransitionAt { get; set; }
 }

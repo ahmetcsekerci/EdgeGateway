@@ -15,7 +15,7 @@ namespace EdgeGateway.Host.Adapters;
 /// Gerçek zamanlı node abonelikleri, otomatik yeniden bağlanma (exponential backoff),
 /// güvenli uç noktalar (opc.tcp://) ve özel sertifika yönetimi.
 /// </summary>
-public sealed class OpcUaAdapter : IProtocolAdapter
+public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
 {
     private readonly ILogger<OpcUaAdapter> _logger;
 
@@ -44,6 +44,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter
     private Task? _reconnectTask;
     private int _isReconnecting;
     private readonly SemaphoreSlim _sessionLock = new(1, 1);
+    public RetryFailureState OutageDiagnostics { get; } = new();
 
     // Eşlenmiş etiket listesi
     private IReadOnlyList<TagDefinition> _tags = Array.Empty<TagDefinition>();
@@ -767,7 +768,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter
     {
         var delay = _reconnectInitialDelayMs;
         var attempt = 0;
-        var failureState = new RetryFailureState();
+        var failureState = OutageDiagnostics;
 
         try
         {
@@ -792,8 +793,9 @@ public sealed class OpcUaAdapter : IProtocolAdapter
                 catch (Exception ex)
                 {
                     Health = AdapterHealth.Degraded;
-                    if (failureState.EnterFailure())
-                        _logger.LogWarning("OpcUa '{Name}' bağlantısı kesildi; arka planda yeniden denenecek. Son hata: {Error}", InstanceName, ex.Message);
+                    if (failureState.EnterFailure(ex.Message))
+                        _logger.LogWarning("OpcUa '{Name}' bağlantısı kesildi; arka planda yeniden denenecek. Outage={OutageCount}, attempt={Attempt}, lastFailure={LastFailure}, error={Error}",
+                            InstanceName, failureState.OutageCount, failureState.AttemptCount, failureState.LastFailureAt, failureState.LastError);
                     else
                         _logger.LogDebug("OpcUa '{Name}' hâlâ çevrimdışı (deneme {Attempt}, sonraki {Delay}ms).", InstanceName, attempt, delay);
                     delay = (int)Math.Min(delay * _reconnectBackoffMultiplier, _reconnectMaxDelayMs);
