@@ -235,6 +235,10 @@ try
 
     builder.Services.AddAuthorization();
     builder.Services.AddSingleton(TimeProvider.System);
+    // Hosted workers are independent runtime concerns. Starting them concurrently
+    // prevents one worker's synchronous pre-await setup from serially delaying
+    // Kestrel and the management liveness endpoint.
+    builder.Services.Configure<HostOptions>(options => options.ServicesStartConcurrently = true);
 
     // --- RBAC: Role-based authorization policies (admin | supervisor | operator | viewer) ---
     builder.Services.AddRbacAuthorization();
@@ -493,6 +497,12 @@ try
     }
 
     Log.Information("EdgeGateway başarıyla başlatıldı.");
+    if (stabilityTestingEnabled)
+    {
+        var markerPath = builder.Configuration["StabilityTesting:LivenessMarkerPath"];
+        if (!string.IsNullOrWhiteSpace(markerPath))
+            await File.WriteAllTextAsync(markerPath, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
+    }
     app.Run();
 }
 catch (Exception ex)

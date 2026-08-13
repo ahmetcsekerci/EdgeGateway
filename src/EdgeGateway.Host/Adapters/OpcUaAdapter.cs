@@ -767,6 +767,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter
     {
         var delay = _reconnectInitialDelayMs;
         var attempt = 0;
+        var failureState = new RetryFailureState();
 
         try
         {
@@ -791,9 +792,10 @@ public sealed class OpcUaAdapter : IProtocolAdapter
                 catch (Exception ex)
                 {
                     Health = AdapterHealth.Degraded;
-                    _logger.LogWarning(ex,
-                        "OpcUa '{Name}' yeniden bağlanma denemesi {Attempt} başarısız. Sonraki deneme: {Delay}ms.",
-                        InstanceName, attempt, delay);
+                    if (failureState.EnterFailure())
+                        _logger.LogWarning("OpcUa '{Name}' bağlantısı kesildi; arka planda yeniden denenecek. Son hata: {Error}", InstanceName, ex.Message);
+                    else
+                        _logger.LogDebug("OpcUa '{Name}' hâlâ çevrimdışı (deneme {Attempt}, sonraki {Delay}ms).", InstanceName, attempt, delay);
                     delay = (int)Math.Min(delay * _reconnectBackoffMultiplier, _reconnectMaxDelayMs);
                 }
             }

@@ -283,7 +283,7 @@ Local qualification also passed frontend clean install and lint (14 existing war
 
 ### STAB-2 — Shared Startup, Render, CSP and Connection Stability
 
-**Status:** PLANNED
+**Status:** LOCAL COMPLETE — AWAITING PR CI (2026-08-13)
 
 **Objective:** remove shared causes capable of making the entire application unavailable or diagnostically opaque.
 
@@ -310,6 +310,16 @@ Local qualification also passed frontend clean install and lint (14 existing war
 **Dependencies:** STAB-1.
 
 **Risks / rollback:** changing readiness can affect orchestration; preserve a compatibility readiness endpoint or document the new split. Adapter activation remains automatic unless explicitly configured otherwise.
+
+#### STAB-2 Local Completion Evidence
+
+- Hosted workers yield before runtime work and start concurrently; the Testing probe measures `app.Run` to `/health/live` and enforces less than three seconds independently of adapter health. `/health/ready` retains its dependency-aware contract.
+- Theme initialization is a same-origin external script under the unchanged `script-src 'self'` CSP. Corrupt theme storage and ordinary document loads produce no application CSP violation.
+- The application owns one SignalR bridge with abortable snapshot seeding, bounded initial retry, automatic established-connection reconnect, and subscription cleanup. Shell consumers no longer create connections.
+- Application/page error boundaries and injected API 401/408/500 and lazy-chunk failures prove explicit recoverable render states. Strict diagnostics have no CSP, SignalR, navigation-abort, console-error, page-error, or failed-request exception.
+- The integrated suite passed 23/23 Chromium scenarios with zero retries/flakes, covering all canonical routes, API 401/408/500 fault matrices, four roles, 1366/1440/1920 widths, twenty navigation cycles, A→B→A, rapid client navigation, initial SignalR outage/recovery, and fixture reset. The offline-adapter liveness measurement was 2,860 ms.
+- Expected adapter outages log one warning without a recurring exception stack, subsequent retries at debug level, and a recovery transition. Unexpected lifecycle failures remain error-level. No STAB-3 or Product Convergence C0–C23 status changed.
+- Local qualification passed solution restore, Release build with 32 existing warnings and zero errors, 316/316 backend tests, frontend clean install, lint with 14 existing warnings, TypeScript, 35/35 frontend unit tests, production build, and `git diff --check`. PR CI remains outstanding.
 
 ### STAB-3 — Canonical Navigation, Session and Cross-Page Data Correctness
 

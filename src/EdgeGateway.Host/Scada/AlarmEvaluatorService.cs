@@ -611,6 +611,7 @@ public sealed class AlarmEvaluatorBootstrap : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await Task.Delay(1000, stoppingToken);
         try
         {
             await _evaluator.ReloadRulesAsync(stoppingToken);

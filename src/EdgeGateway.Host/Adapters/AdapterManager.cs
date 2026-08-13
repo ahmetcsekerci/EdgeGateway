@@ -431,6 +431,7 @@ public sealed class AdapterManager
         const int maxDelayMs = 60000;
         var delay = initialDelayMs;
         var attempt = 0;
+        var failureState = new RetryFailureState();
 
         while (!ct.IsCancellationRequested)
         {
@@ -439,6 +440,8 @@ public sealed class AdapterManager
                 attempt++;
                 if (await _registry.StartAsync(instanceName, _ingestion.Writer, ct))
                 {
+                    if (failureState.EnterHealthy())
+                        _logger.LogInformation("Adaptör '{Name}' bağlantısı yeniden sağlandı ({Attempt}. deneme).", instanceName, attempt);
                     return;
                 }
             }
@@ -448,11 +451,10 @@ public sealed class AdapterManager
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex,
-                    "Adaptör '{Name}' başlatılamadı (deneme {Attempt}). {Delay}ms sonra yeniden denenecek.",
-                    instanceName,
-                    attempt,
-                    delay);
+                if (failureState.EnterFailure())
+                    _logger.LogWarning("Adaptör '{Name}' kullanılamıyor; arka planda yeniden denenecek. Son hata: {Error}", instanceName, ex.Message);
+                else
+                    _logger.LogDebug("Adaptör '{Name}' hâlâ kullanılamıyor (deneme {Attempt}, sonraki {Delay}ms).", instanceName, attempt, delay);
             }
 
             try
