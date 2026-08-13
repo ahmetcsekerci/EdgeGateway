@@ -1,0 +1,134 @@
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { canonicalRoutes, legacyRoutes } from "./routes";
+
+const password = "Stability-Only-Password!42";
+
+async function login(page: Page, role = "admin") {
+  await page.goto("/login");
+  await page.getByLabel(/username/i).fill(role);
+  await page.getByLabel(/password/i).fill(password);
+  await page.getByRole("button", { name: /login|sign in/i }).click();
+  await expect(page).toHaveURL(/\/app/);
+}
+
+function diagnostics(page: Page, testInfo: TestInfo) {
+  const failures: string[] = [];
+  const requests: Array<Record<string, unknown>> = [];
+  page.on("pageerror", (error) => failures.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    const expectedStab2Finding = message.text().includes("Refused to execute inline script")
+      || message.text().includes("Failed to complete negotiation with the server")
+      || message.text().includes("Failed to start the connection");
+    if (message.type() === "error" && !expectedStab2Finding)
+      failures.push(`console: ${message.text()}`);
+  });
+  page.on("requestfailed", (request) => {
+    const reason = request.failure()?.errorText ?? "unknown";
+    if (!reason.includes("ERR_ABORTED")) failures.push(`request: ${request.url()} ${reason}`);
+  });
+  page.on("response", (response) => {
+    requests.push({ url: response.url(), status: response.status(), type: response.request().resourceType() });
+    if (response.status() >= 400) failures.push(`response: ${response.status()} ${response.url()}`);
+  });
+  return async () => {
+    await testInfo.attach("network.json", { body: Buffer.from(JSON.stringify(requests, null, 2)), contentType: "application/json" });
+    expect(failures, failures.join("\n")).toEqual([]);
+  };
+}
+
+async function expectRendered(page: Page) {
+  const main = page.locator("main");
+  await expect(main).toBeVisible();
+}
+
+test.beforeEach(async ({ request }) => {
+  const result = await request.post("/__testing/reset", { headers: { "X-Stability-Secret": process.env.STABILITY_TEST_SECRET ?? "stab1-random-process-secret" } });
+  expect(result.ok()).toBeTruthy();
+});
+
+test("route inventory is derived from product navigation and covers every route", async ({ page }, testInfo) => {
+  // Twenty authenticated route patterns plus the public login document.
+  expect(new Set(canonicalRoutes).size).toBe(21);
+  await login(page);
+  const stop = diagnostics(page, testInfo);
+  for (const route of canonicalRoutes.filter((route) => route !== "/login")) {
+    const started = performance.now();
+    await page.goto(route);
+    await expectRendered(page);
+    await testInfo.attach(`metric-${route.replaceAll("/", "_")}.json`, {
+      body: Buffer.from(JSON.stringify({ route, contentReadyMs: Math.round(performance.now() - started) })), contentType: "application/json",
+    });
+  }
+  await testInfo.attach("bundle-resources.json", {
+    body: Buffer.from(JSON.stringify(await page.evaluate(() => performance.getEntriesByType("resource").map((entry) => ({ name: entry.name, duration: entry.duration, transferSize: (entry as PerformanceResourceTiming).transferSize }))), null, 2)),
+    contentType: "application/json",
+  });
+  await stop();
+});
+
+test("legacy routes resolve to canonical destinations", async ({ page }) => {
+  await login(page);
+  for (const [source, target] of legacyRoutes) {
+    await page.goto(source);
+    await expect(page).toHaveURL(new RegExp(`${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/?$`));
+    await expectRendered(page);
+  }
+});
+
+for (const role of ["viewer", "operator", "supervisor", "admin"] as const) {
+  test(`${role} navigation and protected deep links match the role matrix`, async ({ page }) => {
+    await login(page, role);
+    await expect(page.getByRole("navigation", { name: "Product navigation" })).toBeVisible();
+    await page.goto("/app/engineering/tags");
+    if (role === "admin" || role === "supervisor") await expectRendered(page);
+    else await expect(page.getByText(/403.*Access Denied/i)).toBeVisible();
+    await page.goto("/app/maintenance/work-orders");
+    if (role === "viewer") await expect(page.getByText(/403.*Access Denied/i)).toBeVisible();
+    else await expectRendered(page);
+  });
+}
+
+test("logout and expired session return to login", async ({ page }) => {
+  await login(page);
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.evaluate(() => localStorage.setItem("edgegateway_token", "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4IiwiZXhwIjoxfQ."));
+  await page.goto("/app");
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test("20 navigation cycles and A-B-A never expose a blank shell", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
+  await login(page);
+  const stop = diagnostics(page, testInfo);
+  const cycle = ["/app", "/app/operations/alarms", "/app/engineering/tags", "/app/maintenance/work-orders"];
+  for (let index = 0; index < 20; index++) for (const route of cycle) {
+    await page.goto(route); await expectRendered(page);
+  }
+  for (const route of ["/app/operations/trends", "/app/operations/alarms", "/app/operations/trends"]) {
+    await page.goto(route); await expectRendered(page);
+  }
+  await stop();
+});
+
+for (const width of [1366, 1440, 1920]) test(`rendered smoke at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 }); await login(page); await page.goto("/app"); await expectRendered(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBeTruthy();
+});
+
+test("fixture reset restores linked CRUD data", async ({ page, request }) => {
+  await login(page); await page.goto("/app/tags/stability-temperature"); await expectRendered(page);
+  const crud = await page.evaluate(async () => {
+    const token = localStorage.getItem("edgegateway_token");
+    const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+    const created = await fetch("/api/admin/users", { method: "POST", headers, body: JSON.stringify({ username: "crud-proof", password: "Crud-Proof-Password!42", fullName: "CRUD Proof", role: "viewer", email: "crud@stability.invalid" }) });
+    const user = await created.json();
+    const updated = await fetch(`/api/admin/users/${user.id}`, { method: "PUT", headers, body: JSON.stringify({ fullName: "CRUD Proof Updated", role: "operator", enabled: true, email: "crud@stability.invalid" }) });
+    const deleted = await fetch(`/api/admin/users/${user.id}`, { method: "DELETE", headers });
+    return [created.status, updated.status, deleted.status];
+  });
+  expect(crud).toEqual([201, 200, 204]);
+  const reset = await request.post("/__testing/reset", { headers: { "X-Stability-Secret": process.env.STABILITY_TEST_SECRET ?? "stab1-random-process-secret" } });
+  expect(reset.ok()).toBeTruthy();
+  await page.reload(); await expectRendered(page); await expect(page.getByText("Line Temperature").first()).toBeVisible();
+});

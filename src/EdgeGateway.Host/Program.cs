@@ -19,6 +19,7 @@ using EdgeGateway.Host.Config;
 using EdgeGateway.Host.HighAvailability;
 using EdgeGateway.Host.Reporting;
 using EdgeGateway.Host.Workers;
+using EdgeGateway.Host.Testing;
 using EdgeGateway.Infrastructure.Retention;
 using EdgeGateway.Infrastructure.Sqlite;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -57,6 +58,14 @@ try
     Log.Information("EdgeGateway başlatılıyor...");
 
     var builder = WebApplication.CreateSlimBuilder(args);
+
+    var stabilityTestingEnabled = builder.Configuration.GetValue<bool>("StabilityTesting:Enabled");
+    var stabilityTestingSecret = builder.Configuration["StabilityTesting:Secret"];
+    if (stabilityTestingEnabled && !builder.Environment.IsEnvironment("Testing"))
+        throw new InvalidOperationException("StabilityTesting may only be enabled in the Testing environment.");
+    if (stabilityTestingEnabled && string.IsNullOrWhiteSpace(stabilityTestingSecret))
+        throw new InvalidOperationException("StabilityTesting:Secret is required when the test fixture is enabled.");
+    if (stabilityTestingEnabled) builder.Services.AddSingleton<StabilityTestData>();
 
     // Serilog'u ASP.NET Core günlük altyapısına bağla
     builder.Host.UseSerilog();
@@ -378,6 +387,19 @@ try
     // are mapped by their owning modules in the same deterministic order.
     moduleCatalog.MapEndpoints(app);
 
+    if (stabilityTestingEnabled)
+    {
+        app.MapPost("/__testing/reset", async (HttpContext context, StabilityTestData data, CancellationToken ct) =>
+        {
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(context.Request.Headers["X-Stability-Secret"].ToString()),
+                    Encoding.UTF8.GetBytes(stabilityTestingSecret!)))
+                return Results.NotFound();
+            await data.ResetAsync(ct);
+            return Results.Ok(new { fixture = "STAB-1", reset = true });
+        });
+    }
+
     // --- React SPA geri dönüş (history API) ---
     // ÖNEMLİ: Yalnızca UI rotaları index.html'e düşmelidir. Koşulsuz bir
     // MapFallbackToFile, eşleşmeyen /api/... GET isteklerine de 200 + HTML
@@ -423,6 +445,9 @@ try
         // online replica restore is in progress.
         var reportingRepository = scope.ServiceProvider.GetRequiredService<ReportingRepository>();
         await reportingRepository.InitializeAsync();
+
+        if (stabilityTestingEnabled)
+            await scope.ServiceProvider.GetRequiredService<StabilityTestData>().ResetAsync();
 
         // --- Varsayılan yönetici hesabını tohumla (users tablosu boşsa) ---
         // Kimlik bilgileri Jwt:Username / Jwt:Password'dan alınır. Development'ta
