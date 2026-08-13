@@ -1,4 +1,5 @@
 using System.Globalization;
+using EdgeGateway.Host.Modules;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace EdgeGateway.Host.Reporting;
@@ -22,7 +23,7 @@ public static class ReportingServiceCollectionExtensions
         services.AddSingleton<ReportArtifactRenderer>();
         services.AddSingleton<ReportGenerationService>();
         services.AddSingleton<ReportSchedulerService>();
-        services.AddHostedService(provider => provider.GetRequiredService<ReportSchedulerService>());
+        services.AddPostManagementWorker<ReportSchedulerService>();
         return services;
     }
 

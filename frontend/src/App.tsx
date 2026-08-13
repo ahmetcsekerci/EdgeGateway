@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Routes, Route, Navigate, useLocation, Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
 import AppLayout from "./layouts/AppLayout";
@@ -7,7 +7,7 @@ import PageFallback from "./components/PageFallback";
 import LoginPage from "./pages/LoginPage";
 import { useAuth, type RbacRole } from "./auth/AuthContext";
 import { LAYOUT_TYPES } from "./api/scada";
-import { LEGACY_ROUTE_ALIASES } from "./navigation/productNavigation";
+import { browserTitle, LEGACY_ROUTE_ALIASES } from "./navigation/productNavigation";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import { useTelemetryBridge } from "./telemetry/useTelemetry";
 
@@ -97,6 +97,8 @@ function roleView(min: RbacRole, element: ReactNode): ReactNode {
 
 export default function App() {
   const { user } = useAuth();
+  const location = useLocation();
+  useEffect(() => { document.title = browserTitle(location.pathname); }, [location.pathname]);
   // One connection owner survives transitions between the product and executive shells.
   useTelemetryBridge(Boolean(user));
   return (

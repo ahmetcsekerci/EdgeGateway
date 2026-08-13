@@ -527,6 +527,11 @@ export async function getDiagnostics(): Promise<DiagnosticsSnapshot> {
 export async function download(path: string, fileName: string): Promise<void> {
   const token = getToken();
   const response = await fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (response.status === 401) {
+    clearToken();
+    if (logoutCallback) logoutCallback();
+    throw new Error("Session expired. Please login again.");
+  }
   if (!response.ok) throw new Error(`Download failed (${response.status})`);
   const url = URL.createObjectURL(await response.blob());
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = fileName; anchor.click();

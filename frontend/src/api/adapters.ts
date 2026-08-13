@@ -1,3 +1,4 @@
+import { handleUnauthorizedResponse } from "./httpClient";
 // =====================================================
 // EdgeGateway — Adapter provisioning & diagnostics (/api/adapters)
 // =====================================================
@@ -116,6 +117,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const token = localStorage.getItem(TOKEN_KEY);
   if (token) headers["Authorization"] = `Bearer ${token}`;
   const res = await fetch(`${BASE}${path}`, { headers, ...init });
+  handleUnauthorizedResponse(res);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     throw new Error(text || `API ${res.status} (${path})`);

@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { canonicalRoutes, legacyRoutes } from "./routes";
+import { PRODUCT_NAVIGATION, PRODUCT_ROUTES } from "../src/navigation/productNavigation";
 import { readFile } from "node:fs/promises";
 
 const password = "Stability-Only-Password!42";
@@ -95,6 +96,7 @@ test("route inventory is derived from product navigation and covers every route"
     await page.goto(route);
     await expectRendered(page);
     await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(250);
     await testInfo.attach(`metric-${route.replaceAll("/", "_")}.json`, {
       body: Buffer.from(JSON.stringify({ route, contentReadyMs: Math.round(performance.now() - started) })), contentType: "application/json",
     });
@@ -114,24 +116,76 @@ test("legacy routes resolve to canonical destinations", async ({ page }) => {
   }
 });
 
+test("sidebar, workspace cards, contextual rows, and history use client navigation", async ({ page }, testInfo) => {
+  await page.goto("/app/engineering/data-routes");
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Data Routes" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const stop = diagnostics(page, testInfo);
+  const documents: string[] = [];
+  page.on("request", request => { if (request.resourceType() === "document") documents.push(request.url()); });
+  await page.getByRole("link", { name: "Connections", exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/engineering\/connectivity$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/engineering\/data-routes$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/app\/engineering\/connectivity$/);
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByRole("link", { name: "Tag Engineering", exact: true }).click();
+  await page.getByTitle("Open tag details").first().click();
+  await expect(page).toHaveURL(/\/app\/tags\//);
+  await expect(page.getByText("Line Temperature").first()).toBeVisible();
+  // Diagnostics begin after the deliberate refresh; every observed action/history transition stays in the SPA.
+  expect(documents).toHaveLength(0);
+  await stop();
+});
+
+test("canonical and contextual routes expose identifying document titles", async ({ page }) => {
+  for (const route of canonicalRoutes.filter(route => route !== "/login")) {
+    await page.goto(route);
+    const metadata = route === "/login" ? undefined : PRODUCT_ROUTES.find(candidate =>
+      candidate.path === route || candidate.path === "/app/tags/:id" && route.startsWith("/app/tags/"));
+    await expect(page).toHaveTitle(route === "/login" ? "Sign in | EdgeGateway" : `${metadata!.title} | EdgeGateway`);
+  }
+});
+
 for (const role of ["viewer", "operator", "supervisor", "admin"] as const) {
   test(`${role} navigation and protected deep links match the role matrix`, async ({ browser }) => {
     const { context, page } = await rolePage(browser, role);
-    await expect(page.getByRole("navigation", { name: "Product navigation" })).toBeVisible();
+    const navigation = page.getByRole("navigation", { name: "Product navigation" });
+    await expect(navigation).toBeVisible();
+    const levels = { viewer: 0, operator: 100, supervisor: 200, admin: 300 };
+    for (const item of PRODUCT_NAVIGATION.flatMap(group => group.items)) {
+      const link = navigation.getByRole("link", { name: item.label, exact: true });
+      if (levels[role] >= levels[item.minRole]) await expect(link).toBeVisible();
+      else await expect(link).toHaveCount(0);
+    }
     await page.goto("/app/engineering/tags");
     if (role === "admin" || role === "supervisor") await expectRendered(page);
     else await expect(page.getByText(/403.*Access Denied/i)).toBeVisible();
     await page.goto("/app/maintenance/work-orders");
     if (role === "viewer") await expect(page.getByText(/403.*Access Denied/i)).toBeVisible();
     else await expectRendered(page);
+    await page.goto("/app/system/users/org-chart");
+    if (role === "admin") await expectRendered(page);
+    else await expect(page.getByText(/403.*Access Denied/i)).toBeVisible();
+    const backendStatus = await page.evaluate(async () => (await fetch("/api/admin/users", {
+      headers: { Authorization: `Bearer ${localStorage.getItem("edgegateway_token")}` },
+    })).status);
+    expect(backendStatus).toBe(role === "admin" ? 200 : 403);
     await context.close();
   });
 }
 
 test("successful real login reaches the authenticated application", async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: process.env.E2E_BASE_URL });
+  const context = await browser.newContext({
+    baseURL: process.env.E2E_BASE_URL,
+    storageState: { cookies: [], origins: [] },
+  });
   const page = await context.newPage();
   await page.goto("/login");
+  await expect(page).toHaveTitle("Sign in | EdgeGateway");
   await page.evaluate(() => localStorage.clear());
   await realLogin(page);
   await expectRendered(page);
@@ -149,6 +203,70 @@ test("expired session returns to login", async ({ page }) => {
   await page.evaluate(() => localStorage.setItem("edgegateway_token", "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4IiwiZXhwIjoxfQ."));
   await page.goto("/app");
   await expect(page).toHaveURL(/\/login$/);
+});
+
+test("a session that expires during an API request logs out consistently", async ({ page }) => {
+  await page.goto("/app");
+  await page.route("**/api/tags", route => route.fulfill({ status: 401, contentType: "application/json", body: '{"error":"expired"}' }));
+  await page.getByRole("link", { name: "Tags", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test("tag, work-order, and layout mutations remain consistent across consumers without reload", async ({ page }, testInfo) => {
+  const stop = diagnostics(page, testInfo);
+  await page.goto("/app/engineering/tags");
+  const result = await page.evaluate(async () => {
+    const token = localStorage.getItem("edgegateway_token");
+    const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+    const api = async (path: string, init: RequestInit = {}) => {
+      const response = await fetch(`/api${path}`, { ...init, headers });
+      if (!response.ok) throw new Error(`${init.method ?? "GET"} ${path}: ${response.status}`);
+      return response.status === 204 ? undefined : response.json();
+    };
+    const fixtureTags = await api("/tags");
+    const source = fixtureTags[0];
+    await api("/tags", { method: "POST", body: JSON.stringify({ ...source, id: undefined, tagId: "stab3.cross.page", name: "STAB-3 Cross Page" }) });
+    const createdTag = (await api("/tags")).find((tag: { tagId: string }) => tag.tagId === "stab3.cross.page");
+    if (createdTag?.id == null) throw new Error("Created STAB-3 tag was not returned by the canonical list");
+    const updatedTag = await api(`/tags/${createdTag.id}`, { method: "PUT", body: JSON.stringify({ ...createdTag, name: "STAB-3 Cross Page Updated" }) });
+    const order = await api("/workorders", { method: "POST", body: JSON.stringify({ title: "STAB-3 Cross Page Order", description: "Disposable consistency proof", priority: "Medium" }) });
+    const updatedOrder = await api(`/workorders/${order.id}`, { method: "PUT", body: JSON.stringify({ title: "STAB-3 Cross Page Order Updated", priority: "High", status: "InProgress" }) });
+    const layouts = await api("/layouts?type=scada_process");
+    const layout = await api("/layouts", { method: "POST", body: JSON.stringify({ ...layouts[0], id: "stab3-cross-page-layout", name: "STAB-3 Cross Page Layout", isDefault: false }) });
+    const updatedLayout = await api("/layouts", { method: "POST", body: JSON.stringify({ ...layout, name: "STAB-3 Cross Page Layout Updated" }) });
+    return { tagId: updatedTag.id, orderId: updatedOrder.id, layoutId: updatedLayout.id };
+  });
+
+  await clientNavigate(page, "/app");
+  await clientNavigate(page, "/app/engineering/tags");
+  await page.getByPlaceholder("Search tags...").fill("stab3.cross.page");
+  await expect(page.getByText("STAB-3 Cross Page Updated")).toBeVisible();
+  await page.getByTitle("Open tag details").click();
+  await expect(page.getByText("STAB-3 Cross Page Updated").first()).toBeVisible();
+  await page.getByRole("link", { name: "Work Orders", exact: true }).click();
+  await expect(page.getByText("STAB-3 Cross Page Order Updated")).toBeVisible();
+  await clientNavigate(page, "/app/engineering/visualization/process-screens");
+  await expect(page.locator("option", { hasText: "STAB-3 Cross Page Layout Updated" })).toHaveCount(1);
+  await clientNavigate(page, `/app/tags/${result.tagId}`);
+  await expect(page.getByText("STAB-3 Cross Page Updated").first()).toBeVisible();
+
+  await page.evaluate(async ({ tagId, orderId, layoutId }) => {
+    const token = localStorage.getItem("edgegateway_token");
+    const headers = { Authorization: `Bearer ${token}` };
+    for (const path of [`/api/tags/${tagId}`, `/api/workorders/${orderId}`, `/api/layouts/${layoutId}`]) {
+      const response = await fetch(path, { method: "DELETE", headers });
+      await response.text();
+      if (!response.ok) throw new Error(`Delete failed: ${response.status}`);
+    }
+  }, result);
+  await clientNavigate(page, "/app/engineering/tags");
+  await page.getByPlaceholder("Search tags...").fill("stab3.cross.page");
+  await expect(page.getByText("No tags found.")).toBeVisible();
+  await clientNavigate(page, "/app/maintenance/work-orders");
+  await expect(page.getByText("STAB-3 Cross Page Order Updated")).toHaveCount(0);
+  await clientNavigate(page, "/app/engineering/visualization/process-screens");
+  await expect(page.locator("option", { hasText: "STAB-3 Cross Page Layout Updated" })).toHaveCount(0);
+  await stop();
 });
 
 test("20 navigation cycles and A-B-A never expose a blank shell", async ({ page }, testInfo) => {
@@ -183,7 +301,7 @@ test("SignalR initial outage is visible and reconnects without remounting", asyn
   let rejectNegotiation = true;
   await page.route("**/hubs/edge/negotiate**", route => rejectNegotiation ? route.abort("connectionrefused") : route.continue());
   await page.goto("/app");
-  await expect(page.getByText("Disconnected", { exact: true })).toBeVisible();
+  await expect(page.getByTitle("Live data disconnected").getByText("Disconnected", { exact: true })).toBeVisible();
   rejectNegotiation = false;
   await expect(page.getByText("Live Connected", { exact: true })).toBeVisible({ timeout: 15_000 });
 });

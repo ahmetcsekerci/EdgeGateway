@@ -29,6 +29,13 @@ export function clearAccessToken(): void {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+/** Apply the single application-wide expired-session contract to every API adapter. */
+export function handleUnauthorizedResponse(response: Response): void {
+  if (response.status !== 401) return;
+  clearAccessToken();
+  window.dispatchEvent(new CustomEvent("edgegateway:unauthorized"));
+}
+
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const { timeoutMs = DEFAULT_TIMEOUT_MS, skipAuth = false, signal, ...init } = options;
   const timeoutController = new AbortController();
@@ -43,10 +50,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
     const response = await fetch(`${BASE}${path}`, { ...init, headers, signal: timeoutController.signal });
-    if (response.status === 401) {
-      clearAccessToken();
-      window.dispatchEvent(new CustomEvent("edgegateway:unauthorized"));
-    }
+    handleUnauthorizedResponse(response);
 
     const raw = response.status === 204 ? "" : await response.text();
     let body: unknown = undefined;

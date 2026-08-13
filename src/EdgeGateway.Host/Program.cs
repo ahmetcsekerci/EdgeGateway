@@ -239,6 +239,7 @@ try
     // prevents one worker's synchronous pre-await setup from serially delaying
     // Kestrel and the management liveness endpoint.
     builder.Services.Configure<HostOptions>(options => options.ServicesStartConcurrently = true);
+    builder.Services.AddHostedService<EdgeGateway.Host.ManagementPlaneActivationService>();
 
     // --- RBAC: Role-based authorization policies (admin | supervisor | operator | viewer) ---
     builder.Services.AddRbacAuthorization();
@@ -377,6 +378,16 @@ try
     app.UseCors();
     app.UseDefaultFiles();
     app.UseStaticFiles();
+    app.Use(async (context, next) =>
+    {
+        if (context.Request.Path.Equals("/health/live", StringComparison.OrdinalIgnoreCase))
+            context.Response.OnCompleted(static () =>
+            {
+                EdgeGateway.Host.ManagementPlaneStartup.MarkAvailable();
+                return Task.CompletedTask;
+            });
+        await next();
+    });
 
     // --- Kimlik doğrulama & yetkilendirme ---
     app.UseAuthentication();

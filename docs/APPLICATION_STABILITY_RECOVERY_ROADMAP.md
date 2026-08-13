@@ -283,7 +283,7 @@ Local qualification also passed frontend clean install and lint (14 existing war
 
 ### STAB-2 — Shared Startup, Render, CSP and Connection Stability
 
-**Status:** LOCAL COMPLETE — AWAITING PR CI (2026-08-13)
+**Status:** COMPLETE (2026-08-13)
 
 **Objective:** remove shared causes capable of making the entire application unavailable or diagnostically opaque.
 
@@ -321,9 +321,11 @@ Local qualification also passed frontend clean install and lint (14 existing war
 - Expected adapter outages log one warning without a recurring exception stack, subsequent retries at debug level, and a recovery transition. Unexpected lifecycle failures remain error-level. No STAB-3 or Product Convergence C0–C23 status changed.
 - Local qualification passed solution restore, Release build with 32 existing warnings and zero errors, 316/316 backend tests, frontend clean install, lint with 14 existing warnings, TypeScript, 35/35 frontend unit tests, production build, and `git diff --check`. PR CI remains outstanding.
 
+**Merged/CI status (2026-08-13):** COMPLETE. The already-merged STAB-2 implementation passed its required PR CI.
+
 ### STAB-3 — Canonical Navigation, Session and Cross-Page Data Correctness
 
-**Status:** PLANNED
+**Status:** LOCAL COMPLETE — AWAITING PR CI (2026-08-13)
 
 **Objective:** make route transitions, authorization outcomes and mutation invalidation consistent across the product.
 
@@ -348,6 +350,15 @@ Local qualification also passed frontend clean install and lint (14 existing war
 **Dependencies:** STAB-1, STAB-2.
 
 **Risks / rollback:** cache invalidation may increase requests; measure and bound it. Maintain legacy alias redirects for bookmarked URLs.
+
+#### STAB-3 Local Completion Evidence
+
+- NAV-001 uses React Router for Data Routes contextual links; sidebar, workspace-card, row/detail, back/forward, refresh, legacy alias, A→B→A and repeated navigation qualification passed without unintended document loads. Canonical menu and contextual/hidden route metadata now own route titles and policy.
+- Viewer, Operator, Supervisor and Admin menu visibility, direct deep-link 403 presentation and backend authorization parity passed. Logout, already-expired tokens and a 401 received mid-request consistently return to login without weakening backend RBAC.
+- The populated disposable fixture proved create/update/delete consistency for tags, work orders and layouts across list, detail and consuming pages without manual reload. Explicit loading/error/empty behavior and tag detail remain covered.
+- The inherited STAB-2 liveness gate was unstable in this two-CPU environment before STAB-3: merged STAB-2 measured 2,876–3,584 ms (1/5 pass), while STAB-3 pre-fix measured 3,423–3,747 ms (0/5 pass). Runtime worker construction and execution competed with Kestrel before the first HTTP response. Lightweight hosted proxies now defer runtime/equipment worker construction until Kestrel has started and a real `/health/live` response has completed; equipment activation remains automatic and `/health/ready` remains dependency-aware. The harness also disables build servers so compilation helpers cannot compete with the measured process. Five consecutive post-fix measurements were 2,557, 2,493, 2,419, 2,391 and 1,980 ms (median 2,419 ms; 0 failures).
+- The focused STAB-3 suite passed 9/9. The complete integrated Chromium qualification passed 27/27 with zero retries/flakes, blank shells, unexpected console/page/network errors, unexpected HTTP errors or SignalR lifecycle failures. It includes twenty navigation cycles, four roles, fault matrices, three widths, redirects, session behavior and populated mutation consistency.
+- Local qualification passed solution restore, Release build with existing warnings and zero errors, 316/316 backend tests, frontend clean install, lint with 14 existing warnings, TypeScript, 38/38 frontend tests, production build and `git diff --check`. PR CI remains outstanding.
 
 ### STAB-4 — Measured Runtime Performance and Operational Resilience Gates
 

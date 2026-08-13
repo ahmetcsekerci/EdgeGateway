@@ -1,12 +1,8 @@
-import { LEGACY_ROUTE_ALIASES, PRODUCT_NAVIGATION } from "../src/navigation/productNavigation";
+import { LEGACY_ROUTE_ALIASES, PRODUCT_ROUTES } from "../src/navigation/productNavigation";
 
 export const canonicalRoutes = [
   "/login",
-  ...PRODUCT_NAVIGATION.flatMap((group) => group.items.map((item) => item.to)),
-  "/app/tags/stability-temperature",
-  "/app/engineering/visualization/process-screens",
-  "/app/engineering/visualization/dashboards",
-  "/app/system/users/org-chart",
+  ...PRODUCT_ROUTES.map((route) => route.path === "/app/tags/:id" ? "/app/tags/stability-temperature" : route.path),
 ] as const;
 
 export const legacyRoutes = [

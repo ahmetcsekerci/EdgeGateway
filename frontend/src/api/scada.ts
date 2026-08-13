@@ -1,3 +1,4 @@
+import { handleUnauthorizedResponse } from "./httpClient";
 // =====================================================
 // EdgeGateway — SCADA/HMI API types + client
 // C# karşılıkları: src/EdgeGateway.Core/Models/ScadaModels.cs
@@ -174,6 +175,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
   const res = await fetch(`${BASE}${path}`, { headers, ...init });
 
+  handleUnauthorizedResponse(res);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     const message = `API ${res.status} (${path}): ${text}`;
@@ -369,6 +371,7 @@ export async function writeTag(
     headers,
     body: JSON.stringify({ value }),
   });
+  handleUnauthorizedResponse(selRes);
   const selText = await selRes.text();
   if (!selRes.ok) {
     const p = selText ? (JSON.parse(selText) as { error?: string }) : null;
@@ -389,6 +392,7 @@ export async function writeTag(
     headers,
     body: JSON.stringify({ value, token: sel.token }),
   });
+  handleUnauthorizedResponse(res);
 
   const text = await res.text();
   const payload = text ? (JSON.parse(text) as TagWriteResult) : null;
