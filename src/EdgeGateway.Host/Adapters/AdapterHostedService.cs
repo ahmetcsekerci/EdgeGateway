@@ -39,6 +39,10 @@ public sealed class AdapterHostedService : BackgroundService
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Never let synchronously-completing leadership/adapter calls run inside
+        // BackgroundService.StartAsync. Yield first so Kestrel can bind and the
+        // management liveness contract stays independent of field equipment.
+        await Task.Yield();
         try
         {
             await _leadership.WaitUntilReadyAsync(stoppingToken);

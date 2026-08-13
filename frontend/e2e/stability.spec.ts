@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { canonicalRoutes, legacyRoutes } from "./routes";
+import { readFile } from "node:fs/promises";
 
 const password = "Stability-Only-Password!42";
 
@@ -26,10 +27,7 @@ function diagnostics(page: Page, testInfo: TestInfo) {
   const requests: Array<Record<string, unknown>> = [];
   page.on("pageerror", (error) => failures.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
-    const expectedStab2Finding = message.text().includes("Refused to execute inline script")
-      || message.text().includes("Failed to complete negotiation with the server")
-      || message.text().includes("Failed to start the connection");
-    if (message.type() === "error" && !expectedStab2Finding)
+    if (message.type() === "error")
       failures.push(`console: ${message.text()}`);
   });
   page.on("requestfailed", (request) => {
@@ -54,6 +52,27 @@ async function expectRendered(page: Page) {
 test.beforeEach(async ({ request }) => {
   const result = await request.post("/__testing/reset", { headers: { "X-Stability-Secret": process.env.STABILITY_TEST_SECRET! } });
   expect(result.ok()).toBeTruthy();
+});
+
+test("offline equipment never gates HTTP liveness", async ({ request }) => {
+  const runAt = Number(await readFile(`/tmp/edgegateway-e2e-${process.env.E2E_PORT}.run-at`, "utf8"));
+  const liveAt = Number(await readFile(`/tmp/edgegateway-e2e-${process.env.E2E_PORT}.live-at`, "utf8"));
+  const live = await request.get("/health/live");
+  expect(live.ok()).toBeTruthy();
+  expect(liveAt - runAt).toBeLessThan(3_000);
+  const ready = await request.get("/health/ready");
+  expect([200, 503]).toContain(ready.status());
+});
+
+test("theme bootstrap obeys CSP and survives corrupt persisted state", async ({ page }, testInfo) => {
+  const stop = diagnostics(page, testInfo);
+  await page.goto("/login");
+  await page.evaluate(() => localStorage.setItem("edgegateway_theme", "corrupt-value"));
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  const csp = await page.request.get("/login");
+  expect(csp.headers()["content-security-policy"]).toContain("script-src 'self'");
+  await stop();
 });
 
 test("route inventory is derived from product navigation and covers every route", async ({ page }, testInfo) => {
@@ -131,6 +150,27 @@ test("20 navigation cycles and A-B-A never expose a blank shell", async ({ page 
     await page.goto(route); await expectRendered(page);
   }
   await stop();
+});
+
+test("rapid client route changes keep one quiet live connection", async ({ page }, testInfo) => {
+  const stop = diagnostics(page, testInfo);
+  await page.goto("/app");
+  for (let cycle = 0; cycle < 20; cycle++) {
+    await page.getByRole("link", { name: "Alarms", exact: true }).click();
+    await expectRendered(page);
+    await page.getByRole("link", { name: "Trends", exact: true }).click();
+    await expectRendered(page);
+  }
+  await page.waitForTimeout(1_000);
+  await stop();
+});
+
+test("a failed lazy chunk renders a retryable page state", async ({ page }) => {
+  await page.goto("/app");
+  await page.route(/\/assets\/TagsPage-.*\.js$/, route => route.abort("failed"));
+  await page.goto("/app/engineering/tags");
+  await expect(page.getByRole("alert").filter({ hasText: "Page could not render" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry page" })).toBeVisible();
 });
 
 for (const width of [1366, 1440, 1920]) test(`rendered smoke at ${width}px`, async ({ page }) => {

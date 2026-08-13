@@ -5,23 +5,12 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>frontend</title>
-    <!-- Tema sınıfını React'ten ÖNCE uygula (ilk boyamada yanıp sönmeyi önler). -->
-    <script>
-      (function () {
-        try {
-          var t = localStorage.getItem("edgegateway_theme");
-          var dark = t !== "light"; // varsayılan: dark
-          if (dark) document.documentElement.classList.add("dark");
-          document.documentElement.style.colorScheme = dark ? "dark" : "light";
-        } catch (e) {
-          document.documentElement.classList.add("dark");
-        }
-      })();
-    </script>
-    <script type="module" crossorigin src="/assets/index-DfQ44T7o.js"></script>
+    <!-- Same-origin bootstrap runs before React without weakening script-src. -->
+    <script src="/theme-bootstrap.js"></script>
+    <script type="module" crossorigin src="/assets/index-CaY05Mqa.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/jsx-runtime-CfuWmoMz.js">
     <link rel="modulepreload" crossorigin href="/assets/createLucideIcon-DflIMt_r.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-CcaqBc0Q.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-C-Bkj0nW.css">
   </head>
   <body>
     <div id="root"></div>

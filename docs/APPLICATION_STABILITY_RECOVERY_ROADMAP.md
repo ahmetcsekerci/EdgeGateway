@@ -283,7 +283,7 @@ Local qualification also passed frontend clean install and lint (14 existing war
 
 ### STAB-2 — Shared Startup, Render, CSP and Connection Stability
 
-**Status:** PLANNED
+**Status:** LOCAL COMPLETE — AWAITING PR CI (2026-08-13)
 
 **Objective:** remove shared causes capable of making the entire application unavailable or diagnostically opaque.
 
@@ -310,6 +310,12 @@ Local qualification also passed frontend clean install and lint (14 existing war
 **Dependencies:** STAB-1.
 
 **Risks / rollback:** changing readiness can affect orchestration; preserve a compatibility readiness endpoint or document the new split. Adapter activation remains automatic unless explicitly configured otherwise.
+
+**Local completion evidence (2026-08-13):** adapter activation is owned by `AdapterHostedService` and now yields before leadership or protocol work, so synchronously completing equipment calls cannot enter the generic-host start path; the integrated offline-adapter probe measures from `app.Run` initiation to the first successful `/health/live` response and enforces the three-second contract. Existing `/health/live` and dependency-aware `/health/ready` semantics remain separate. The pre-paint theme bootstrap is a same-origin external asset accepted by the unchanged `script-src 'self'` policy, including with corrupt persisted theme data. Application- and page-level render boundaries retain an explicit main/error state and retry action; a browser-injected lazy-chunk failure proves the page boundary rather than a blank root.
+
+The two independent SignalR hooks were converged on the application-owned telemetry bridge: product/executive shell transitions now subscribe to one store and cannot negotiate or dispose their own connections. StrictMode diagnostic mounts are prevented from starting an immediately disposed negotiation, navigation/unmount aborts are explicitly owned, and intentional disposal no longer becomes SignalR client error output. The permanent diagnostics policy no longer contains STAB-2 CSP or SignalR console exceptions. Integrated qualification covers all canonical routes, corrupt theme state, a failed lazy chunk, 20 complete navigation cycles, rapid client-side Alarms↔Trends transitions, refresh/deep links, and four role fixtures; all happy-path browser console errors remain fatal to the suite rather than whitelisted.
+
+Local qualification passed solution restore, Release build (existing warnings only), and 315/315 backend tests; frontend clean install, lint (existing warnings only), 35/35 Vitest tests, TypeScript, production build, and the integrated Chromium suite. `git diff --check` passed. PR CI remains the outstanding remote gate. No STAB-3 implementation or Product Convergence C0–C23 status change is included.
 
 ### STAB-3 — Canonical Navigation, Session and Cross-Page Data Correctness
 

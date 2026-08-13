@@ -82,14 +82,19 @@ export function useWorkOrderStream(
  * Uygulama başına BİR kez kurulan SignalR köprüsü.
  * Gelen mesajları global store'a yazar; React state'i güncellemez.
  */
-export function useTelemetryBridge(): void {
+export function useTelemetryBridge(enabled = true): void {
   const connRef = useRef<HubConnection | null>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      telemetryStore.setConnected(false);
+      return;
+    }
     let disposed = false;
+    const controller = new AbortController();
 
     // REST anlık görüntüsüyle tohumla — ilk boyamada değerler görünsün.
-    getTagSnapshots()
+    getTagSnapshots(controller.signal)
       .then((snapshots) => {
         if (disposed) return;
         telemetryStore.seed(
@@ -119,7 +124,9 @@ export function useTelemetryBridge(): void {
         accessTokenFactory: () =>
           localStorage.getItem("edgegateway_token") ?? "",
       })
-      .configureLogging(LogLevel.Error)
+      // Connection state is surfaced in the shell. The SignalR client's own
+      // negotiation logging cannot distinguish an intentional disposal race.
+      .configureLogging(LogLevel.None)
       .withAutomaticReconnect([0, 1000, 2000, 5000, 10000])
       .build();
 
@@ -145,21 +152,28 @@ export function useTelemetryBridge(): void {
 
     connRef.current = conn;
 
-    conn
-      .start()
-      .then(() => !disposed && telemetryStore.setConnected(true))
-      .catch((err) => {
-        console.warn("SignalR bağlantısı kurulamadı:", err?.message ?? err);
-        telemetryStore.setConnected(false);
-      });
+    // Defer start one task so React StrictMode's diagnostic mount/unmount does
+    // not begin a negotiation that it immediately disposes.
+    const startTimer = window.setTimeout(() => {
+      if (disposed) return;
+      conn.start()
+        .then(() => !disposed && telemetryStore.setConnected(true))
+        .catch((err) => {
+          if (disposed) return;
+          console.warn("SignalR connection unavailable; automatic reconnect remains active:", err?.message ?? err);
+          telemetryStore.setConnected(false);
+        });
+    }, 0);
 
     return () => {
       disposed = true;
+      window.clearTimeout(startTimer);
+      controller.abort();
       telemetryStore.setConnected(false);
       if (conn.state !== HubConnectionState.Disconnected) {
         conn.stop().catch(() => undefined);
       }
       connRef.current = null;
     };
-  }, []);
+  }, [enabled]);
 }

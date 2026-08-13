@@ -50,6 +50,7 @@ public sealed class AlarmEscalationService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await Task.Yield();
         _logger.LogInformation("Alarm escalation service started (5s interval)");
 
         while (!stoppingToken.IsCancellationRequested)

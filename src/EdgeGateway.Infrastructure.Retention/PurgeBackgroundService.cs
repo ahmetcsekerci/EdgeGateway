@@ -52,6 +52,7 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await Task.Yield();
         _logger.LogInformation(
             "PurgeBackgroundService başlatıldı. CheckInterval: {Interval}, DiskPath: {Path}, MaxAgeDays: {MaxAge}",
             _options.CheckInterval, _options.DiskPath, _options.MaxAgeDays);

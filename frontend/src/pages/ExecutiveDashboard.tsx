@@ -454,7 +454,7 @@ export default function ExecutiveDashboard() {
                       </span>
                     </td>
                     <td className="py-2.5 pr-4 text-slate-300">
-                      {alarm.triggerValue.toFixed(2)}
+                      {Number.isFinite(alarm.triggerValue) ? alarm.triggerValue.toFixed(2) : "—"}
                     </td>
                     <td className="py-2.5 pr-4 text-slate-400 max-w-xs truncate">
                       {alarm.ruleName}
@@ -476,7 +476,7 @@ export default function ExecutiveDashboard() {
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 sm:gap-8">
             <div className="flex items-center gap-2">
               <Gauge size={14} className="text-emerald-400" />
-              <span>{status.ingestRate.toFixed(0)} points/sec</span>
+              <span>{Number.isFinite(status.ingestRate) ? status.ingestRate.toFixed(0) : "0"} points/sec</span>
             </div>
             <div className="flex items-center gap-2">
               <BarChart3 size={14} className="text-blue-400" />

@@ -4,7 +4,7 @@ import AlarmBanner from "@/components/AlarmBanner";
 import ThemeToggle from "@/components/ThemeToggle";
 import NotificationCenter from "@/components/NotificationCenter";
 import { useAuth, roleBadge } from "@/auth/AuthContext";
-import { useTelemetryBridge, useTelemetryConnected } from "@/telemetry/useTelemetry";
+import { useTelemetryConnected } from "@/telemetry/useTelemetry";
 import { PAGE_TITLES, visibleNavigation, type NavigationIcon } from "@/navigation/productNavigation";
 import {
   Activity, BarChart3, Bell, Brain, Cable, ChevronLeft, ChevronRight,
@@ -26,7 +26,6 @@ export default function AppLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  useTelemetryBridge();
   const connected = useTelemetryConnected();
   const groups = useMemo(() => visibleNavigation(user?.role ?? "viewer"), [user?.role]);
   const page = PAGE_TITLES[location.pathname] ?? inferPage(location.pathname);

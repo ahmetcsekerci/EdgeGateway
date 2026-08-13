@@ -148,6 +148,7 @@ public sealed class IngestionWorker : BackgroundService
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await Task.Yield();
         // Son bilinen değerler alan sözlüğünde tutulur; döngü başında temizlenir.
         lock (_lastKnownLock)
         {

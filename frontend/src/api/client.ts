@@ -126,8 +126,8 @@ export async function getGatewayStatus(): Promise<GatewayStatus> {
   return request<GatewayStatus>("/monitoring/status");
 }
 
-export async function getTagSnapshots(): Promise<TagSnapshot[]> {
-  return request<TagSnapshot[]>("/monitoring/snapshots");
+export async function getTagSnapshots(signal?: AbortSignal): Promise<TagSnapshot[]> {
+  return request<TagSnapshot[]>("/monitoring/snapshots", { signal });
 }
 
 export async function getTagSeries(
