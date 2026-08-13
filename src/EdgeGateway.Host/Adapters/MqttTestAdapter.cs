@@ -191,6 +191,7 @@ public sealed class MqttTestAdapter : IProtocolAdapter
 
     private async Task ConnectAndSubscribeAsync(MqttClientOptions options, CancellationToken cancellationToken)
     {
+        var failureState = new RetryFailureState();
         while (!cancellationToken.IsCancellationRequested)
         {
             try
@@ -215,6 +216,8 @@ public sealed class MqttTestAdapter : IProtocolAdapter
                 _logger.LogInformation("MqttTestAdapter abone oldu: {Topic}", _subscribeTopic);
 
                 Health = AdapterHealth.Healthy;
+                if (failureState.EnterHealthy())
+                    _logger.LogInformation("MQTT bağlantısı yeniden sağlandı.");
 
                 // Baglanti kopana kadar bekle; koparsa dongu basa doner ve yeniden baglanir.
                 while (!cancellationToken.IsCancellationRequested && _client.IsConnected)
@@ -229,7 +232,10 @@ public sealed class MqttTestAdapter : IProtocolAdapter
             catch (Exception ex)
             {
                 Health = AdapterHealth.Degraded;
-                _logger.LogWarning(ex, "MQTT baglanti/abonelik hatasi; 5 sn sonra yeniden deneniyor.");
+                if (failureState.EnterFailure())
+                    _logger.LogWarning("MQTT kullanılamıyor; 5 saniyede bir arka planda yeniden denenecek. Son hata: {Error}", ex.Message);
+                else
+                    _logger.LogDebug("MQTT hâlâ kullanılamıyor; yeniden denenecek.");
                 try
                 {
                     await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);

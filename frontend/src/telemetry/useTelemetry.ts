@@ -154,20 +154,32 @@ export function useTelemetryBridge(enabled = true): void {
 
     // Defer start one task so React StrictMode's diagnostic mount/unmount does
     // not begin a negotiation that it immediately disposes.
-    const startTimer = window.setTimeout(() => {
+    let retryTimer: number | undefined;
+    let retryIndex = 0;
+    const retryDelays = [0, 1_000, 2_000, 5_000, 10_000];
+    const startConnection = () => {
       if (disposed) return;
       conn.start()
-        .then(() => !disposed && telemetryStore.setConnected(true))
+        .then(() => {
+          retryIndex = 0;
+          if (!disposed) telemetryStore.setConnected(true);
+        })
         .catch((err) => {
           if (disposed) return;
-          console.warn("SignalR connection unavailable; automatic reconnect remains active:", err?.message ?? err);
           telemetryStore.setConnected(false);
+          const delay = retryDelays[Math.min(retryIndex++, retryDelays.length - 1)];
+          retryTimer = window.setTimeout(startConnection, delay);
+          // The disconnected status is the actionable normal-outage signal. Keep
+          // expected negotiation failures out of error channels while retrying.
+          if (retryIndex === 1) console.info("Live data unavailable; retrying connection.", err?.message ?? err);
         });
-    }, 0);
+    };
+    const startTimer = window.setTimeout(startConnection, 0);
 
     return () => {
       disposed = true;
       window.clearTimeout(startTimer);
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       controller.abort();
       telemetryStore.setConnected(false);
       if (conn.state !== HubConnectionState.Disconnected) {

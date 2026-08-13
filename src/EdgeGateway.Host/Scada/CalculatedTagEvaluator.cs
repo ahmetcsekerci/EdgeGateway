@@ -352,7 +352,7 @@ public sealed class CalculatedTagBootstrap : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await Task.Yield();
+        await Task.Delay(1000, stoppingToken);
         try
         {
             await _evaluator.ReloadAsync(stoppingToken);

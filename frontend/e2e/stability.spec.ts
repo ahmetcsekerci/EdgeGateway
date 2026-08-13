@@ -32,7 +32,7 @@ function diagnostics(page: Page, testInfo: TestInfo) {
   });
   page.on("requestfailed", (request) => {
     const reason = request.failure()?.errorText ?? "unknown";
-    if (!reason.includes("ERR_ABORTED")) failures.push(`request: ${request.url()} ${reason}`);
+    failures.push(`request: ${request.url()} ${reason}`);
   });
   page.on("response", (response) => {
     requests.push({ url: response.url(), status: response.status(), type: response.request().resourceType() });
@@ -47,6 +47,14 @@ function diagnostics(page: Page, testInfo: TestInfo) {
 async function expectRendered(page: Page) {
   const main = page.locator("main");
   await expect(main).toBeVisible();
+}
+
+async function clientNavigate(page: Page, route: string) {
+  await page.evaluate(path => {
+    history.pushState({}, "", path);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, route);
+  await expect(page).toHaveURL(new RegExp(`${route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/?$`));
 }
 
 test.beforeEach(async ({ request }) => {
@@ -66,8 +74,11 @@ test("offline equipment never gates HTTP liveness", async ({ request }) => {
 
 test("theme bootstrap obeys CSP and survives corrupt persisted state", async ({ page }, testInfo) => {
   const stop = diagnostics(page, testInfo);
+  await page.addInitScript(() => {
+    localStorage.removeItem("edgegateway_token");
+    localStorage.setItem("edgegateway_theme", "corrupt-value");
+  });
   await page.goto("/login");
-  await page.evaluate(() => localStorage.setItem("edgegateway_theme", "corrupt-value"));
   await page.reload();
   await expect(page.locator("html")).toHaveClass(/dark/);
   const csp = await page.request.get("/login");
@@ -83,6 +94,7 @@ test("route inventory is derived from product navigation and covers every route"
     const started = performance.now();
     await page.goto(route);
     await expectRendered(page);
+    await page.waitForLoadState("networkidle");
     await testInfo.attach(`metric-${route.replaceAll("/", "_")}.json`, {
       body: Buffer.from(JSON.stringify({ route, contentReadyMs: Math.round(performance.now() - started) })), contentType: "application/json",
     });
@@ -143,12 +155,14 @@ test("20 navigation cycles and A-B-A never expose a blank shell", async ({ page 
   test.setTimeout(180_000);
   const stop = diagnostics(page, testInfo);
   const cycle = ["/app", "/app/operations/alarms", "/app/engineering/tags", "/app/maintenance/work-orders"];
+  await page.goto("/app");
   for (let index = 0; index < 20; index++) for (const route of cycle) {
-    await page.goto(route); await expectRendered(page);
+    await clientNavigate(page, route); await expectRendered(page);
   }
   for (const route of ["/app/operations/trends", "/app/operations/alarms", "/app/operations/trends"]) {
-    await page.goto(route); await expectRendered(page);
+    await clientNavigate(page, route); await expectRendered(page);
   }
+  await page.waitForTimeout(1_000);
   await stop();
 });
 
@@ -165,12 +179,35 @@ test("rapid client route changes keep one quiet live connection", async ({ page 
   await stop();
 });
 
+test("SignalR initial outage is visible and reconnects without remounting", async ({ page }) => {
+  let rejectNegotiation = true;
+  await page.route("**/hubs/edge/negotiate**", route => rejectNegotiation ? route.abort("connectionrefused") : route.continue());
+  await page.goto("/app");
+  await expect(page.getByText("Disconnected", { exact: true })).toBeVisible();
+  rejectNegotiation = false;
+  await expect(page.getByText("Live Connected", { exact: true })).toBeVisible({ timeout: 15_000 });
+});
+
 test("a failed lazy chunk renders a retryable page state", async ({ page }) => {
   await page.goto("/app");
   await page.route(/\/assets\/TagsPage-.*\.js$/, route => route.abort("failed"));
   await page.goto("/app/engineering/tags");
   await expect(page.getByRole("alert").filter({ hasText: "Page could not render" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry page" })).toBeVisible();
+});
+
+for (const status of [500, 408, 401] as const) test(`all routes retain an explicit state under API ${status}`, async ({ browser }) => {
+  test.setTimeout(240_000);
+  for (const route of canonicalRoutes.filter(route => route !== "/login")) {
+    const context = await browser.newContext({ baseURL: process.env.E2E_BASE_URL, storageState: "test-results/auth/admin.json" });
+    const page = await context.newPage();
+    await page.route("**/api/**", intercepted => intercepted.fulfill({ status, contentType: "application/json", body: JSON.stringify({ error: `Injected ${status}` }) }));
+    await page.goto(route);
+    if (status === 401) {
+      await expect.poll(async () => /\/login$/.test(page.url()) || await page.locator("main").isVisible()).toBeTruthy();
+    } else await expect(page.locator("main")).toBeVisible();
+    await context.close();
+  }
 });
 
 for (const width of [1366, 1440, 1920]) test(`rendered smoke at ${width}px`, async ({ page }) => {

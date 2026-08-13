@@ -126,7 +126,7 @@ public sealed class GatewayLeadershipService : BackgroundService, IGatewayLeader
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await Task.Yield();
+        await Task.Delay(1000, stoppingToken);
         if (!_options.Enabled)
         {
             _logger.LogInformation("HA disabled; instance {InstanceId} runs as standalone active.", InstanceId);

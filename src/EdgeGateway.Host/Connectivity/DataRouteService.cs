@@ -42,5 +42,5 @@ public sealed record DataRouteTestResult(bool Success,string Message);
 
 public sealed class DataRouteWorker(IDataRouteRepository repo,DataRouteService service,ILogger<DataRouteWorker> log):BackgroundService
 {
- protected override async Task ExecuteAsync(CancellationToken ct){await Task.Yield();while(!ct.IsCancellationRequested){foreach(var r in await repo.ListAsync(ct)){if(!r.Enabled)continue;try{await service.DeliverOnceAsync(r,ct);}catch(OperationCanceledException)when(ct.IsCancellationRequested){return;}catch(Exception ex){log.LogWarning(ex,"Route delivery failed for {RouteId}; acquisition remains active",r.Id);await repo.RecordFailureAsync(r.Id,DeliveryErrorCategory.Transient,ex.Message,0,false,ct);}}await Task.Delay(1000,ct);}}
+ protected override async Task ExecuteAsync(CancellationToken ct){await Task.Delay(1000, ct);while(!ct.IsCancellationRequested){foreach(var r in await repo.ListAsync(ct)){if(!r.Enabled)continue;try{await service.DeliverOnceAsync(r,ct);}catch(OperationCanceledException)when(ct.IsCancellationRequested){return;}catch(Exception ex){log.LogWarning(ex,"Route delivery failed for {RouteId}; acquisition remains active",r.Id);await repo.RecordFailureAsync(r.Id,DeliveryErrorCategory.Transient,ex.Message,0,false,ct);}}await Task.Delay(1000,ct);}}
 }
