@@ -247,7 +247,7 @@ Order work by making evidence reproducible first, then decoupling fatal/shared l
 
 ### STAB-1 — Permanent Integrated Browser and Diagnostic Foundation
 
-**Status:** PLANNED
+**Status:** LOCAL COMPLETE — AWAITING PR CI (2026-08-13)
 
 **Objective:** provide one reproducible command and CI job that launches an isolated integrated host, provisions linked test data and four roles, and tests every canonical route with failure artifacts.
 
@@ -276,6 +276,10 @@ Order work by making evidence reproducible first, then decoupling fatal/shared l
 **Dependencies:** none.
 
 **Risks / rollback:** guard test endpoints by environment plus random secret; fail startup if enabled outside Testing. Reverting harness files leaves product behavior unchanged.
+
+**Local completion evidence (2026-08-13):** `@playwright/test` 1.54.2 is lockfile-pinned. `npm --prefix frontend run test:e2e` allocated its own loopback port, built and launched the Release integrated host against a temporary SQLite database, provisioned linked fixture records and all four roles, and passed 15/15 Chromium scenarios in each of three consecutive complete runs (2.3 minutes each), with zero flaky tests, HTTP 429 responses, or login-bucket exhaustion. A setup project performs four real UI logins once and stores viewer/operator/supervisor/admin `storageState`; unrelated stability scenarios reuse those states, while dedicated successful-login, logout, and expired-token browser tests retain authentication coverage. Fixture resets recreate the same usernames/roles without changing JWT signing configuration, so reusable sessions remain valid. The suite covers all 20 authenticated route patterns plus `/login`, every supported legacy redirect, the populated tag-detail route, role/deep-link behavior, deterministic create/update/delete/reset proof, 1366/1440/1920 viewports, twenty complete navigation cycles, and A→B→A. Failure diagnostics retain screenshot, video, trace, console/page/network records, route timings, transfer sizes, and browser resource/bundle records. Known CONSOLE-001 and navigation-raced STATE-001 messages are explicitly classified as STAB-2 findings rather than hidden; other page/console/network failures fail STAB-1. The Testing-only reset contract uses a per-process random secret, requires its header, and startup rejects enabling it in any non-Testing environment. CI installs/caches Chromium, runs the same command from checkout, and always publishes `frontend/test-results/**`.
+
+Local qualification also passed frontend clean install and lint (14 existing warnings), 35/35 Vitest tests, TypeScript/production build, solution restore and Release build (existing warnings only), and 315/315 backend tests. PR CI remains the outstanding remote gate; no STAB-2 implementation was started.
 
 ### STAB-2 — Shared Startup, Render, CSP and Connection Stability
 
