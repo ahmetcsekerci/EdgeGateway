@@ -15,6 +15,13 @@
     <UserSecretsId>dotnet-EdgeGateway.Host-d55e64a8-9105-45ff-8505-b79b40c4283a</UserSecretsId>
   </PropertyGroup>
 
+  <!-- The gateway is deployed and qualified as a Release publish. Precompile
+       framework-dependent application IL so Kestrel's first bind/response does
+       not depend on cold JIT throughput on constrained edge/CI CPUs. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="ClosedXML" Version="0.104.2" />
     <PackageReference Include="Cronos" Version="0.13.0" />

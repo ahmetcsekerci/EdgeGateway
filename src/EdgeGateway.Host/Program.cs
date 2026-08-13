@@ -461,9 +461,6 @@ try
         var reportingRepository = scope.ServiceProvider.GetRequiredService<ReportingRepository>();
         await reportingRepository.InitializeAsync();
 
-        if (stabilityTestingEnabled)
-            await scope.ServiceProvider.GetRequiredService<StabilityTestData>().ResetAsync();
-
         // --- Varsayılan yönetici hesabını tohumla (users tablosu boşsa) ---
         // Kimlik bilgileri Jwt:Username / Jwt:Password'dan alınır. Development'ta
         // parola verilmezse tek seferlik rastgele bir bootstrap parolası üretilir;

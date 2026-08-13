@@ -74,7 +74,7 @@ jobs:
         run: npm run build
 
   browser-stability:
-    name: STAB-1 integrated browser stability
+    name: Application stability and STAB-4 performance/resilience
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -102,7 +102,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: stab-1-browser-artifacts
+          name: application-stability-browser-artifacts
           path: frontend/test-results/**
           if-no-files-found: ignore
 

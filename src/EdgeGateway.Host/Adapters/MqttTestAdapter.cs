@@ -16,7 +16,7 @@ namespace EdgeGateway.Host.Adapters;
 /// (<see cref="ChannelWriter{TagValue}"/>) <see cref="TagValue"/> olarak iletir.
 /// Uretimde sektore ozel adaptorler bu sozlesmeyi izleyerek benzer sekilde veri uretir.
 /// </summary>
-public sealed class MqttTestAdapter : IProtocolAdapter
+public sealed class MqttTestAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
 {
     private readonly ILogger<MqttTestAdapter> _logger;
 
@@ -25,6 +25,7 @@ public sealed class MqttTestAdapter : IProtocolAdapter
     private long _successfulReadCount;
     private long _failedReadCount;
     private CancellationTokenSource? _connectionCts;
+    public RetryFailureState OutageDiagnostics { get; } = new();
 
     // Baglanti parametreleri (Configuration.Parameters > env vars fallback)
     private string _brokerHost = "mosquitto";
@@ -191,7 +192,7 @@ public sealed class MqttTestAdapter : IProtocolAdapter
 
     private async Task ConnectAndSubscribeAsync(MqttClientOptions options, CancellationToken cancellationToken)
     {
-        var failureState = new RetryFailureState();
+        var failureState = OutageDiagnostics;
         while (!cancellationToken.IsCancellationRequested)
         {
             try
@@ -232,10 +233,11 @@ public sealed class MqttTestAdapter : IProtocolAdapter
             catch (Exception ex)
             {
                 Health = AdapterHealth.Degraded;
-                if (failureState.EnterFailure())
-                    _logger.LogWarning("MQTT kullanılamıyor; 5 saniyede bir arka planda yeniden denenecek. Son hata: {Error}", ex.Message);
+                if (failureState.EnterFailure(ex.Message))
+                    _logger.LogWarning("MQTT kullanılamıyor; arka planda yeniden denenecek. Outage={OutageCount}, attempt={Attempt}, lastFailure={LastFailure}, error={Error}",
+                        failureState.OutageCount, failureState.AttemptCount, failureState.LastFailureAt, failureState.LastError);
                 else
-                    _logger.LogDebug("MQTT hâlâ kullanılamıyor; yeniden denenecek.");
+                    _logger.LogDebug("MQTT hâlâ kullanılamıyor; attempt={Attempt}, lastFailure={LastFailure}.", failureState.AttemptCount, failureState.LastFailureAt);
                 try
                 {
                     await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);

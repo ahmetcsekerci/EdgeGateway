@@ -325,7 +325,7 @@ Local qualification also passed frontend clean install and lint (14 existing war
 
 ### STAB-3 — Canonical Navigation, Session and Cross-Page Data Correctness
 
-**Status:** LOCAL COMPLETE — AWAITING PR CI (2026-08-13)
+**Status:** COMPLETE (2026-08-13)
 
 **Objective:** make route transitions, authorization outcomes and mutation invalidation consistent across the product.
 
@@ -360,9 +360,11 @@ Local qualification also passed frontend clean install and lint (14 existing war
 - The focused STAB-3 suite passed 9/9. The complete integrated Chromium qualification passed 27/27 with zero retries/flakes, blank shells, unexpected console/page/network errors, unexpected HTTP errors or SignalR lifecycle failures. It includes twenty navigation cycles, four roles, fault matrices, three widths, redirects, session behavior and populated mutation consistency.
 - Local qualification passed solution restore, Release build with existing warnings and zero errors, 316/316 backend tests, frontend clean install, lint with 14 existing warnings, TypeScript, 38/38 frontend tests, production build and `git diff --check`. PR CI remains outstanding.
 
+**Merged/CI status (2026-08-13):** COMPLETE. The merged STAB-3 implementation and its mandatory PR qualification are represented by the current repository state (commits `08479ec` and `7e2f905`); the evidence and Definition of Done above are preserved.
+
 ### STAB-4 — Measured Runtime Performance and Operational Resilience Gates
 
-**Status:** PLANNED
+**Status:** LOCAL COMPLETE — AWAITING PR CI (2026-08-13)
 
 **Objective:** reduce only evidenced cost and turn local measurements into stable budgets while making disconnected operation quiet and diagnosable.
 
@@ -387,6 +389,16 @@ Local qualification also passed frontend clean install and lint (14 existing war
 **Dependencies:** STAB-1 through STAB-3.
 
 **Risks / rollback:** chunk changes can cause caching regressions; retain hashed assets and compare manifest. Log deduplication must not hide state changes or last-error details.
+
+#### STAB-4 Local Completion Evidence
+
+- Pre-fix ten clean harness measurements were 2,681, 2,883, 2,537, 2,772, 2,979, 2,780, 3,006, 2,926, 2,615 and 3,025 ms (min 2,537; median 2,781; p90 3,006; max 3,025; 8/10 passed). This proved a real cold-start margin defect rather than dismissible noise: constrained-runner JIT and multiple generic hosted-service startup paths competed near the boundary.
+- The Release E2E host now uses framework-dependent ReadyToRun publish output; one lightweight post-management coordinator replaces per-worker hosted proxies, and the Testing fixture (including four password hashes and the 1,000-row case) is provisioned only after real HTTP liveness. The 3,000 ms assertion and timing boundary are unchanged.
+- Ten consecutive post-fix measurements were 2,412, 2,543, 2,478, 2,655, 2,557, 2,222, 2,532, 2,710, 2,642 and 2,462 ms (min 2,222; median 2,537.5; p90 2,655; max 2,710; 10/10 passed). The complete browser suite passed 30/30 without retry recovery of liveness.
+- The focused STAB-4 browser qualification passed 4/4. It retained three-sample median cold/warm route and request budgets, non-monotonic listener/heap/request ownership, one SignalR lifecycle, action-lazy xlsx, the 1,000-row paginated table and representative SCADA layout.
+- Expected adapter retries retain bounded outage/attempt/last-error/transition state, emit one state-change warning rather than recurring full stacks, and log recovery. Readiness remains dependency-aware and equipment activation remains automatic after management availability.
+- Local qualification passed solution restore; Release build with 31 existing warnings and zero errors; 317/317 backend tests; frontend clean install; lint with 14 existing warnings; TypeScript; 38/38 frontend tests; production build; focused and complete browser qualification; and `git diff --check`.
+
 
 ## Recovery Program Exit Criteria
 

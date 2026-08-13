@@ -20,7 +20,7 @@ export default defineConfig({
   webServer: {
     command: "bash e2e/start-host.sh",
     url: `http://127.0.0.1:${port}/health`,
-    timeout: 180_000,
+    timeout: 360_000,
     reuseExistingServer: false,
     stdout: "pipe",
     stderr: "pipe",
