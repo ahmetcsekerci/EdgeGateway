@@ -1,3 +1,4 @@
+import { handleUnauthorizedResponse } from "./httpClient";
 // =====================================================
 // EdgeGateway — User administration API (/api/admin/users)
 // Requires a valid Bearer token; GET needs Supervisor+, mutations need Admin.
@@ -64,6 +65,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
   const res = await fetch(`${BASE}${path}`, { headers, ...init });
+  handleUnauthorizedResponse(res);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     let message = `API ${res.status}`;

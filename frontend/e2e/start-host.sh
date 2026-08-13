@@ -5,7 +5,9 @@ TEMP_ROOT="$(mktemp -d -t edgegateway-stab1-XXXXXX)"
 trap 'rm -rf "$TEMP_ROOT"' EXIT
 : "${E2E_PORT:?E2E_PORT is required}"
 npm run build
-dotnet build "$ROOT/src/EdgeGateway.Host/EdgeGateway.Host.csproj" --configuration Release
+dotnet build "$ROOT/src/EdgeGateway.Host/EdgeGateway.Host.csproj" \
+  --configuration Release \
+  --disable-build-servers
 ( until curl --silent --fail "http://127.0.0.1:${E2E_PORT}/health/live" >/dev/null; do sleep 0.02; done
   date +%s%3N > "/tmp/edgegateway-e2e-${E2E_PORT}.live-at" ) &
 export ASPNETCORE_ENVIRONMENT=Testing
