@@ -3,13 +3,15 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using FluentModbus;
+using Opc.Ua;
+using Opc.Ua.Client;
 
 namespace EdgeGateway.Host.Adapters;
 
 /// <summary>
 /// Otomatik ağ/cihaz keşif motoru. Bir IP aralığını protokole göre paralel tarar:
 ///   • Modbus TCP  — TCP soketi + slave kimlik aralığında Modbus okuma probu.
-///   • OPC UA      — TCP soketi (uç nokta portu).
+///   • OPC UA      — TCP reachability plus OPC UA endpoint discovery.
 ///   • MQTT        — TCP soketi + CONNECT/CONNACK el sıkışması.
 /// Bulunan çevrimiçi cihazları döndürür (toplu içe aktarım için).
 /// </summary>
@@ -62,10 +64,11 @@ public sealed class AdapterDiscoveryService
                         break;
                     case AdapterTypeKey.Mqtt:
                         var isBroker = await MqttHandshakeAsync(ip, port, timeout, ct).ConfigureAwait(false);
-                        found.Add(NewDevice(ip, port, 0, req.Protocol, isBroker ? "MQTT Broker" : "MQTT (TCP open)", rtt));
+                        if (isBroker) found.Add(NewDevice(ip, port, 0, req.Protocol, "MQTT Broker (CONNACK verified)", rtt));
                         break;
                     default: // OPC UA
-                        found.Add(NewDevice(ip, port, 0, req.Protocol, "OPC UA Server", rtt));
+                        if (await OpcUaEndpointAsync(ip, port, timeout, ct).ConfigureAwait(false))
+                            found.Add(NewDevice(ip, port, 0, req.Protocol, "OPC UA Server (endpoint verified)", rtt));
                         break;
                 }
             }
@@ -98,8 +101,6 @@ public sealed class AdapterDiscoveryService
     {
         var start = Math.Clamp(req.SlaveIdStart <= 0 ? 1 : req.SlaveIdStart, 1, 247);
         var end = Math.Clamp(req.SlaveIdEnd <= 0 ? start : req.SlaveIdEnd, start, 247);
-        var responded = false;
-
         for (var unit = start; unit <= end; unit++)
         {
             try
@@ -108,13 +109,11 @@ public sealed class AdapterDiscoveryService
                 client.Connect(new IPEndPoint(IPAddress.Parse(ip), port));
                 _ = client.ReadHoldingRegisters<ushort>((byte)unit, 0, 1);
                 found.Add(NewDevice(ip, port, unit, req.Protocol, $"Modbus Device (unit {unit})", tcpRtt));
-                responded = true;
             }
             catch (ModbusException)
             {
                 // Cihaz Modbus konuşuyor ancak istisna döndü (ör. yasadışı adres) — yine de geçerli.
                 found.Add(NewDevice(ip, port, unit, req.Protocol, $"Modbus Device (unit {unit})", tcpRtt));
-                responded = true;
             }
             catch
             {
@@ -122,11 +121,24 @@ public sealed class AdapterDiscoveryService
             }
         }
 
-        if (!responded)
+        // TCP-open without a Modbus response is only reachability, not discovery.
+    }
+
+    private static async Task<bool> OpcUaEndpointAsync(string ip, int port, int timeout, CancellationToken ct)
+    {
+        try
         {
-            // TCP açık ama Modbus yanıtı yok — yine de aday olarak bildir.
-            found.Add(NewDevice(ip, port, start, req.Protocol, "Modbus (TCP open)", tcpRtt));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linked.CancelAfter(timeout);
+            return await Task.Run(() =>
+            {
+                using var client = DiscoveryClient.Create(
+                    new Uri($"opc.tcp://{ip}:{port}"),
+                    new EndpointConfiguration { OperationTimeout = timeout });
+                return client.GetEndpoints(null).Count > 0;
+            }, linked.Token).ConfigureAwait(false);
         }
+        catch { return false; }
     }
 
     private static async Task<bool> MqttHandshakeAsync(string ip, int port, int timeout, CancellationToken ct)

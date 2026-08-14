@@ -7,6 +7,7 @@ trap 'rm -rf "$TEMP_ROOT"' EXIT
 npm run build
 dotnet publish "$ROOT/src/EdgeGateway.Host/EdgeGateway.Host.csproj" \
   --configuration Release \
+  -p:EdgePublishReadyToRun=true \
   --disable-build-servers \
   --output "$TEMP_ROOT/publish"
 ( until curl --silent --fail "http://127.0.0.1:${E2E_PORT}/health/live" >/dev/null; do sleep 0.02; done

@@ -405,11 +405,12 @@ export async function getDiscoveryProgress(): Promise<DiscoveryProgress> {
 }
 
 export async function importDiscoveredTags(
+  adapterInstanceId: string,
   tags: TagDefinition[],
 ): Promise<ImportResult> {
   return request<ImportResult>("/tags/discover/import", {
     method: "POST",
-    body: JSON.stringify({ tags }),
+    body: JSON.stringify({ adapterInstanceId, tags }),
   });
 }
 

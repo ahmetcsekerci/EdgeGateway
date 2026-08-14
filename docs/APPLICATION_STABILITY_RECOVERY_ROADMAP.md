@@ -364,7 +364,9 @@ Local qualification also passed frontend clean install and lint (14 existing war
 
 ### STAB-4 — Measured Runtime Performance and Operational Resilience Gates
 
-**Status:** LOCAL COMPLETE — AWAITING PR CI (2026-08-13)
+**Status:** STAB-4 — CORRECTIVE LOCAL COMPLETE — AWAITING PR CI (2026-08-13)
+
+**Post-merge correction:** PR #18 was merged before all mandatory GitHub Actions jobs finished. Backend, frontend, and application/browser stability passed, but `industrial-integration` failed while building the gateway image and `industrial-recovery` was consequently skipped. Therefore the merged STAB-4 state and the Recovery Program are not complete. The valid pre-PR local evidence below is retained, but it does not substitute for the missing mandatory integration and recovery qualification. This corrective branch fixes current master forward; it does not revert PR #18 or start Product Convergence C9.
 
 **Objective:** reduce only evidenced cost and turn local measurements into stable budgets while making disconnected operation quiet and diagnosable.
 
@@ -414,6 +416,10 @@ The standalone recovery program is complete only when all are true:
 8. HTTP liveness meets the 3-second offline-adapter threshold on the qualified runner and readiness accurately exposes degraded equipment.
 9. Performance budgets derived in STAB-1 are enforced: no unexplained >20% route regression, >10% request-count regression, listener/heap growth across soak, or eager xlsx download.
 10. Application-owned browser console errors are zero in happy-path smoke; expected fault cases are explicitly asserted and classified. Navigation, titles, save/cancel, error/empty feedback and back behavior follow the canonical patterns covered by tests.
+
+### Corrective qualification status (2026-08-13)
+
+The corrective implementation now makes a configured Connection ID the authoritative discovery identity, rejects TCP-only OPC UA/Modbus/MQTT false positives, routes reviewed discovery imports through canonical Tag Engineering planning/apply/audit, and retains that exact identity through synchronization and telemetry-based commissioning. The permanent industrial smoke creates dynamic OPC UA, Modbus TCP, and MQTT Connections, performs real discovery/import/telemetry checks, restarts the gateway to prove persistence/reconnect, and exercises real HTTP XLSX preview/apply with synchronous request IO disabled. Local non-Docker qualification passed: 322/322 backend tests, 38/38 frontend tests, the complete 31/31 browser suite, focused STAB-4 performance 4/4, a 10/10 liveness set (1,076, 1,147, 1,140, 1,067, 1,047, 1,029, 1,030, 1,124, 1,021, 1,011 ms; min 1,011; median 1,057; max 1,147), and linux-x64/linux-arm64 RID-specific ReadyToRun restore/publish. Docker is unavailable in the local executor, so actual image/simulator execution remains explicitly awaiting the mandatory corrective PR `industrial-integration` and dependent `industrial-recovery` gates. This is not final Recovery Program COMPLETE; every mandatory corrective PR job must pass first.
 
 ## Audit Limitations
 

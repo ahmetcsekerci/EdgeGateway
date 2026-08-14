@@ -61,6 +61,56 @@ docker compose exec -T mosquitto sh -ec '
   grep -qx edgegateway-ci-ok /tmp/edge-ci-message
 '
 
+# Publish throughout MQTT's explicit discovery window, then exercise the same
+# dynamic Connection -> discovery -> canonical import -> telemetry path as users.
+docker compose exec -T mosquitto sh -ec '
+  i=0
+  while [ "$i" -lt 20 ]; do
+    mosquitto_pub -h 127.0.0.1 -t edgegateway/ci/dynamic -m "$i"
+    i=$((i+1)); sleep 1
+  done
+' &
+publisher_pid=$!
+python3 scripts/ci/commissioning-smoke.py
+wait "$publisher_pid"
+
+# Clean-install acceptance includes durable configuration and reconnect after a
+# gateway process restart; the disposable Compose volume is intentionally kept.
+docker compose restart edge-gateway
+wait_http http://127.0.0.1:8080/health/live
+python3 - <<'PY'
+import json,time,urllib.request
+base="http://127.0.0.1:8080/api"
+expected={"ci-opc-dynamic","ci-modbus-dynamic","ci-mqtt-dynamic"}
+with urllib.request.urlopen(base+"/tags/") as r: tags=json.load(r)
+bound={t.get("adapterInstance") for t in tags}
+assert expected <= bound, (expected, bound)
+deadline=time.time()+90
+while time.time()<deadline:
+    ready=set()
+    for connection in expected:
+        with urllib.request.urlopen(base+f"/adapters/{connection}/commissioning") as r: report=json.load(r)
+        if report.get("ready"): ready.add(connection)
+    if ready==expected: break
+    time.sleep(2)
+else: raise SystemExit(f"Persisted Connections did not recover: {ready}")
+PY
+
+# Canonical XLSX upload must cross Kestrel with synchronous request IO disabled.
+token="$(curl --fail --silent -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${JWT_USERNAME}\",\"password\":\"${JWT_PASSWORD}\"}" \
+  http://127.0.0.1:8080/api/auth/login | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+preview="$(curl --fail --silent -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' \
+  --data-binary @docs/Plant_Tag_Master_Import.xlsx \
+  http://127.0.0.1:8080/api/tag-engineering/imports/xlsx/preview)"
+if grep -q 'Synchronous operations are disallowed' <<<"$preview"; then
+  echo "XLSX preview attempted synchronous request IO" >&2; exit 1
+fi
+apply_body="$(PREVIEW="$preview" python3 -c 'import json,os; p=json.loads(os.environ["PREVIEW"]); assert p.get("canApply"), p; print(json.dumps({"plan":p,"reason":"Industrial clean-install XLSX smoke"}))')"
+curl --fail --silent -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  -d "$apply_body" http://127.0.0.1:8080/api/tag-engineering/imports/apply >/dev/null
+
 # End-to-end assertion: at least one simulator value has traversed a protocol
 # adapter, ingestion pipeline and current-state monitoring API.
 for _ in $(seq 1 60); do

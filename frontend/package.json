@@ -9,6 +9,8 @@
     "lint": "oxlint",
     "test": "vitest run src",
     "test:e2e": "node e2e/run.mjs",
+    "test:e2e:performance": "node e2e/run.mjs e2e/performance.spec.ts",
+    "test:liveness": "bash e2e/liveness.sh",
     "preview": "vite preview"
   },
   "dependencies": {

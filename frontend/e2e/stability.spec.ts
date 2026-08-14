@@ -2,6 +2,7 @@ import { expect, test, type Browser, type Page, type TestInfo } from "@playwrigh
 import { canonicalRoutes, legacyRoutes } from "./routes";
 import { PRODUCT_NAVIGATION, PRODUCT_ROUTES } from "../src/navigation/productNavigation";
 import { readFile } from "node:fs/promises";
+import * as XLSX from "xlsx";
 
 const password = "Stability-Only-Password!42";
 
@@ -71,6 +72,45 @@ test("offline equipment never gates HTTP liveness", async ({ request }) => {
   expect(liveAt - runAt).toBeLessThan(3_000);
   const ready = await request.get("/health/ready");
   expect([200, 503]).toContain(ready.status());
+});
+
+test("fresh canonical XLSX upload is async-safe, bounded, reviewed, and applied", async ({ request }) => {
+  test.setTimeout(120_000);
+  const state = JSON.parse(await readFile("test-results/auth/admin.json", "utf8"));
+  const token = state.origins.flatMap((origin: { localStorage: Array<{ name: string; value: string }> }) => origin.localStorage)
+    .find((item: { name: string }) => item.name === "edgegateway_token")?.value;
+  expect(token).toBeTruthy();
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet([{
+    TagId: "xlsx.fresh", Name: "Fresh XLSX", Protocol: "ModbusTcp", Connection: "stability-adapter",
+    Address: "40002", DataType: "float", Enabled: "true",
+  }]), "Tags");
+  const body = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+  const preview = await request.post("/api/tag-engineering/imports/xlsx/preview", { headers, data: body });
+  expect(preview.status(), await preview.text()).toBe(200);
+  const plan = await preview.json();
+  expect(plan.canApply, JSON.stringify(plan)).toBe(true);
+  expect(plan.items).toHaveLength(1);
+  const apply = await request.post("/api/tag-engineering/imports/apply", {
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    data: { plan, reason: "Clean-install XLSX acceptance" },
+  });
+  expect(apply.status(), await apply.text()).toBe(200);
+  const tags = await request.get("/api/tag-engineering/tags?page=1&pageSize=50&search=xlsx.fresh", { headers: { Authorization: `Bearer ${token}` } });
+  expect((await tags.json()).items).toContainEqual(expect.objectContaining({ tagId: "xlsx.fresh" }));
+
+  const malformed = await request.post("/api/tag-engineering/imports/xlsx/preview", { headers, data: Buffer.from("not a workbook") });
+  expect(malformed.status()).toBe(400);
+  expect(await malformed.text()).not.toContain("Synchronous operations are disallowed");
+  const oversized = await request.post("/api/tag-engineering/imports/xlsx/preview", { headers, data: Buffer.alloc(10 * 1024 * 1024 + 1) });
+  expect(oversized.status()).toBe(413);
+
+  const emptyBook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(emptyBook, XLSX.utils.aoa_to_sheet([["TagId", "Name"]]), "Tags");
+  const empty = await request.post("/api/tag-engineering/imports/xlsx/preview", { headers, data: XLSX.write(emptyBook, { type: "buffer", bookType: "xlsx" }) });
+  expect(empty.status()).toBe(200);
+  expect((await empty.json()).items).toHaveLength(0);
 });
 
 test("theme bootstrap obeys CSP and survives corrupt persisted state", async ({ page }, testInfo) => {

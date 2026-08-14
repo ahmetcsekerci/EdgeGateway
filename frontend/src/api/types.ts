@@ -349,8 +349,7 @@ export interface BackupResult {
 // =====================================================
 
 export interface DiscoveryRequest {
-  adapterType: string;
-  connectionString?: string;
+  adapterInstanceId: string;
 }
 
 /** C# DiscoveryProgress. */
@@ -375,6 +374,8 @@ export interface DiscoveryResponse {
 export interface ImportResult {
   imported: number;
   subscribed: number;
+  error?: string;
+  stage?: "validation" | "persistence" | "subscription" | "telemetry";
 }
 
 // =====================================================

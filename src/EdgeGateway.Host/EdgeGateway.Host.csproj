@@ -18,7 +18,7 @@
   <!-- The gateway is deployed and qualified as a Release publish. Precompile
        framework-dependent application IL so Kestrel's first bind/response does
        not depend on cold JIT throughput on constrained edge/CI CPUs. -->
-  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(EdgePublishReadyToRun)' == 'true'">
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
 

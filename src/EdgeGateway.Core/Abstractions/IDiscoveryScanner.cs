@@ -16,8 +16,7 @@ public interface IDiscoveryScanner
     /// <param name="ct">İptal tokeni</param>
     /// <returns>Keşfedilen etiket tanımları listesi</returns>
     Task<IReadOnlyList<TagDefinition>> DiscoverAsync(
-        string adapterType,
-        string connectionString,
+        string adapterInstanceId,
         CancellationToken ct = default);
 
     /// <summary>
@@ -25,17 +24,6 @@ public interface IDiscoveryScanner
     /// </summary>
     DiscoveryProgress CurrentProgress { get; }
 
-    /// <summary>
-    /// Keşfedilen etiketleri toplu olarak veritabanına yazar.
-    /// </summary>
-    /// <param name="tags">İçe aktarılacak etiket listesi</param>
-    /// <param name="repository">Etiket deposu</param>
-    /// <param name="ct">İptal tokeni</param>
-    /// <returns>Başarıyla içe aktarılan etiket sayısı</returns>
-    Task<int> ImportDiscoveredAsync(
-        IEnumerable<TagDefinition> tags,
-        ITagRepository repository,
-        CancellationToken ct = default);
 }
 
 /// <summary>
