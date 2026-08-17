@@ -83,7 +83,9 @@ public sealed class C8AlarmConvergenceTests
     [Fact]
     public void Production_composition_does_not_register_legacy_alarm_engine_or_escalation_worker()
     {
-        var builder=WebApplication.CreateSlimBuilder(); builder.Configuration["Sync:Enabled"]="false";
+        var builder=WebApplication.CreateSlimBuilder();
+        builder.Configuration["Sync:Enabled"]="false";
+        ConfigureProductionSecurity(builder);
         builder.Services.AddSignalR(); builder.Services.AddSingleton(new RuntimeConfig()); builder.Services.AddSingleton(TimeProvider.System);
         var catalog=builder.AddEdgeGatewayModules(); using var app=builder.Build(); catalog.MapEndpoints(app);
         Assert.Null(app.Services.GetService<IAlarmEngine>());
@@ -92,4 +94,11 @@ public sealed class C8AlarmConvergenceTests
         Assert.Contains("/api/alarms/active",routes); Assert.Contains("/api/alarms/history",routes); Assert.Contains("/api/alarms/definitions",routes);
     }
 
+    private static void ConfigureProductionSecurity(WebApplicationBuilder builder)
+    {
+        builder.Configuration["Jwt:Secret"] = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        builder.Configuration["Jwt:Username"] = "field-admin";
+        builder.Configuration["Jwt:Password"] = "A-Strong-Field-Password-2026!";
+        builder.Configuration["OpcUa:AcceptUntrustedCertificates"] = "false";
+    }
 }

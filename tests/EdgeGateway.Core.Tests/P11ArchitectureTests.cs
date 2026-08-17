@@ -84,6 +84,7 @@ public sealed class P11ArchitectureTests
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Configuration["Sync:Enabled"] = "false";
+        ConfigureProductionSecurity(builder);
         builder.Services.AddSignalR();
         builder.Services.AddSingleton(new RuntimeConfig());
         builder.Services.AddSingleton(TimeProvider.System);
@@ -95,6 +96,14 @@ public sealed class P11ArchitectureTests
         Assert.Contains(routes, x => x?.StartsWith("/api/assets", StringComparison.Ordinal) == true); Assert.Contains("/hubs/edge", routes); Assert.Contains("/api/admin/backup", routes);
         var hub = ((IEndpointRouteBuilder)app).DataSources.SelectMany(x => x.Endpoints).OfType<RouteEndpoint>().Single(x => x.RoutePattern.RawText == "/hubs/edge");
         Assert.Contains(hub.Metadata.GetOrderedMetadata<IAuthorizeData>(), x => x.Policy == "RequireViewer");
+    }
+
+    private static void ConfigureProductionSecurity(WebApplicationBuilder builder)
+    {
+        builder.Configuration["Jwt:Secret"] = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        builder.Configuration["Jwt:Username"] = "field-admin";
+        builder.Configuration["Jwt:Password"] = "A-Strong-Field-Password-2026!";
+        builder.Configuration["OpcUa:AcceptUntrustedCertificates"] = "false";
     }
 
     private sealed class Stub(string id, string[]? dependencies = null) : IEdgeModule

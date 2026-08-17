@@ -99,7 +99,18 @@ public sealed class ModuleCatalog
     public void RegisterServices(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         ProductionSecurityHardening.Apply(services, configuration, environment);
+        // Restore is intentionally applied before any module can instantiate a
+        // SqliteConnectionFactory or migrator. A failed verification aborts startup.
+        PendingRestoreBootstrap.ApplyIfPending(configuration);
+        // A restored database may rewrite release-state to the release that produced
+        // the backup. Validate that state before migrations and capture an automatic
+        // pre-upgrade safety backup whenever binary/schema identity changes.
+        ReleaseStateBootstrap.PrepareBeforeMigration(configuration);
+
         foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);
+        // IHostedService.StartAsync runs after Program.cs completes migration/seed work,
+        // so the new release marker is committed only after a successful upgrade.
+        services.AddHostedService<ReleaseStateCommitService>();
         services.AddSingleton(this);
     }
 
