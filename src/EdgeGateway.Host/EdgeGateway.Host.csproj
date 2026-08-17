@@ -40,6 +40,9 @@
     <PackageReference Include="Serilog.Sinks.File" Version="6.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="EdgeGateway.Core.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\EdgeGateway.Core\EdgeGateway.Core.csproj" />

@@ -81,6 +81,8 @@ public static class ApiAccessPolicy
         var mutation = HttpMethods.IsPost(method) || HttpMethods.IsPut(method)
             || HttpMethods.IsDelete(method) || HttpMethods.IsPatch(method);
 
+        // Authentication itself must remain reachable without a bearer token.
+        // Every other /api route is authenticated by default below.
         if (resource.Equals("auth", StringComparison.OrdinalIgnoreCase)
             && HttpMethods.IsPost(method) && segments.Length == 3
             && segments[2].Equals("login", StringComparison.OrdinalIgnoreCase))
@@ -130,8 +132,11 @@ public static class ApiAccessPolicy
         if (resource.Equals("notifications", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Viewer;
         if (resource.Equals("users", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Viewer;
 
-        // Secure by default: new side-effecting API endpoints cannot accidentally be anonymous.
-        return mutation ? RbacRoleLevel.Supervisor : null;
+        // Secure by default:
+        //   * new read-only API endpoints require an authenticated Viewer
+        //   * new side-effecting endpoints require Supervisor
+        // This prevents a forgotten RBAC classification from exposing process data.
+        return mutation ? RbacRoleLevel.Supervisor : RbacRoleLevel.Viewer;
     }
 }
 

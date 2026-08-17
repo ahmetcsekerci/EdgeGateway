@@ -1,3 +1,4 @@
+using EdgeGateway.Host.Deployment;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -97,6 +98,7 @@ public sealed class ModuleCatalog
 
     public void RegisterServices(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
+        ProductionSecurityHardening.Apply(services, configuration, environment);
         foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);
         services.AddSingleton(this);
     }

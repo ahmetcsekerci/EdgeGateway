@@ -19,7 +19,7 @@ namespace EdgeGateway.Core.Tests;
 ///   • Eksik token          → 401 (sonraki middleware ÇAĞRILMAZ)
 ///   • Yetersiz rol          → 403 (sonraki middleware ÇAĞRILMAZ)
 ///   • Yeterli rol           → geçiş (sonraki middleware çağrılır)
-///   • Yalnızca açıkça public GET isteği → geçiş (kiosk düzeni görüntüleme)
+///   • /api/auth/login dışındaki API okumaları en az Viewer gerektirir
 ///
 /// Kapsanan granüler kurallar:
 ///   POST /api/tags/{id}/write   → Operator
@@ -28,6 +28,7 @@ namespace EdgeGateway.Core.Tests;
 ///   Alarm ACK                   → Operator
 ///   Alarm rule / SMTP           → Supervisor
 ///   /api/admin[...]             → Admin
+///   Sınıflandırılmamış okuma    → Viewer (secure default)
 ///   Sınıflandırılmamış mutasyon → Supervisor (secure default)
 /// </summary>
 public sealed class RbacAuthorizationTests
@@ -217,7 +218,7 @@ public sealed class RbacAuthorizationTests
     [Fact]
     public async Task GetTags_ViewerRole_PassesThrough()
     {
-        // Etiket GÖRÜNTÜLEME (GET) kısıtlanmaz.
+        // Etiket görüntüleme en az Viewer gerektirir.
         var (status, nextCalled) = await RunAsync("GET", "/api/tags", RbacRoles.Viewer);
         Assert.Equal(200, status);
         Assert.True(nextCalled);
@@ -317,15 +318,24 @@ public sealed class RbacAuthorizationTests
         Assert.True(nextCalled);
     }
 
-    // ---- Salt-okuma (GET) kısıtlanmaz -----------------------------------
+    // ---- Salt-okuma (GET): varsayılan Viewer+ ---------------------------
 
     [Fact]
-    public async Task GetLayouts_NoToken_PassesThrough()
+    public async Task GetLayouts_NoToken_Returns401()
     {
         var (status, nextCalled) = await RunAsync("GET", "/api/layouts", role: null);
 
+        Assert.Equal(401, status);
+        Assert.False(nextCalled, "SCADA düzenleri anonim istemciye açıklanmamalı.");
+    }
+
+    [Fact]
+    public async Task GetLayouts_ViewerRole_PassesThrough()
+    {
+        var (status, nextCalled) = await RunAsync("GET", "/api/layouts", RbacRoles.Viewer);
+
         Assert.Equal(200, status);
-        Assert.True(nextCalled, "Düzen görüntüleme (GET) anonim/Viewer için açık kalmalı.");
+        Assert.True(nextCalled);
     }
 
     [Fact]
@@ -385,6 +395,20 @@ public sealed class RbacAuthorizationTests
             "POST", "/api/admin/backup", RbacRoles.Supervisor);
         Assert.Equal(403, status);
         Assert.False(nextCalled);
+    }
+
+    [Fact]
+    public async Task UnclassifiedApiRead_DefaultsToViewer()
+    {
+        var (anonymousStatus, anonymousNext) = await RunAsync(
+            "GET", "/api/future-feature/state", role: null);
+        Assert.Equal(401, anonymousStatus);
+        Assert.False(anonymousNext);
+
+        var (viewerStatus, viewerNext) = await RunAsync(
+            "GET", "/api/future-feature/state", RbacRoles.Viewer);
+        Assert.Equal(200, viewerStatus);
+        Assert.True(viewerNext);
     }
 
     [Fact]

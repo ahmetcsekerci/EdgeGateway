@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real-protocol clean-install commissioning assertions for mandatory CI."""
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -8,10 +9,37 @@ import urllib.request
 BASE = "http://127.0.0.1:8080/api"
 
 
+def login():
+    username = os.environ.get("JWT_USERNAME")
+    password = os.environ.get("JWT_PASSWORD")
+    if not username or not password:
+        raise RuntimeError("EDGE_CI_TOKEN or JWT_USERNAME/JWT_PASSWORD must be set")
+
+    data = json.dumps({"username": username, "password": password}).encode()
+    request = urllib.request.Request(BASE + "/auth/login", data=data, method="POST")
+    request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            payload = json.load(response)
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(
+            f"POST /auth/login: HTTP {error.code}: {error.read().decode()}"
+        ) from error
+
+    token = payload.get("token")
+    if not token:
+        raise RuntimeError("Authentication succeeded without returning a token")
+    return token
+
+
+TOKEN = os.environ.get("EDGE_CI_TOKEN") or login()
+
+
 def call(method, path, body=None):
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(BASE + path, data=data, method=method)
     request.add_header("Content-Type", "application/json")
+    request.add_header("Authorization", f"Bearer {TOKEN}")
     try:
         with urllib.request.urlopen(request, timeout=45) as response:
             return json.load(response)

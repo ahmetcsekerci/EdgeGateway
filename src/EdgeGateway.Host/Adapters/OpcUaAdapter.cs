@@ -27,8 +27,8 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
     private double _reconnectBackoffMultiplier = 2.0;
     private bool _useSecurity = false;
 
-    // Varsayılan true: opc-plc gibi kendinden imzalı sertifika kullanan
-    // simülatör/geliştirme sunucularıyla çalışabilmek için. ÜRETİMDE false yapın.
+    // Development/simulator kolaylığı. UseSecurity=true olduğunda bu bayrak
+    // bilinçli olarak yok sayılır; güvenilmeyen sunucu sertifikaları reddedilir.
     private bool _acceptUntrustedCertificates = true;
     private string? _username;
     private string? _password;
@@ -271,6 +271,18 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
             // oluşturulur; SDK deposu açılışta eksik dizinde patlamasın.
             EnsurePkiDirectories();
 
+            var autoAcceptUntrusted = OpcUaSecurityPolicy.ShouldAutoAcceptUntrusted(
+                _useSecurity,
+                _acceptUntrustedCertificates);
+
+            if (_useSecurity && _acceptUntrustedCertificates)
+            {
+                _logger.LogWarning(
+                    "OpcUa '{Name}': UseSecurity=true olduğu için AcceptUntrustedCertificates=true yok sayıldı. " +
+                    "Sunucu sertifikası trusted store içinde bulunmalıdır.",
+                    InstanceName);
+            }
+
             var appConfig = new ApplicationConfiguration
             {
                 ApplicationName = $"EdgeGateway-OpcUa-{InstanceName}",
@@ -303,7 +315,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
                         StoreType = CertificateStoreType.Directory,
                         StorePath = Path.Combine(OpcUaPki.Root, "rejected")
                     },
-                    AutoAcceptUntrustedCertificates = _acceptUntrustedCertificates,
+                    AutoAcceptUntrustedCertificates = autoAcceptUntrusted,
                     RejectSHA1SignedCertificates = false,
                     AddAppCertToTrustedStore = true
                 },
@@ -314,27 +326,21 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
 
             await appConfig.Validate(ApplicationType.Client).ConfigureAwait(false);
 
-            // Sunucu sertifikası doğrulaması.
-            // AutoAcceptUntrustedCertificates=true, sahte bir OPC UA sunucusunun
-            // (MITM) kabul edilmesine izin verir. Üretimde sunucu sertifikasını
-            // güvenilir depoya ekleyip AcceptUntrustedCertificates=false yapın.
-            appConfig.SecurityConfiguration.AutoAcceptUntrustedCertificates = _acceptUntrustedCertificates;
+            // Güvenli bağlantıda trust-store zorunludur. Development modunda ve
+            // yalnızca UseSecurity=false iken explicit AcceptUntrustedCertificates
+            // seçimi self-signed simülatörler için kullanılabilir.
+            appConfig.SecurityConfiguration.AutoAcceptUntrustedCertificates = autoAcceptUntrusted;
 
             appConfig.CertificateValidator.CertificateValidation += (validator, e) =>
             {
-                // Yalnızca güven hatalarını otomatik-kabul kapsamında değerlendir.
                 var subject = e.Certificate?.Subject ?? "(bilinmiyor)";
                 var thumbprint = e.Certificate?.Thumbprint ?? "(bilinmiyor)";
 
-                if (_acceptUntrustedCertificates)
+                if (autoAcceptUntrusted)
                 {
-                    // GÜVENLİK UYARISI: Güvenilmeyen sertifika otomatik kabul ediliyor.
-                    // Bu, sahte bir OPC UA sunucusunun (MITM) kabul edilmesine izin verir.
-                    // Üretimde AcceptUntrustedCertificates=false yapın ve sunucu
-                    // sertifikasını /data/certificates/opcua/trusted altına ekleyin.
                     _logger.LogWarning(
-                        "OpcUa '{Name}': GÜVENİLMEYEN sunucu sertifikası OTOMATİK KABUL edildi " +
-                        "(MITM riski) — {Endpoint} | subject: {Subject} | thumbprint: {Thumbprint} | hata: {Error}",
+                        "OpcUa '{Name}': GÜVENİLMEYEN sunucu sertifikası development/insecure modda " +
+                        "OTOMATİK KABUL edildi — {Endpoint} | subject: {Subject} | thumbprint: {Thumbprint} | hata: {Error}",
                         InstanceName, _endpointUrl, subject, thumbprint, e.Error?.StatusCode);
                     e.Accept = true;
                     return;
@@ -352,42 +358,60 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
 
             var application = new ApplicationInstance(appConfig);
 
-            // İstemci sertifikasını otomatik oluştur (2048-bit RSA, Basic256Sha256 için gerekli)
+            // İstemci sertifikasını otomatik oluştur (2048-bit RSA, güvenli endpoint için zorunlu).
             bool hasAppCertificate;
             try
             {
                 hasAppCertificate = await application.CheckApplicationInstanceCertificatesAsync(false, 2048, ct)
                     .ConfigureAwait(false);
-
-                if (!hasAppCertificate)
-                {
-                    _logger.LogWarning(
-                        "OpcUa '{Name}': İstemci sertifikası oluşturulamadı. Bağlantı denenecek.",
-                        InstanceName);
-                }
-                else
-                {
-                    _logger.LogInformation(
-                        "OpcUa '{Name}': İstemci sertifikası hazır (2048-bit).",
-                        InstanceName);
-                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception certEx)
             {
+                if (_useSecurity)
+                {
+                    throw new InvalidOperationException(
+                        $"OPC UA '{InstanceName}': Secure mode istemci sertifikası hazırlanamadığı için bağlantı reddedildi.",
+                        certEx);
+                }
+
                 _logger.LogWarning(certEx,
-                    "OpcUa '{Name}': Sertifika işlemi başarısız, güvenliksiz devam ediliyor.",
+                    "OpcUa '{Name}': İstemci sertifikası hazırlanamadı; UseSecurity=false olduğu için " +
+                    "yalnızca insecure endpoint ile bağlantı denenebilir.",
                     InstanceName);
                 hasAppCertificate = false;
             }
 
+            if (_useSecurity && !hasAppCertificate)
+            {
+                throw new InvalidOperationException(
+                    $"OPC UA '{InstanceName}': Secure mode geçerli bir 2048-bit istemci sertifikası gerektirir.");
+            }
+
+            if (hasAppCertificate)
+            {
+                _logger.LogInformation(
+                    "OpcUa '{Name}': İstemci sertifikası hazır (2048-bit).",
+                    InstanceName);
+            }
+            else
+            {
+                _logger.LogWarning(
+                    "OpcUa '{Name}': İstemci sertifikası yok; yalnızca SecurityPolicy=None bağlantısı güvenle kullanılabilir.",
+                    InstanceName);
+            }
+
             _application = application;
 
-            // Robust endpoint seçimi: None → Basic256Sha256 → Basic128Rsa15
             var configuredEndpoint = SelectBestEndpoint(appConfig);
             if (configuredEndpoint is null)
             {
+                var securityRequirement = _useSecurity ? "secure" : "compatible";
                 throw new InvalidOperationException(
-                    $"OPC UA '{InstanceName}': Uygun uç nokta bulunamadı ({_endpointUrl})");
+                    $"OPC UA '{InstanceName}': {securityRequirement} uç nokta bulunamadı ({_endpointUrl})");
             }
 
             UserIdentity userIdentity = _username is not null
@@ -871,8 +895,8 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
     // -------- Yardımcılar --------
 
     /// <summary>
-    /// Sağlam uç nokta seçimi: None → Basic256Sha256 → Basic128Rsa15 → ilk bulunan.
-    /// Sunucudan keşfedilen tüm uç noktalar arasından en uygun security policy ile eşleşeni seçer.
+    /// Sunucudan keşfedilen uç noktalar arasından konfigürasyona uygun olanı seçer.
+    /// UseSecurity=true olduğunda SecurityPolicy=None hiçbir koşulda fallback değildir.
     /// </summary>
     private ConfiguredEndpoint? SelectBestEndpoint(ApplicationConfiguration appConfig)
     {
@@ -881,8 +905,11 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
 
         if (endpointDescription is null)
         {
-            _logger.LogError("OpcUa '{Name}': Sunucudan uç nokta keşfi başarısız ({Endpoint}).",
-                InstanceName, _endpointUrl);
+            _logger.LogError(
+                "OpcUa '{Name}': Sunucudan {Mode} uç nokta seçilemedi ({Endpoint}).",
+                InstanceName,
+                _useSecurity ? "güvenli" : "uyumlu",
+                _endpointUrl);
             return null;
         }
 
@@ -898,27 +925,11 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
     }
 
     /// <summary>
-    /// Sunucudaki uç noktaları keşfeder ve tercih sırasına göre en uygun olanı seçer:
-    /// None → Basic256Sha256 → Basic128Rsa15 → ilk bulunan.
+    /// Sunucudaki uç noktaları keşfeder. Güvenli mod fail-closed çalışır: yalnızca
+    /// Sign/SignAndEncrypt + SecurityPolicy!=None uç noktaları seçilebilir.
     /// </summary>
     private EndpointDescription? DiscoverBestEndpointDescription()
     {
-        // UseSecurity=true ise şifreli politikalar önce denenir; aksi halde
-        // en hızlı/en uyumlu seçenek olan None tercih edilir.
-        var preferredSecurityPolicies = _useSecurity
-            ? new[]
-            {
-                SecurityPolicies.Basic256Sha256,
-                SecurityPolicies.Basic128Rsa15,
-                SecurityPolicies.None,
-            }
-            : new[]
-            {
-                SecurityPolicies.None,
-                SecurityPolicies.Basic256Sha256,
-                SecurityPolicies.Basic128Rsa15,
-            };
-
         EndpointDescriptionCollection? discoveredEndpoints;
         using (var discoveryClient = DiscoveryClient.Create(new Uri(_endpointUrl)))
         {
@@ -935,31 +946,16 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
             string.Join(", ", discoveredEndpoints.Select(e =>
                 $"{e.SecurityPolicyUri?.Split('#').LastOrDefault() ?? "None"}/{e.SecurityMode}")));
 
-        // Sırasıyla tercih edilen security policy'leri dene
-        foreach (var policy in preferredSecurityPolicies)
+        var selected = OpcUaSecurityPolicy.SelectBest(discoveredEndpoints, _useSecurity);
+        if (selected is null && _useSecurity)
         {
-            // Önce SignAndEncrypt dene (sunucu destekliyorsa)
-            var bestMatch = discoveredEndpoints
-                .Where(e => e.SecurityPolicyUri == policy)
-                .OrderByDescending(e => e.SecurityMode)
-                .FirstOrDefault();
-
-            if (bestMatch is not null)
-                return bestMatch;
-
-            // None policy için sadece None security mode geçerli
-            if (policy == SecurityPolicies.None)
-            {
-                var noneMatch = discoveredEndpoints
-                    .FirstOrDefault(e => e.SecurityPolicyUri == SecurityPolicies.None
-                        && e.SecurityMode == MessageSecurityMode.None);
-                if (noneMatch is not null)
-                    return noneMatch;
-            }
+            _logger.LogError(
+                "OpcUa '{Name}': UseSecurity=true fakat sunucu güvenli OPC UA endpoint sunmuyor. " +
+                "SecurityPolicy=None'a downgrade yapılmadı.",
+                InstanceName);
         }
 
-        // Hiçbiri eşleşmezse bulunan ilk uç noktayı döndür
-        return discoveredEndpoints[0];
+        return selected;
     }
 
     private static double ConvertOpcValue(Variant value)

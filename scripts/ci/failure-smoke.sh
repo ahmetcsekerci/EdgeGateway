@@ -37,7 +37,8 @@ wait_tcp() {
 }
 
 snapshot_hash() {
-  curl --fail --silent http://127.0.0.1:8080/api/monitoring/snapshots \
+  curl --fail --silent -H "Authorization: Bearer ${EDGE_CI_TOKEN}" \
+    http://127.0.0.1:8080/api/monitoring/snapshots \
     | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
 }
 
@@ -58,6 +59,11 @@ wait_for_telemetry_change() {
 wait_tcp 127.0.0.1 50000
 wait_tcp 127.0.0.1 5020
 wait_http http://127.0.0.1:8080/health/ready || wait_http http://127.0.0.1:8080/ready
+
+# Authenticate once; the JWT remains valid across the gateway process restart below.
+export EDGE_CI_TOKEN="$(curl --fail --silent -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${JWT_USERNAME}\",\"password\":\"${JWT_PASSWORD}\"}" \
+  http://127.0.0.1:8080/api/auth/login | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 
 # Establish a changing telemetry baseline.
 baseline="$(snapshot_hash)"

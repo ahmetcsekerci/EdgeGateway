@@ -9,13 +9,14 @@ public sealed class P2SecurityTests
 {
     [Theory]
     [InlineData("POST", "/api/auth/login", null)]
-    [InlineData("GET", "/api/monitoring/snapshots", null)]
+    [InlineData("GET", "/api/monitoring/snapshots", RbacRoleLevel.Viewer)]
     [InlineData("POST", "/api/tags/42/select", RbacRoleLevel.Operator)]
     [InlineData("POST", "/api/tags/42/write", RbacRoleLevel.Operator)]
     [InlineData("GET", "/api/tags/write-logs", RbacRoleLevel.Supervisor)]
     [InlineData("PUT", "/api/config", RbacRoleLevel.Supervisor)]
     [InlineData("POST", "/api/layouts", RbacRoleLevel.Admin)]
     [InlineData("POST", "/api/new-future-mutation", RbacRoleLevel.Supervisor)]
+    [InlineData("GET", "/api/new-future-read", RbacRoleLevel.Viewer)]
     public void NativeApiPolicy_IsSecureByDefault(string method, string path, RbacRoleLevel? expected)
     {
         Assert.Equal(expected, ApiAccessPolicy.MinimumRoleFor(method, new PathString(path)));

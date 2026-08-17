@@ -50,6 +50,12 @@ wait_tcp 127.0.0.1 50000
 wait_tcp 127.0.0.1 5020
 wait_http http://127.0.0.1:8080/health/ready || wait_http http://127.0.0.1:8080/ready
 
+# Authenticate once and carry the same stateless JWT across gateway restarts.
+# This intentionally makes every protected API assertion exercise production-like auth.
+export EDGE_CI_TOKEN="$(curl --fail --silent -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${JWT_USERNAME}\",\"password\":\"${JWT_PASSWORD}\"}" \
+  http://127.0.0.1:8080/api/auth/login | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+
 # Verify the broker can perform an actual publish/subscribe round trip.
 docker compose exec -T mosquitto sh -ec '
   rm -f /tmp/edge-ci-message
@@ -79,27 +85,49 @@ wait "$publisher_pid"
 docker compose restart edge-gateway
 wait_http http://127.0.0.1:8080/health/live
 python3 - <<'PY'
-import json,time,urllib.request
+import json, os, time, urllib.request
 base="http://127.0.0.1:8080/api"
+token=os.environ["EDGE_CI_TOKEN"]
 expected={"ci-opc-dynamic","ci-modbus-dynamic","ci-mqtt-dynamic"}
-with urllib.request.urlopen(base+"/tags/") as r: tags=json.load(r)
+
+def request(method, path, body=None):
+    data=None if body is None else json.dumps(body).encode()
+    req=urllib.request.Request(
+        base+path,
+        data=data,
+        method=method,
+        headers={
+            "Authorization":f"Bearer {token}",
+            "Content-Type":"application/json",
+        })
+    with urllib.request.urlopen(req) as response:
+        raw=response.read()
+        return json.loads(raw) if raw else None
+
+tags=request("GET", "/tags/")
 bound={t.get("adapterInstance") for t in tags}
 assert expected <= bound, (expected, bound)
 deadline=time.time()+90
 while time.time()<deadline:
     ready=set()
     for connection in expected:
-        with urllib.request.urlopen(base+f"/adapters/{connection}/commissioning") as r: report=json.load(r)
+        report=request("GET", f"/adapters/{connection}/commissioning")
         if report.get("ready"): ready.add(connection)
     if ready==expected: break
     time.sleep(2)
 else: raise SystemExit(f"Persisted Connections did not recover: {ready}")
+
+# The protocol commissioning scenario deliberately imports a few discovered tags.
+# Remove only those CI-owned tags before the independent reviewed-XLSX scenario so
+# canonical-path collision protection is not mistaken for an XLSX transport failure.
+ci_tag_ids=[t.get("id") for t in tags
+            if t.get("adapterInstance") in expected and t.get("id") is not None]
+if ci_tag_ids:
+    request("POST", "/tags/bulk-delete", {"ids":ci_tag_ids})
 PY
 
 # Canonical XLSX upload must cross Kestrel with synchronous request IO disabled.
-token="$(curl --fail --silent -H 'Content-Type: application/json' \
-  -d "{\"username\":\"${JWT_USERNAME}\",\"password\":\"${JWT_PASSWORD}\"}" \
-  http://127.0.0.1:8080/api/auth/login | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+token="${EDGE_CI_TOKEN}"
 preview="$(curl --fail --silent -H "Authorization: Bearer $token" \
   -H 'Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' \
   --data-binary @docs/Plant_Tag_Master_Import.xlsx \
@@ -114,7 +142,8 @@ curl --fail --silent -H "Authorization: Bearer $token" -H 'Content-Type: applica
 # End-to-end assertion: at least one simulator value has traversed a protocol
 # adapter, ingestion pipeline and current-state monitoring API.
 for _ in $(seq 1 60); do
-  snapshots="$(curl --fail --silent http://127.0.0.1:8080/api/monitoring/snapshots || true)"
+  snapshots="$(curl --fail --silent -H "Authorization: Bearer $token" \
+    http://127.0.0.1:8080/api/monitoring/snapshots || true)"
   if SNAPSHOTS="$snapshots" python3 - <<'PY'
 import json, os, sys
 raw = os.environ.get("SNAPSHOTS", "")

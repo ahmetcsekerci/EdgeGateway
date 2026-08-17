@@ -7,6 +7,7 @@ import {
   getBackups,
   createBackup,
   restoreBackup,
+  getRuntimeConfig,
   updateRetentionSettings,
 } from "@/api/client";
 import type { BackupInfo, BackupResult, RetentionConfig } from "@/api/types";
@@ -51,10 +52,12 @@ export default function SettingsPage() {
   const [restoringFile, setRestoringFile] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
-  // Retention config state
-  const [retentionDays, setRetentionDays] = useState(90);
-  const [diskPath, setDiskPath] = useState("/data");
+  // Retention config state. Do not seed editable controls with guessed defaults:
+  // saving a hard-coded value can silently overwrite the effective runtime policy.
+  const [retentionDays, setRetentionDays] = useState<number | null>(null);
+  const [diskPath, setDiskPath] = useState("");
   const [retentionError, setRetentionError] = useState<string | null>(null);
+  const [loadingRetention, setLoadingRetention] = useState(true);
   const [savingRetention, setSavingRetention] = useState(false);
 
   const showFeedback = (msg: string) => {
@@ -78,9 +81,32 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const fetchRetention = useCallback(async () => {
+    setLoadingRetention(true);
+    setRetentionError(null);
+    try {
+      const config = await getRuntimeConfig();
+      setRetentionDays(config.purgeMaxAgeDays);
+      setDiskPath(config.purgeDiskPath);
+    } catch (err: unknown) {
+      // Keep the form uninitialized when the effective config cannot be read.
+      // This intentionally prevents an operator from saving guessed values.
+      setRetentionDays(null);
+      setDiskPath("");
+      setRetentionError(
+        err instanceof Error
+          ? err.message
+          : "Could not load the effective retention policy",
+      );
+    } finally {
+      setLoadingRetention(false);
+    }
+  }, []);
+
   useEffect(() => {
     fetchBackups();
-  }, [fetchBackups]);
+    fetchRetention();
+  }, [fetchBackups, fetchRetention]);
 
   // Create a new backup
   const handleCreateBackup = async () => {
@@ -124,11 +150,29 @@ export default function SettingsPage() {
 
   // Save retention settings
   const handleSaveRetention = async () => {
+    if (
+      retentionDays === null ||
+      !Number.isFinite(retentionDays) ||
+      retentionDays < 1 ||
+      retentionDays > 3650 ||
+      !diskPath.trim()
+    ) {
+      setRetentionError(
+        "Load a valid effective policy before saving (1–3650 days and a storage path are required).",
+      );
+      return;
+    }
+
     setSavingRetention(true);
     setRetentionError(null);
     try {
-      const config: RetentionConfig = { retentionDays, diskPath };
-      await updateRetentionSettings(config);
+      const config: RetentionConfig = {
+        retentionDays,
+        diskPath: diskPath.trim(),
+      };
+      const saved = await updateRetentionSettings(config);
+      setRetentionDays(saved.retentionDays);
+      setDiskPath(saved.diskPath);
       showFeedback("Retention settings saved.");
     } catch (err: unknown) {
       setRetentionError(
@@ -138,6 +182,15 @@ export default function SettingsPage() {
       setSavingRetention(false);
     }
   };
+
+  const canSaveRetention =
+    !loadingRetention &&
+    !savingRetention &&
+    retentionDays !== null &&
+    Number.isFinite(retentionDays) &&
+    retentionDays >= 1 &&
+    retentionDays <= 3650 &&
+    diskPath.trim().length > 0;
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -301,11 +354,25 @@ export default function SettingsPage() {
       {/* Retention Policy */}
       <div className="rounded-lg border border-gray-800 bg-gray-950/60 backdrop-blur">
         {/* Card Header */}
-        <div className="flex items-center gap-3 px-5 py-4 border-b border-gray-800">
-          <Clock className="h-5 w-5 text-industrial-500" />
-          <h2 className="text-base font-semibold text-gray-100">
-            Data Retention Policy
-          </h2>
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-gray-800">
+          <div className="flex items-center gap-3">
+            <Clock className="h-5 w-5 text-industrial-500" />
+            <h2 className="text-base font-semibold text-gray-100">
+              Data Retention Policy
+            </h2>
+          </div>
+          <button
+            onClick={fetchRetention}
+            disabled={loadingRetention || savingRetention}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs text-gray-400 hover:text-gray-200 hover:bg-gray-800/60 disabled:opacity-50 transition-colors"
+            title="Reload effective retention policy"
+          >
+            <RefreshCw
+              size={13}
+              className={loadingRetention ? "animate-spin" : ""}
+            />
+            Reload
+          </button>
         </div>
 
         {/* Card Body */}
@@ -323,6 +390,13 @@ export default function SettingsPage() {
             </div>
           )}
 
+          {loadingRetention && (
+            <div className="flex items-center gap-2 text-sm text-gray-500">
+              <Loader2 size={14} className="animate-spin" />
+              Loading effective retention policy…
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-gray-300">
@@ -332,9 +406,13 @@ export default function SettingsPage() {
                 type="number"
                 min={1}
                 max={3650}
-                value={retentionDays}
-                onChange={(e) => setRetentionDays(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-md bg-gray-900 border border-gray-700 text-gray-200 font-mono text-sm focus:border-industrial-500 focus:ring-1 focus:ring-industrial-500 outline-none"
+                value={retentionDays ?? ""}
+                disabled={loadingRetention}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setRetentionDays(value === "" ? null : Number(value));
+                }}
+                className="w-full px-3 py-2 rounded-md bg-gray-900 border border-gray-700 text-gray-200 font-mono text-sm focus:border-industrial-500 focus:ring-1 focus:ring-industrial-500 outline-none disabled:opacity-50"
               />
               <p className="text-xs text-gray-500">
                 Data older than this will be purged automatically.
@@ -348,8 +426,9 @@ export default function SettingsPage() {
               <input
                 type="text"
                 value={diskPath}
+                disabled={loadingRetention}
                 onChange={(e) => setDiskPath(e.target.value)}
-                className="w-full px-3 py-2 rounded-md bg-gray-900 border border-gray-700 text-gray-200 font-mono text-sm focus:border-industrial-500 focus:ring-1 focus:ring-industrial-500 outline-none"
+                className="w-full px-3 py-2 rounded-md bg-gray-900 border border-gray-700 text-gray-200 font-mono text-sm focus:border-industrial-500 focus:ring-1 focus:ring-industrial-500 outline-none disabled:opacity-50"
               />
               <p className="text-xs text-gray-500">
                 Monitored disk path for capacity emergency purge.
@@ -359,7 +438,7 @@ export default function SettingsPage() {
 
           <button
             onClick={handleSaveRetention}
-            disabled={savingRetention}
+            disabled={!canSaveRetention}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium bg-industrial-600 hover:bg-industrial-500 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {savingRetention ? (
