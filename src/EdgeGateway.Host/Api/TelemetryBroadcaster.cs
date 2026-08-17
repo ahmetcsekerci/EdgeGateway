@@ -76,6 +76,7 @@ public sealed class TelemetryBroadcaster : BackgroundService
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await Task.Delay(1000, stoppingToken);
         _logger.LogInformation(
             "TelemetryBroadcaster başlatıldı (yayın aralığı {Interval}ms).", FlushIntervalMs);
 

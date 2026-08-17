@@ -573,6 +573,7 @@ public sealed class AiAnomalyBootstrap : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await Task.Delay(1000, stoppingToken);
         try
         {
             await _detector.WarmAllAsync(lookbackPoints: 100, ct: stoppingToken);

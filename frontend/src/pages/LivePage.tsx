@@ -382,12 +382,15 @@ export default function LivePage() {
   };
 
   const exportExcel = async () => {
+    // Action-lazy by design: no ordinary route (including reports/trends)
+    // downloads the large workbook implementation. The user's explicit Excel
+    // action owns the import even when the current selection has no rows.
+    const XLSX = await import("xlsx");
     const rows = exportRows();
     if (rows.length === 0) {
       setNotice("Nothing to export yet.");
       return;
     }
-    const XLSX = await import("xlsx");
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Trend");

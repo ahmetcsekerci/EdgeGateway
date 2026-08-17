@@ -26,6 +26,9 @@ export default defineConfig({
     },
   },
   build: {
+    // STAB-4 consumes the production dependency graph as a CI artifact. Keeping
+    // Vite's hashed output names preserves normal immutable-cache semantics.
+    manifest: true,
     outDir: "../src/EdgeGateway.Host/wwwroot",
     emptyOutDir: true,
     // Kaynak haritaları üretim imajına dahil edilmez: ~3.2 MB'lık .map dosyası

@@ -16,6 +16,7 @@ RUN npm run build
 
 # ---------- Aşama 2: .NET derlemesi (SDK) ----------
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+ARG TARGETARCH
 WORKDIR /src
 
 # Çözüm dosyası src/ altındaki projeleri referans alır; bu nedenle proje dosyaları
@@ -25,7 +26,8 @@ COPY src/EdgeGateway.Core/EdgeGateway.Core.csproj src/EdgeGateway.Core/
 COPY src/EdgeGateway.Infrastructure.Sqlite/EdgeGateway.Infrastructure.Sqlite.csproj src/EdgeGateway.Infrastructure.Sqlite/
 COPY src/EdgeGateway.Infrastructure.Retention/EdgeGateway.Infrastructure.Retention.csproj src/EdgeGateway.Infrastructure.Retention/
 COPY src/EdgeGateway.Host/EdgeGateway.Host.csproj src/EdgeGateway.Host/
-RUN dotnet restore src/EdgeGateway.Host/EdgeGateway.Host.csproj
+RUN case "$TARGETARCH" in amd64) RID=linux-x64 ;; arm64) RID=linux-arm64 ;; *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; esac \
+    && dotnet restore src/EdgeGateway.Host/EdgeGateway.Host.csproj -r "$RID" -p:PublishReadyToRun=true
 
 # Tüm kaynakları çözümün beklediği /src/src/ konumuna kopyala.
 COPY src/ src/
@@ -33,9 +35,11 @@ COPY src/ src/
 # QuestPDF'nin yerel oluşturma motoru Native AOT'u henüz desteklemediği için
 # framework-dependent ASP.NET yayını kullanılır. Bu, PDF rapor motorunu amd64 ve
 # arm64 Linux görüntülerinde aynı Dockerfile ile çalıştırır.
-RUN dotnet publish src/EdgeGateway.Host/EdgeGateway.Host.csproj -c Release \
+RUN case "$TARGETARCH" in amd64) RID=linux-x64 ;; arm64) RID=linux-arm64 ;; *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; esac \
+    && dotnet publish src/EdgeGateway.Host/EdgeGateway.Host.csproj -c Release -r "$RID" \
     --no-restore \
     -p:PublishAot=false \
+    -p:EdgePublishReadyToRun=true \
     -p:UseAppHost=false \
     -o /app/publish
 

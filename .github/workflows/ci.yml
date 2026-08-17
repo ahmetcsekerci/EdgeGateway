@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches:
-      - '**'
+      - master
   pull_request:
     branches:
       - master
@@ -73,6 +73,39 @@ jobs:
       - name: Build
         run: npm run build
 
+  browser-stability:
+    name: Application stability and STAB-4 performance/resilience
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+      - name: Cache Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+      - name: Install Chromium and OS dependencies
+        run: npx --prefix frontend playwright install --with-deps chromium
+      - name: Run integrated browser qualification
+        run: npm --prefix frontend run test:e2e
+      - name: Publish browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: application-stability-browser-artifacts
+          path: frontend/test-results/**
+          if-no-files-found: ignore
+
   integration:
     name: Industrial protocol integration smoke
     runs-on: ubuntu-latest
@@ -80,6 +113,7 @@ jobs:
     needs:
       - backend
       - frontend
+      - browser-stability
     steps:
       - name: Checkout
         uses: actions/checkout@v4

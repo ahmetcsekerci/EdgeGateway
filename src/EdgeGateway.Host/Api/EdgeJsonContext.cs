@@ -40,6 +40,7 @@ namespace EdgeGateway.Host.Api;
 [JsonSerializable(typeof(TagPage))]
 [JsonSerializable(typeof(ImportTagsRequest))]
 [JsonSerializable(typeof(ImportResultResponse))]
+[JsonSerializable(typeof(DiscoveryImportError))]
 [JsonSerializable(typeof(BulkDeleteTagsRequest))]
 [JsonSerializable(typeof(BulkDeleteResponse))]
 [JsonSerializable(typeof(BulkUpdateTagsRequest))]

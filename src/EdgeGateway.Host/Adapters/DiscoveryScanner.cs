@@ -20,23 +20,26 @@ namespace EdgeGateway.Host.Adapters;
 public sealed class DiscoveryScanner : IDiscoveryScanner
 {
     private readonly ProtocolAdapterRegistry _registry;
+    private readonly IAdapterInstanceRepository _instances;
+    private readonly bool _allowDevelopmentTrust;
     private readonly ILogger<DiscoveryScanner> _logger;
     /// <summary>MQTT keşfinde canlı konuların dinleneceği süre (saniye).</summary>
     private const int MqttListenSeconds = 5;
 
     private DiscoveryProgress _progress = new();
 
-    public DiscoveryScanner(ProtocolAdapterRegistry registry, ILogger<DiscoveryScanner> logger)
+    public DiscoveryScanner(ProtocolAdapterRegistry registry, IAdapterInstanceRepository instances, IHostEnvironment environment, ILogger<DiscoveryScanner> logger)
     {
         _registry = registry;
+        _instances = instances;
+        _allowDevelopmentTrust = environment.IsDevelopment() || environment.IsEnvironment("Testing");
         _logger = logger;
     }
 
     public DiscoveryProgress CurrentProgress => _progress;
 
     public async Task<IReadOnlyList<TagDefinition>> DiscoverAsync(
-        string adapterType,
-        string connectionString,
+        string adapterInstanceId,
         CancellationToken ct = default)
     {
         _progress = new DiscoveryProgress
@@ -50,28 +53,30 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
         try
         {
             // "OPC-UA", "opcua", "OpcUa", "opc.ua" → hepsi "opcua" kanonik anahtarına iner.
-            var normalized = AdapterTypeKey.Normalize(adapterType);
+            var instance = await _instances.GetByIdAsync(adapterInstanceId, ct)
+                ?? throw new KeyNotFoundException($"Connection '{adapterInstanceId}' does not exist.");
+            var normalized = AdapterTypeKey.Normalize(instance.Protocol);
+            var connectionString = ConnectionString(instance, normalized);
 
             _logger.LogInformation(
                 "Etiket keşfi başlıyor: adapterType={AdapterType} (kanonik={Normalized}), connectionString={ConnectionString}",
-                adapterType, normalized, string.IsNullOrWhiteSpace(connectionString) ? "(varsayılan)" : connectionString);
+                instance.Id, normalized, "(configured connection)");
 
-            // NOT: Keşif, kayıtlı bir adaptör örneği GEREKTİRMEZ. Kullanıcı henüz
-            // adaptör yapılandırmamış olsa bile ağı tarayabilmelidir. Kayıt defteri
-            // yalnızca yapılandırılmış etiketleri geri dönüş olarak sunmak için kullanılır.
+            // The persisted Connection is authoritative for endpoint, protocol,
+            // unit/filter settings, and every generated tag binding.
             switch (normalized)
             {
                 case AdapterTypeKey.Modbus:
-                    discovered.AddRange(await ScanModbusAsync(connectionString, ct));
+                    discovered.AddRange(await ScanModbusAsync(connectionString, instance.Id, (byte)instance.SlaveId, ct));
                     break;
 
                 case AdapterTypeKey.Mqtt:
-                    discovered.AddRange(await ScanMqttTopicsAsync(connectionString, ct));
+                    discovered.AddRange(await ScanMqttTopicsAsync(connectionString, instance.Id, ct));
                     break;
 
                 case AdapterTypeKey.OpcUa:
                     {
-                        var opcTags = await ScanOpcUaNodesAsync(connectionString, ct);
+                        var opcTags = await ScanOpcUaNodesAsync(connectionString, instance.Id, ct);
                         discovered.AddRange(opcTags);
                     }
                     break;
@@ -80,7 +85,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                     {
                         // Bilinmeyen protokol: kayıtlı bir adaptör varsa onun
                         // yapılandırılmış etiketlerini döndür, yoksa açıklayıcı hata ver.
-                        var registered = _registry.GetByType(adapterType);
+                        var registered = _registry.Get(instance.Id);
                         var configTags = registered?.Configuration.Tags;
                         if (configTags is { Count: > 0 })
                         {
@@ -95,7 +100,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                                 .ToList();
                             _progress.Errors++;
                             _progress.ErrorMessage =
-                                $"Desteklenmeyen protokol '{adapterType}'. Desteklenenler: opcua, modbus, mqtt." +
+                                $"Desteklenmeyen protokol '{instance.Protocol}'. Desteklenenler: opcua, modbus, mqtt." +
                                 (known.Count > 0 ? $" Kayıtlı adaptörler: {string.Join(", ", known)}." : string.Empty);
                         }
                     }
@@ -135,6 +140,8 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     /// </summary>
     private async Task<List<TagDefinition>> ScanModbusAsync(
         string connectionString,
+        string adapterInstanceId,
+        byte unitIdentifier,
         CancellationToken ct)
     {
         var (host, port, startRegister, endRegister) = ParseModbusConnection(connectionString);
@@ -152,8 +159,6 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
             // aşırı yüklemesi yalnızca sayısal IP kabul eder.
             var endpoint = ModbusEndpoint.Resolve(host, port);
             await Task.Run(() => client.Connect(endpoint), ct).ConfigureAwait(false);
-
-            const byte unitIdentifier = 1;
 
             for (var reg = startRegister; reg <= endRegister; reg++)
             {
@@ -193,7 +198,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                         Enabled = true,
                         DataType = alias?.DataType ?? "uint16",
                         Protocol = AdapterTypeKey.Modbus,
-                        AdapterInstance = AdapterTypeKey.Instances.Modbus,
+                        AdapterInstance = adapterInstanceId,
                         RawMin = alias?.RawMin,
                         RawMax = alias?.RawMax,
                         ScaledMin = alias?.ScaledMin,
@@ -350,6 +355,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     /// </summary>
     private async Task<List<TagDefinition>> ScanMqttTopicsAsync(
         string connectionString,
+        string adapterInstanceId,
         CancellationToken ct)
     {
         var (host, port, topicFilter) = ParseMqttConnection(connectionString);
@@ -436,7 +442,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                 Enabled = true,
                 DataType = kv.Value is not null ? "double" : "string",
                 Protocol = AdapterTypeKey.Mqtt,
-                AdapterInstance = AdapterTypeKey.Instances.Mqtt
+                AdapterInstance = adapterInstanceId
             })
             .ToList();
     }
@@ -490,6 +496,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     /// </summary>
     private async Task<List<TagDefinition>> ScanOpcUaNodesAsync(
         string connectionString,
+        string adapterInstanceId,
         CancellationToken ct)
     {
         var result = new List<TagDefinition>();
@@ -501,14 +508,14 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
 
         try
         {
-            var appConfig = CreateDiscoveryAppConfig();
+            var appConfig = CreateDiscoveryAppConfig(_allowDevelopmentTrust);
             await appConfig.Validate(ApplicationType.Client).ConfigureAwait(false);
 
             appConfig.CertificateValidator.CertificateValidation += (validator, e) =>
             {
                 _logger.LogDebug("OPC UA kesif: Otomatik sertifika kabulu — {Subject}",
                     e.Certificate?.Subject);
-                e.Accept = true;
+                e.Accept = _allowDevelopmentTrust;
             };
 
             app = new ApplicationInstance(appConfig);
@@ -555,7 +562,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                 "OPC UA kesif: Baglanti basarili, node taramasi basliyor.");
 
             var objectsNodeId = ObjectIds.ObjectsFolder;
-            await foreach (var tag in BrowseVariableNodesAsync(session, objectsNodeId, ct))
+            await foreach (var tag in BrowseVariableNodesAsync(session, objectsNodeId, adapterInstanceId, ct))
             {
                 _progress.TotalScanned++;
                 _progress.TagsDiscovered++;
@@ -572,19 +579,8 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
             _progress.Errors++;
             _progress.ErrorMessage = ex.Message;
 
-            // Fallback: kayitli adaptor etiketlerini dondur
-            var registered = _registry.GetByType(AdapterTypeKey.OpcUa);
-            if (registered?.Configuration?.Tags is { Count: > 0 } tags)
-            {
-                foreach (var tag in tags)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    _progress.TotalScanned++;
-                    _progress.TagsDiscovered++;
-                    _progress.CurrentAddress = tag.TagId;
-                    result.Add(tag);
-                }
-            }
+            // A failed OPC UA negotiation is not discovery. Never substitute
+            // tags from another configured instance.
         }
         finally
         {
@@ -626,7 +622,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     /// <summary>
     /// Discovery tarayicisi icin hafif bir OPC UA ApplicationConfiguration olusturur.
     /// </summary>
-    private static ApplicationConfiguration CreateDiscoveryAppConfig()
+    private static ApplicationConfiguration CreateDiscoveryAppConfig(bool allowDevelopmentTrust)
     {
         var pkiRoot = Path.Combine(GatewayPaths.CertificatesDirectory, "discovery");
         foreach (var store in new[] { "own", "trusted", "issuers", "rejected" })
@@ -662,7 +658,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                     StoreType = CertificateStoreType.Directory,
                     StorePath = Path.Combine(pkiRoot, "rejected")
                 },
-                AutoAcceptUntrustedCertificates = true
+                AutoAcceptUntrustedCertificates = allowDevelopmentTrust
             },
             TransportConfigurations = new TransportConfigurationCollection(),
             TransportQuotas = new TransportQuotas { OperationTimeout = 30000 },
@@ -677,6 +673,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     private async IAsyncEnumerable<TagDefinition> BrowseVariableNodesAsync(
         Session session,
         NodeId startNodeId,
+        string adapterInstanceId,
         [EnumeratorCancellation] CancellationToken ct,
         int maxNodes = 500)
     {
@@ -750,10 +747,11 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                         Address = nodeIdStr,
                         Unit = "",
                         Enabled = true,
+                        DataType = "float",
                         // Bu iki alan, içe aktarım sonrası etiketin OPC UA adaptörüne
                         // bağlanmasını sağlar (AdapterTagSynchronizer eşleştirmesi).
                         Protocol = AdapterTypeKey.OpcUa,
-                        AdapterInstance = AdapterTypeKey.Instances.OpcUa
+                        AdapterInstance = adapterInstanceId
                     };
                 }
                 else if (reference.NodeClass == NodeClass.Object)
@@ -922,61 +920,13 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
         return discoveredEndpoints[0];
     }
 
-    // --- Toplu iceri aktarim ---
-
-    public async Task<int> ImportDiscoveredAsync(
-        IEnumerable<TagDefinition> tags,
-        ITagRepository repository,
-        CancellationToken ct = default)
+    private static string ConnectionString(AdapterInstanceRecord instance, string protocol) => protocol switch
     {
-        var toImport = tags as IReadOnlyList<TagDefinition> ?? tags.ToList();
-        if (toImport.Count == 0)
-        {
-            return 0;
-        }
-
-        // Eksik protokol meta verisini tamamla: UI'dan gelen etiketlerde bu alanlar
-        // boş olabilir; boş kalırsa etiket hiçbir adaptöre bağlanmaz.
-        foreach (var tag in toImport)
-        {
-            if (string.IsNullOrWhiteSpace(tag.Address) && !string.IsNullOrWhiteSpace(tag.TagId))
-            {
-                tag.Address = tag.TagId;
-            }
-
-            if (string.IsNullOrWhiteSpace(tag.Protocol) && LooksLikeOpcUaNodeId(tag.Address))
-            {
-                tag.Protocol = AdapterTypeKey.OpcUa;
-            }
-
-            if (string.IsNullOrWhiteSpace(tag.AdapterInstance))
-            {
-                tag.AdapterInstance = AdapterTypeKey.Normalize(tag.Protocol) switch
-                {
-                    AdapterTypeKey.OpcUa => AdapterTypeKey.Instances.OpcUa,
-                    AdapterTypeKey.Modbus => AdapterTypeKey.Instances.Modbus,
-                    AdapterTypeKey.Mqtt => AdapterTypeKey.Instances.Mqtt,
-                    _ => tag.AdapterInstance
-                };
-            }
-        }
-
-        try
-        {
-            // Tek transaction içinde upsert: aynı etiketin yeniden içe aktarılması
-            // hata vermez, mevcut kaydı günceller.
-            var imported = await repository.BulkUpsertAsync(toImport, ct);
-            _logger.LogInformation("{Count} etiket içe aktarıldı (upsert).", imported);
-            return imported;
-        }
-        catch (Exception ex)
-        {
-            _progress.Errors++;
-            _progress.ErrorMessage = ex.Message;
-            _logger.LogError(ex, "Etiket içe aktarımı başarısız ({Count} etiket).", toImport.Count);
-            return 0;
-        }
-    }
+        AdapterTypeKey.OpcUa => $"opc.tcp://{instance.Host}:{instance.Port}",
+        AdapterTypeKey.Modbus => $"{instance.Host}:{instance.Port}/40001-40100",
+        AdapterTypeKey.Mqtt => $"{instance.Host}:{instance.Port}/{(string.IsNullOrWhiteSpace(instance.TopicFilter) ? "#" : instance.TopicFilter)}",
+        _ => $"{instance.Host}:{instance.Port}"
+    };
 
     /// <summary>"ns=3;s=FastUInt1" / "i=2258" biçimli bir OPC UA NodeId mi?</summary>
     private static bool LooksLikeOpcUaNodeId(string? address)

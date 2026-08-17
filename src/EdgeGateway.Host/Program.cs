@@ -19,6 +19,7 @@ using EdgeGateway.Host.Config;
 using EdgeGateway.Host.HighAvailability;
 using EdgeGateway.Host.Reporting;
 using EdgeGateway.Host.Workers;
+using EdgeGateway.Host.Testing;
 using EdgeGateway.Infrastructure.Retention;
 using EdgeGateway.Infrastructure.Sqlite;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -57,6 +58,14 @@ try
     Log.Information("EdgeGateway başlatılıyor...");
 
     var builder = WebApplication.CreateSlimBuilder(args);
+
+    var stabilityTestingEnabled = builder.Configuration.GetValue<bool>("StabilityTesting:Enabled");
+    var stabilityTestingSecret = builder.Configuration["StabilityTesting:Secret"];
+    if (stabilityTestingEnabled && !builder.Environment.IsEnvironment("Testing"))
+        throw new InvalidOperationException("StabilityTesting may only be enabled in the Testing environment.");
+    if (stabilityTestingEnabled && string.IsNullOrWhiteSpace(stabilityTestingSecret))
+        throw new InvalidOperationException("StabilityTesting:Secret is required when the test fixture is enabled.");
+    if (stabilityTestingEnabled) builder.Services.AddSingleton<StabilityTestData>();
 
     // Serilog'u ASP.NET Core günlük altyapısına bağla
     builder.Host.UseSerilog();
@@ -226,6 +235,11 @@ try
 
     builder.Services.AddAuthorization();
     builder.Services.AddSingleton(TimeProvider.System);
+    // Hosted workers are independent runtime concerns. Starting them concurrently
+    // prevents one worker's synchronous pre-await setup from serially delaying
+    // Kestrel and the management liveness endpoint.
+    builder.Services.Configure<HostOptions>(options => options.ServicesStartConcurrently = true);
+    builder.Services.AddHostedService<EdgeGateway.Host.ManagementPlaneActivationService>();
 
     // --- RBAC: Role-based authorization policies (admin | supervisor | operator | viewer) ---
     builder.Services.AddRbacAuthorization();
@@ -364,6 +378,16 @@ try
     app.UseCors();
     app.UseDefaultFiles();
     app.UseStaticFiles();
+    app.Use(async (context, next) =>
+    {
+        if (context.Request.Path.Equals("/health/live", StringComparison.OrdinalIgnoreCase))
+            context.Response.OnCompleted(static () =>
+            {
+                EdgeGateway.Host.ManagementPlaneStartup.MarkAvailable();
+                return Task.CompletedTask;
+            });
+        await next();
+    });
 
     // --- Kimlik doğrulama & yetkilendirme ---
     app.UseAuthentication();
@@ -377,6 +401,19 @@ try
     // Product endpoints (including health, metrics, and the authenticated live hub)
     // are mapped by their owning modules in the same deterministic order.
     moduleCatalog.MapEndpoints(app);
+
+    if (stabilityTestingEnabled)
+    {
+        app.MapPost("/__testing/reset", async (HttpContext context, StabilityTestData data, CancellationToken ct) =>
+        {
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(context.Request.Headers["X-Stability-Secret"].ToString()),
+                    Encoding.UTF8.GetBytes(stabilityTestingSecret!)))
+                return Results.NotFound();
+            await data.ResetAsync(ct);
+            return Results.Ok(new { fixture = "STAB-1", reset = true });
+        });
+    }
 
     // --- React SPA geri dönüş (history API) ---
     // ÖNEMLİ: Yalnızca UI rotaları index.html'e düşmelidir. Koşulsuz bir
@@ -468,6 +505,12 @@ try
     }
 
     Log.Information("EdgeGateway başarıyla başlatıldı.");
+    if (stabilityTestingEnabled)
+    {
+        var markerPath = builder.Configuration["StabilityTesting:LivenessMarkerPath"];
+        if (!string.IsNullOrWhiteSpace(markerPath))
+            await File.WriteAllTextAsync(markerPath, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
+    }
     app.Run();
 }
 catch (Exception ex)

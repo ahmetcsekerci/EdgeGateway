@@ -1,3 +1,4 @@
+import { handleUnauthorizedResponse } from "./httpClient";
 // =====================================================
 // EdgeGateway — Work Order / Maintenance API (/api/workorders)
 // Requires a valid Bearer token (Operator+; DELETE needs Supervisor+).
@@ -104,6 +105,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
   const res = await fetch(`${BASE}${path}`, { headers, ...init });
+  handleUnauthorizedResponse(res);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     let message = `API ${res.status}`;

@@ -126,8 +126,8 @@ export async function getGatewayStatus(): Promise<GatewayStatus> {
   return request<GatewayStatus>("/monitoring/status");
 }
 
-export async function getTagSnapshots(): Promise<TagSnapshot[]> {
-  return request<TagSnapshot[]>("/monitoring/snapshots");
+export async function getTagSnapshots(signal?: AbortSignal): Promise<TagSnapshot[]> {
+  return request<TagSnapshot[]>("/monitoring/snapshots", { signal });
 }
 
 export async function getTagSeries(
@@ -405,11 +405,12 @@ export async function getDiscoveryProgress(): Promise<DiscoveryProgress> {
 }
 
 export async function importDiscoveredTags(
+  adapterInstanceId: string,
   tags: TagDefinition[],
 ): Promise<ImportResult> {
   return request<ImportResult>("/tags/discover/import", {
     method: "POST",
-    body: JSON.stringify({ tags }),
+    body: JSON.stringify({ adapterInstanceId, tags }),
   });
 }
 
@@ -527,6 +528,11 @@ export async function getDiagnostics(): Promise<DiagnosticsSnapshot> {
 export async function download(path: string, fileName: string): Promise<void> {
   const token = getToken();
   const response = await fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (response.status === 401) {
+    clearToken();
+    if (logoutCallback) logoutCallback();
+    throw new Error("Session expired. Please login again.");
+  }
   if (!response.ok) throw new Error(`Download failed (${response.status})`);
   const url = URL.createObjectURL(await response.blob());
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = fileName; anchor.click();

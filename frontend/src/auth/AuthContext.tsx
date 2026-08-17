@@ -89,7 +89,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setReady(true);
 
     // 401 / oturum sonlanınca kullanıcıyı temizle → guard /login'e yönlendirir.
-    setLogoutCallback(() => setUser(null));
+    const unauthorized = () => setUser(null);
+    setLogoutCallback(unauthorized);
+    window.addEventListener("edgegateway:unauthorized", unauthorized);
+    return () => window.removeEventListener("edgegateway:unauthorized", unauthorized);
   }, []);
 
   const login = useCallback(async (username: string, password: string) => {

@@ -4,8 +4,8 @@ import AlarmBanner from "@/components/AlarmBanner";
 import ThemeToggle from "@/components/ThemeToggle";
 import NotificationCenter from "@/components/NotificationCenter";
 import { useAuth, roleBadge } from "@/auth/AuthContext";
-import { useTelemetryBridge, useTelemetryConnected } from "@/telemetry/useTelemetry";
-import { PAGE_TITLES, visibleNavigation, type NavigationIcon } from "@/navigation/productNavigation";
+import { useTelemetryConnected } from "@/telemetry/useTelemetry";
+import { routeMetadata, visibleNavigation, type NavigationIcon } from "@/navigation/productNavigation";
 import {
   Activity, BarChart3, Bell, Brain, Cable, ChevronLeft, ChevronRight,
   FileBarChart, Gauge, HeartPulse, LayoutDashboard, LogOut, MonitorPlay,
@@ -26,10 +26,9 @@ export default function AppLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  useTelemetryBridge();
   const connected = useTelemetryConnected();
   const groups = useMemo(() => visibleNavigation(user?.role ?? "viewer"), [user?.role]);
-  const page = PAGE_TITLES[location.pathname] ?? inferPage(location.pathname);
+  const page = routeMetadata(location.pathname) ?? { group: "EdgeGateway", title: "Workspace" };
 
   const handleLogout = () => { logout(); navigate("/login", { replace: true }); };
 
@@ -86,11 +85,4 @@ export default function AppLayout() {
       </div>
     </div>
   );
-}
-
-function inferPage(pathname: string): { group: string; title: string } {
-  if (pathname.includes("visualization")) return { group: "Engineering", title: "Visualization" };
-  if (pathname.includes("tags/")) return { group: "Engineering", title: "Tag Details" };
-  if (pathname.includes("org-chart")) return { group: "System", title: "User Organization" };
-  return { group: "EdgeGateway", title: "Workspace" };
 }

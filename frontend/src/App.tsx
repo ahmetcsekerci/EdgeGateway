@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Routes, Route, Navigate, useLocation, Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
 import AppLayout from "./layouts/AppLayout";
@@ -7,7 +7,9 @@ import PageFallback from "./components/PageFallback";
 import LoginPage from "./pages/LoginPage";
 import { useAuth, type RbacRole } from "./auth/AuthContext";
 import { LAYOUT_TYPES } from "./api/scada";
-import { LEGACY_ROUTE_ALIASES } from "./navigation/productNavigation";
+import { browserTitle, LEGACY_ROUTE_ALIASES } from "./navigation/productNavigation";
+import AppErrorBoundary from "./components/AppErrorBoundary";
+import { useTelemetryBridge } from "./telemetry/useTelemetry";
 
 /** Kimlik doğrulaması yoksa /login'e yönlendiren rota koruması. */
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -85,7 +87,7 @@ const AssetModelPage = lazy(() => import("./pages/AssetModelPage"));
  * görünür kalırken yalnızca içerik alanı yükleme iskeletiyle değişir.
  */
 function view(element: ReactNode): ReactNode {
-  return <Suspense fallback={<PageFallback />}>{element}</Suspense>;
+  return <AppErrorBoundary scope="page"><Suspense fallback={<PageFallback />}>{element}</Suspense></AppErrorBoundary>;
 }
 
 /** Rol korumalı, lazy sayfayı sarar (yetkisizse chunk indirilmez). */
@@ -94,6 +96,11 @@ function roleView(min: RbacRole, element: ReactNode): ReactNode {
 }
 
 export default function App() {
+  const { user } = useAuth();
+  const location = useLocation();
+  useEffect(() => { document.title = browserTitle(location.pathname); }, [location.pathname]);
+  // One connection owner survives transitions between the product and executive shells.
+  useTelemetryBridge(Boolean(user));
   return (
     <Routes>
       {/* Public authentication route */}

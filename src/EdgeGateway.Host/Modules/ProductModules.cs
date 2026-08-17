@@ -80,7 +80,7 @@ internal sealed class PlatformModule() : EdgeModuleBase(EdgeGatewayModules.Platf
         s.AddSingleton<ISyncStatusRepository, SqliteSyncStatusRepository>(); s.AddSingleton<SqliteMigrator>();
         s.AddSingleton<IDiskMonitor, DiskMonitor>();
         s.AddSingleton<PurgeBackgroundService>(); s.AddSingleton<IRetentionEngine>(p => p.GetRequiredService<PurgeBackgroundService>());
-        s.AddHostedService(p => p.GetRequiredService<PurgeBackgroundService>());
+        s.AddPostManagementWorker<PurgeBackgroundService>();
     }
 }
 
@@ -102,7 +102,7 @@ internal sealed class HighAvailabilityModule() : EdgeModuleBase(EdgeGatewayModul
     public override void RegisterServices(IServiceCollection s, IConfiguration c, IHostEnvironment e)
     {
         s.Configure<HaOptions>(o => { o.Enabled = Bool(c,"Ha:Enabled",o.Enabled); o.InstanceId=Val(c,"Ha:InstanceId",o.InstanceId); o.CoordinationPath=Val(c,"Ha:CoordinationPath",o.CoordinationPath); o.ReplicationPath=Val(c,"Ha:ReplicationPath",o.ReplicationPath); o.HeartbeatIntervalSeconds=Int(c,"Ha:HeartbeatIntervalSeconds",o.HeartbeatIntervalSeconds); o.LeaseDurationSeconds=Int(c,"Ha:LeaseDurationSeconds",o.LeaseDurationSeconds); o.ReplicationIntervalSeconds=Int(c,"Ha:ReplicationIntervalSeconds",o.ReplicationIntervalSeconds); o.ReplicateDatabase=Bool(c,"Ha:ReplicateDatabase",o.ReplicateDatabase); o.ReplicateConfiguration=Bool(c,"Ha:ReplicateConfiguration",o.ReplicateConfiguration); o.ApplyReplicaWhilePassive=Bool(c,"Ha:ApplyReplicaWhilePassive",o.ApplyReplicaWhilePassive); o.RequireReplicaForTakeover=Bool(c,"Ha:RequireReplicaForTakeover",o.RequireReplicaForTakeover); });
-        s.AddSingleton<GatewayLeadershipService>(); s.AddSingleton<IGatewayLeadership>(p=>p.GetRequiredService<GatewayLeadershipService>()); s.AddSingleton<IHaReplicationBarrier>(p=>p.GetRequiredService<GatewayLeadershipService>()); s.AddSingleton<IReportExecutionGate,GatewayReportExecutionGate>(); s.AddHostedService(p=>p.GetRequiredService<GatewayLeadershipService>());
+        s.AddSingleton<GatewayLeadershipService>(); s.AddSingleton<IGatewayLeadership>(p=>p.GetRequiredService<GatewayLeadershipService>()); s.AddSingleton<IHaReplicationBarrier>(p=>p.GetRequiredService<GatewayLeadershipService>()); s.AddSingleton<IReportExecutionGate,GatewayReportExecutionGate>(); s.AddPostManagementWorker<GatewayLeadershipService>();
     }
     public override void MapEndpoints(WebApplication app) => app.MapHaEndpoints();
     private static string Val(IConfiguration c,string k,string d)=>string.IsNullOrWhiteSpace(c[k])?d:c[k]!;
@@ -118,8 +118,8 @@ internal sealed class ConnectivityModule() : EdgeModuleBase(EdgeGatewayModules.C
         var accept = !bool.TryParse(c["OpcUa:AcceptUntrustedCertificates"],out var parsed) ? !e.IsProduction() : parsed;
         s.AddSingleton<ProtocolAdapterRegistry>(); s.AddSingleton<AdapterTagSynchronizer>(); s.AddSingleton<AdapterProvisioningService>();
         s.AddSingleton<IAdapterInstanceRepository,SqliteAdapterInstanceRepository>(); s.AddSingleton(p=>new AdapterInstanceFactory(p.GetRequiredService<ILoggerFactory>(),accept));
-        s.AddSingleton<AdapterManager>(); s.AddSingleton<AdapterDiscoveryService>(); s.AddSingleton<IDiscoveryScanner,DiscoveryScanner>(); s.AddHostedService<AdapterHostedService>();
-        s.AddSingleton<IDataRouteRepository,SqliteDataRouteRepository>();s.AddSingleton<DataRouteService>();s.AddHostedService<DataRouteWorker>();
+        s.AddSingleton<AdapterManager>(); s.AddSingleton<AdapterDiscoveryService>(); s.AddSingleton<IDiscoveryScanner,DiscoveryScanner>(); s.AddPostManagementWorker<AdapterHostedService>();
+        s.AddSingleton<IDataRouteRepository,SqliteDataRouteRepository>();s.AddSingleton<DataRouteService>();s.AddPostManagementWorker<DataRouteWorker>();
     }
     public override void MapEndpoints(WebApplication app) { app.MapAdapterApi(); app.MapConnectivityApi(); }
 }
@@ -131,8 +131,8 @@ internal sealed class TagModule() : EdgeModuleBase(EdgeGatewayModules.Tags, "Tag
     {
         s.AddSingleton<ITagRepository,SqliteTagRepository>(); s.AddSingleton<IMonitoringService,SqliteMonitoringService>();
         s.AddSingleton<ITagFilter>(new DeadbandFilter(c.GetValue<double?>("Filters:Deadband") ?? RuntimeConfigStore.Load().Deadband));
-        s.AddSingleton<CalculatedTagEvaluator>(); s.AddHostedService<CalculatedTagBootstrap>(); s.AddSingleton<TagWriteService>(); s.AddSingleton<SboTokenStore>();
-        s.AddSingleton<IngestionWorker>(); s.AddHostedService(p=>p.GetRequiredService<IngestionWorker>()); s.AddSingleton<ExcelService>(); s.AddSingleton<CsvService>(); s.AddSingleton<TagEngineeringService>();
+        s.AddSingleton<CalculatedTagEvaluator>(); s.AddPostManagementWorker<CalculatedTagBootstrap>(); s.AddSingleton<TagWriteService>(); s.AddSingleton<SboTokenStore>();
+        s.AddSingleton<IngestionWorker>(); s.AddPostManagementWorker<IngestionWorker>(); s.AddSingleton<ExcelService>(); s.AddSingleton<CsvService>(); s.AddSingleton<TagEngineeringService>();
     }
     public override void MapEndpoints(WebApplication app) { app.MapEdgeGatewayApi(); app.MapTagEngineering(); }
 }
@@ -143,21 +143,21 @@ internal sealed class HistorianModule() : EdgeModuleBase(EdgeGatewayModules.Hist
     public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e)
     {
         s.AddSingleton<HistoryQueryService>(); s.AddOptions<SyncOptions>().Bind(c.GetSection(SyncOptions.SectionName)).Validate(o=>!o.Enabled||(Uri.TryCreate(o.Target,UriKind.Absolute,out var u)&&u.Scheme is "http" or "https"),"Sync:Enabled=true requires an absolute HTTP(S) Sync:Target.").Validate(o=>o.MaxAttempts is >=1 and <=10,"Sync:MaxAttempts must be between 1 and 10.").Validate(o=>o.IntervalSeconds>0,"Sync:IntervalSeconds must be positive.").ValidateOnStart(); s.AddSingleton<SyncHealthService>();
-        if(c.GetValue<bool>("Sync:Enabled")){s.AddHttpClient("StoreAndForward");s.AddSingleton<ISyncTarget>(p=>{var o=p.GetRequiredService<Microsoft.Extensions.Options.IOptions<SyncOptions>>().Value;return new HttpStoreAndForwardTarget(p.GetRequiredService<IHttpClientFactory>().CreateClient("StoreAndForward"),new Uri(o.Target!,UriKind.Absolute),o.BearerToken,o.MaxAttempts);});s.AddSingleton<DataSyncWorker>();s.AddHostedService(p=>p.GetRequiredService<DataSyncWorker>());} else Log.Information("Historian store-and-forward is disabled; no delivery worker is running.");
+        if(c.GetValue<bool>("Sync:Enabled")){s.AddHttpClient("StoreAndForward");s.AddSingleton<ISyncTarget>(p=>{var o=p.GetRequiredService<Microsoft.Extensions.Options.IOptions<SyncOptions>>().Value;return new HttpStoreAndForwardTarget(p.GetRequiredService<IHttpClientFactory>().CreateClient("StoreAndForward"),new Uri(o.Target!,UriKind.Absolute),o.BearerToken,o.MaxAttempts);});s.AddSingleton<DataSyncWorker>();s.AddPostManagementWorker<DataSyncWorker>();} else Log.Information("Historian store-and-forward is disabled; no delivery worker is running.");
     }
 }
 
 internal sealed class AlarmModule() : EdgeModuleBase(EdgeGatewayModules.Alarms, "Alarm evaluation and notification", ModulePlane.Data, [EdgeGatewayModules.Historian], ["Alarm", "Notifications"])
 {
     public override IReadOnlyList<Type> HostedServices => [typeof(AlarmEvaluatorBootstrap)];
-    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaAlarmRepository,SqliteScadaAlarmRepository>();s.AddSingleton<ISmtpSettingsRepository,SqliteSmtpSettingsRepository>();s.AddSingleton<SmtpNotificationService>();s.AddSingleton<AlarmEvaluatorService>();s.AddHostedService<AlarmEvaluatorBootstrap>();s.AddSingleton<INotificationRepository,SqliteNotificationRepository>();}
+    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaAlarmRepository,SqliteScadaAlarmRepository>();s.AddSingleton<ISmtpSettingsRepository,SqliteSmtpSettingsRepository>();s.AddSingleton<SmtpNotificationService>();s.AddSingleton<AlarmEvaluatorService>();s.AddPostManagementWorker<AlarmEvaluatorBootstrap>();s.AddSingleton<INotificationRepository,SqliteNotificationRepository>();}
     public override void MapEndpoints(WebApplication app)=>app.MapNotificationApi();
 }
 
 internal sealed class VisualizationModule() : EdgeModuleBase(EdgeGatewayModules.Visualization, "SCADA visualization and live telemetry", ModulePlane.Presentation, [EdgeGatewayModules.Historian,EdgeGatewayModules.Alarms,EdgeGatewayModules.Tags], ["Scada"])
 {
     public override IReadOnlyList<Type> HostedServices => [typeof(TelemetryBroadcaster)];
-    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaLayoutRepository,SqliteScadaLayoutRepository>();s.AddSingleton<IScadaEngineeringRepository,SqliteScadaEngineeringRepository>();s.AddSingleton<ScadaRuntimeService>();s.AddSingleton<KioskConfigRepository>();s.AddSingleton<TelemetryBroadcaster>();s.AddHostedService(p=>p.GetRequiredService<TelemetryBroadcaster>());}
+    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<IScadaLayoutRepository,SqliteScadaLayoutRepository>();s.AddSingleton<IScadaEngineeringRepository,SqliteScadaEngineeringRepository>();s.AddSingleton<ScadaRuntimeService>();s.AddSingleton<KioskConfigRepository>();s.AddSingleton<TelemetryBroadcaster>();s.AddPostManagementWorker<TelemetryBroadcaster>();}
     public override void MapEndpoints(WebApplication app){app.MapScadaApi();app.MapScadaEngineeringApi();app.MapHub<EdgeHub>("/hubs/edge").RequireAuthorization(RbacPolicies.RequireViewer);}
 }
 
@@ -183,7 +183,7 @@ internal sealed class AnalyticsModule() : EdgeModuleBase(EdgeGatewayModules.Anal
 internal sealed class AiModule() : EdgeModuleBase(EdgeGatewayModules.AiAdvisory, "Configured AI advisory services", ModulePlane.Intelligence, [EdgeGatewayModules.Analytics,EdgeGatewayModules.Alarms], ["Ai"])
 {
     public override IReadOnlyList<Type> HostedServices => [typeof(AiAnomalyBootstrap)];
-    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){var o=new DeepSeekOptions{ApiKey=c["DeepSeek:ApiKey"]??Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY")??string.Empty,BaseUrl=c["DeepSeek:BaseUrl"]??"https://api.deepseek.com",Model=c["DeepSeek:Model"]??"deepseek-chat",TimeoutSeconds=int.TryParse(c["DeepSeek:TimeoutSeconds"],out var t)?t:60};s.AddSingleton(o);s.AddHttpClient<DeepSeekClient>();s.AddSingleton<AiLayoutGeneratorService>();s.AddSingleton<AiAnomalyDetector>();s.AddSingleton<AiNaturalLanguageQueryService>();s.AddSingleton<AiAlarmRationalizationService>();s.AddHostedService<AiAnomalyBootstrap>();}
+    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){var o=new DeepSeekOptions{ApiKey=c["DeepSeek:ApiKey"]??Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY")??string.Empty,BaseUrl=c["DeepSeek:BaseUrl"]??"https://api.deepseek.com",Model=c["DeepSeek:Model"]??"deepseek-chat",TimeoutSeconds=int.TryParse(c["DeepSeek:TimeoutSeconds"],out var t)?t:60};s.AddSingleton(o);s.AddHttpClient<DeepSeekClient>();s.AddSingleton<AiLayoutGeneratorService>();s.AddSingleton<AiAnomalyDetector>();s.AddSingleton<AiNaturalLanguageQueryService>();s.AddSingleton<AiAlarmRationalizationService>();s.AddPostManagementWorker<AiAnomalyBootstrap>();}
     public override void MapEndpoints(WebApplication app)=>app.MapAiApi();
 }
 

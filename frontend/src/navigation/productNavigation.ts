@@ -13,6 +13,15 @@ export interface ProductNavigationItem {
   end?: boolean;
 }
 
+export type RouteVisibility = "menu" | "contextual";
+export interface ProductRouteMetadata {
+  path: string;
+  group: string;
+  title: string;
+  minRole: RbacRole;
+  visibility: RouteVisibility;
+}
+
 export interface ProductNavigationGroup {
   label: "Operations" | "Engineering" | "Maintenance" | "Analytics" | "System";
   items: ProductNavigationItem[];
@@ -69,6 +78,31 @@ export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
 export const PAGE_TITLES: Record<string, { group: string; title: string }> = Object.fromEntries(
   PRODUCT_NAVIGATION.flatMap((group) => group.items.map((item) => [item.to, { group: group.label, title: item.label }])),
 );
+
+export const CONTEXTUAL_ROUTES: readonly ProductRouteMetadata[] = [
+  { path: "/app/tags/:id", group: "Engineering", title: "Tag Details", minRole: "viewer", visibility: "contextual" },
+  { path: "/app/engineering/visualization/process-screens", group: "Engineering", title: "Process Screen Designer", minRole: "admin", visibility: "contextual" },
+  { path: "/app/engineering/visualization/dashboards", group: "Engineering", title: "Dashboard Designer", minRole: "admin", visibility: "contextual" },
+  { path: "/app/system/users/org-chart", group: "System", title: "User Organization", minRole: "admin", visibility: "contextual" },
+] as const;
+
+export const PRODUCT_ROUTES: readonly ProductRouteMetadata[] = [
+  ...PRODUCT_NAVIGATION.flatMap((group) => group.items.map((item) => ({
+    path: item.to, group: group.label, title: item.label, minRole: item.minRole, visibility: "menu" as const,
+  }))),
+  ...CONTEXTUAL_ROUTES,
+];
+
+export function routeMetadata(pathname: string): ProductRouteMetadata | undefined {
+  return PRODUCT_ROUTES.find((route) => route.path === pathname ||
+    (route.path.endsWith(":id") && pathname.startsWith(route.path.slice(0, -3))));
+}
+
+export function browserTitle(pathname: string): string {
+  if (pathname === "/login") return "Sign in | EdgeGateway";
+  const route = routeMetadata(pathname);
+  return `${route?.title ?? "Workspace"} | EdgeGateway`;
+}
 
 export const LEGACY_ROUTE_ALIASES: ReadonlyArray<readonly [string, string]> = [
   ["overview", "/app"],

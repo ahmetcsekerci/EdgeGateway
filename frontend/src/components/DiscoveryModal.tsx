@@ -9,75 +9,19 @@ import {
   importDiscoveredTags,
 } from "@/api/client";
 import type { TagDefinition, DiscoveryProgress } from "@/api/types";
+import { listAdapters, type AdapterInstanceStatus } from "@/api/adapters";
 import {
   Loader2,
   Search,
   X,
   CheckCircle,
   AlertTriangle,
-  Server,
   ChevronRight,
   ChevronLeft,
-  Radio,
-  Wifi,
-  Cpu,
 } from "lucide-react";
 
 // --------------- Constants ---------------
 type WizardStep = "select" | "scanning" | "review" | "done";
-
-const ADAPTER_OPTIONS = [
-  {
-    value: "OPC-UA",
-    label: "OPC UA",
-    icon: Server,
-    hint: "opc.tcp://<host>:4840 — Browse UA server address space",
-  },
-  {
-    value: "Modbus",
-    label: "Modbus TCP",
-    icon: Cpu,
-    hint: "<host>:502 — Scan Modbus coils & holding registers",
-  },
-  {
-    value: "MQTT",
-    label: "MQTT Broker",
-    icon: Wifi,
-    hint: "<host>:1883 — Subscribe to discover reported topics",
-  },
-] as const;
-
-// --------------- Input Normalization ---------------
-
-/** Map UI-friendly protocol names to backend adapterType values. */
-function normalizeAdapterType(uiType: string): string {
-  const map: Record<string, string> = {
-    "OPC-UA": "opcua",
-    Modbus: "modbus",
-    MQTT: "mqtt",
-  };
-  return map[uiType] ?? uiType.toLowerCase();
-}
-
-/** Auto-prepend protocol scheme (e.g., "opc.tcp://") for OPC UA endpoints,
- *  so users can type "opc-plc:50000" without the full URL. */
-function normalizeConnectionString(adapterType: string, raw: string): string {
-  if (!raw) return raw;
-
-  // Already a full URL — pass through unchanged
-  if (raw.includes("://")) return raw;
-
-  // Strip any whitespace the user might have accidentally added
-  const trimmed = raw.trim();
-
-  // OPC UA: auto-prepend opc.tcp://
-  if (adapterType === "OPC-UA") {
-    return `opc.tcp://${trimmed}`;
-  }
-
-  // Modbus & MQTT pass through as-is (host:port)
-  return trimmed;
-}
 
 // --------------- Component ---------------
 interface Props {
@@ -91,8 +35,8 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
   const [step, setStep] = useState<WizardStep>("select");
 
   // Step 1 — adapter selection
-  const [adapterType, setAdapterType] = useState("OPC-UA");
-  const [connectionString, setConnectionString] = useState("");
+  const [connections, setConnections] = useState<AdapterInstanceStatus[]>([]);
+  const [adapterInstanceId, setAdapterInstanceId] = useState("");
 
   // Step 2 — scan progress
   const [progress, setProgress] = useState<DiscoveryProgress | null>(null);
@@ -141,6 +85,10 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
 
   useEffect(() => {
     if (!open) reset();
+    else void listAdapters().then((items) => {
+      setConnections(items);
+      setAdapterInstanceId((current) => current || items[0]?.instance.id || "");
+    }).catch((error) => setScanError(error instanceof Error ? error.message : "Connections could not be loaded"));
   }, [open, reset]);
 
   // Cleanup polling on unmount
@@ -164,12 +112,11 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
     setTagFilter("");
     setStep("scanning");
 
-    // Normalize input before sending to backend
-    const normalizedType = normalizeAdapterType(adapterType);
-    const normalizedConnection = normalizeConnectionString(
-      adapterType,
-      connectionString,
-    );
+    if (!adapterInstanceId) {
+      setScanError("Create or select a Connection before discovering tags.");
+      setStep("select");
+      return;
+    }
 
     // Canlı ilerleme göstergesi (tarama sürerken).
     pollingRef.current = setInterval(async () => {
@@ -183,8 +130,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
 
     try {
       const result = await discoverTags({
-        adapterType: normalizedType,
-        connectionString: normalizedConnection || undefined,
+        adapterInstanceId,
       });
 
       stopPolling();
@@ -221,7 +167,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
 
     setImporting(true);
     try {
-      const result = await importDiscoveredTags(tagsToImport);
+      const result = await importDiscoveredTags(adapterInstanceId, tagsToImport);
       setImportResult({
         imported: result.imported,
         failed: Math.max(0, tagsToImport.length - result.imported),
@@ -297,70 +243,19 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
           {step === "select" && (
             <>
               <p className="text-gray-400 text-sm">
-                Select the protocol and connection details to scan your
-                industrial network for available tags.
+                Select the configured Connection that owns the discovered tags.
               </p>
 
-              {/* Adapter type cards */}
-              <div className="grid gap-2">
-                {ADAPTER_OPTIONS.map((opt) => {
-                  const Icon = opt.icon;
-                  const active = adapterType === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      onClick={() => setAdapterType(opt.value)}
-                      className={`flex items-start gap-3 p-3 rounded-lg border text-left transition-all ${
-                        active
-                          ? "border-industrial-500 bg-industrial-500/10"
-                          : "border-gray-700 bg-gray-800/50 hover:border-gray-600"
-                      }`}
-                    >
-                      <Radio
-                        size={16}
-                        className={`mt-0.5 shrink-0 ${
-                          active ? "text-industrial-400" : "text-gray-600"
-                        }`}
-                      />
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2">
-                          <Icon
-                            size={16}
-                            className={
-                              active ? "text-industrial-400" : "text-gray-500"
-                            }
-                          />
-                          <span className="text-sm font-medium text-gray-200">
-                            {opt.label}
-                          </span>
-                        </div>
-                        <p className="text-xs text-gray-500 mt-0.5">
-                          {opt.hint}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Connection string */}
               <div>
                 <label className="block text-xs text-gray-400 mb-1">
-                  Connection Host:Port (optional)
+                  Connection
                 </label>
-                <input
-                  type="text"
-                  value={connectionString}
-                  onChange={(e) => setConnectionString(e.target.value)}
-                  placeholder={
-                    adapterType === "OPC-UA"
-                      ? "localhost:4840"
-                      : adapterType === "Modbus"
-                        ? "192.168.1.100:502"
-                        : "localhost:1883"
-                  }
+                <select value={adapterInstanceId} onChange={(e) => setAdapterInstanceId(e.target.value)}
                   className="w-full px-3 py-2 rounded bg-gray-950 border border-gray-700 text-sm text-gray-200 placeholder-gray-600 focus:outline-none focus:border-industrial-600"
-                />
+                >
+                  <option value="">Select a Connection</option>
+                  {connections.map(({ instance }) => <option key={instance.id} value={instance.id}>{instance.name} · {instance.protocol} · {instance.host}:{instance.port}</option>)}
+                </select>
               </div>
 
               {/* Start button */}
@@ -387,7 +282,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
                 <span className="text-sm text-gray-200">
                   Scanning{" "}
                   <span className="text-industrial-400 font-mono">
-                    {adapterType}
+                    {adapterInstanceId}
                   </span>{" "}
                   network...
                 </span>
@@ -466,7 +361,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
             <div className="text-center py-8 space-y-3">
               <AlertTriangle size={36} className="mx-auto text-yellow-500" />
               <p className="text-gray-400 text-sm">
-                No tags were discovered on the {adapterType} network.
+                No tags were discovered through {adapterInstanceId}.
               </p>
 
               {/* Sunucunun bildirdiği gerçek hata — teşhis için kritik. */}
@@ -477,9 +372,7 @@ export default function DiscoveryModal({ open, onClose, onImported }: Props) {
               )}
 
               <p className="text-gray-600 text-xs font-mono">
-                {normalizeAdapterType(adapterType)} ·{" "}
-                {normalizeConnectionString(adapterType, connectionString) ||
-                  "(default endpoint)"}
+                Connection: {adapterInstanceId}
               </p>
 
               {progress && (

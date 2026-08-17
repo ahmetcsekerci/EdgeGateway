@@ -299,10 +299,10 @@ public static class ApiEndpoints
         => Results.Ok(await engineering.PlanAsync(request.Tags, "JSON import", ct));
 
     private static async Task<IResult> PreviewLegacyCsvImport(HttpRequest request, EdgeGateway.Host.Tags.TagEngineeringService engineering, CancellationToken ct)
-    { var form=await request.ReadFormAsync(ct);var file=form.Files.FirstOrDefault();if(file is null)return Results.BadRequest("CSV file is required");await using var stream=file.OpenReadStream();return Results.Ok(await engineering.PlanAsync(await engineering.ParseCsvAsync(stream,ct),"CSV import",ct)); }
+    { var form=await request.ReadFormAsync(ct);var file=form.Files.FirstOrDefault();if(file is null)return Results.BadRequest("CSV file is required");try{await using var stream=await EdgeGateway.Host.Tags.BoundedUpload.ReadAsync(file.OpenReadStream(),file.Length,EdgeGateway.Host.Tags.TagEngineeringService.MaxFileBytes,ct);return Results.Ok(await engineering.PlanAsync(await engineering.ParseCsvAsync(stream,ct),"CSV import",ct));}catch(EdgeGateway.Host.Tags.UploadTooLargeException){return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);} }
 
     private static async Task<IResult> PreviewLegacyXlsxImport(HttpRequest request, EdgeGateway.Host.Tags.TagEngineeringService engineering, CancellationToken ct)
-    { var form=await request.ReadFormAsync(ct);var file=form.Files.FirstOrDefault();if(file is null)return Results.BadRequest("XLSX file is required");await using var stream=file.OpenReadStream();return Results.Ok(await engineering.PlanAsync(await engineering.ParseXlsxAsync(stream,ct),"XLSX import",ct)); }
+    { var form=await request.ReadFormAsync(ct);var file=form.Files.FirstOrDefault();if(file is null)return Results.BadRequest("XLSX file is required");try{await using var stream=await EdgeGateway.Host.Tags.BoundedUpload.ReadAsync(file.OpenReadStream(),file.Length,EdgeGateway.Host.Tags.TagEngineeringService.MaxFileBytes,ct);return Results.Ok(await engineering.PlanAsync(await engineering.ParseXlsxAsync(stream,ct),"XLSX import",ct));}catch(EdgeGateway.Host.Tags.UploadTooLargeException){return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);} }
 
     // ---------------------------------------------------------- Excel
 
@@ -344,7 +344,8 @@ public static class ApiEndpoints
         }
 
         (int Imported, int Updated, int Errors) result;
-        await using (var stream = file.OpenReadStream())
+        await using (var stream = await EdgeGateway.Host.Tags.BoundedUpload.ReadAsync(
+            file.OpenReadStream(), file.Length, EdgeGateway.Host.Tags.TagEngineeringService.MaxFileBytes, ct))
         {
             result = await excelService.ImportFromExcelAsync(stream, ct);
         }
@@ -522,18 +523,20 @@ public static class ApiEndpoints
         ILoggerFactory loggerFactory,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.AdapterType))
+        if (string.IsNullOrWhiteSpace(request.AdapterInstanceId))
         {
-            return Results.BadRequest("AdapterType zorunludur.");
+            return Results.BadRequest(new ErrorResponse { Error = "AdapterInstanceId is required." });
         }
 
         var logger = loggerFactory.CreateLogger("EdgeGateway.Api.Discovery");
         logger.LogInformation(
             "Tag discovery requested: adapterType={AdapterType}, connectionString={ConnectionString}",
-            request.AdapterType,
-            request.ConnectionString ?? "(default)");
+            "configured",
+            "(redacted)");
 
-        var tags = await scanner.DiscoverAsync(request.AdapterType, request.ConnectionString ?? "", ct);
+        IReadOnlyList<TagDefinition> tags;
+        try { tags = await scanner.DiscoverAsync(request.AdapterInstanceId, ct); }
+        catch (KeyNotFoundException e) { return Results.NotFound(new ErrorResponse { Error = e.Message }); }
 
         logger.LogInformation(
             "Tag discovery completed: {TagCount} tags found, errors={ErrorCount}",
@@ -553,8 +556,8 @@ public static class ApiEndpoints
     }
 
     private static async Task<IResult> ImportDiscoveredTags(
-        IDiscoveryScanner scanner,
-        ITagRepository repo,
+        EdgeGateway.Host.Tags.TagEngineeringService engineering,
+        IAdapterInstanceRepository instances,
         AdapterTagSynchronizer synchronizer,
         EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
         ImportTagsRequest request,
@@ -566,8 +569,19 @@ public static class ApiEndpoints
             return Results.BadRequest("En az bir etiket gönderilmelidir.");
         }
 
+        if (string.IsNullOrWhiteSpace(request.AdapterInstanceId))
+            return Results.BadRequest(new ErrorResponse { Error = "AdapterInstanceId is required." });
+        var instance = await instances.GetByIdAsync(request.AdapterInstanceId, ct);
+        if (instance is null)
+            return Results.NotFound(new ErrorResponse { Error = $"Connection '{request.AdapterInstanceId}' does not exist." });
+        if (request.Tags.Any(t => !string.Equals(t.AdapterInstance, instance.Id, StringComparison.OrdinalIgnoreCase)))
+            return Results.BadRequest(new ErrorResponse { Error = "Every discovered tag must retain the selected Connection identity." });
+
         var logger = loggerFactory.CreateLogger("EdgeGateway.Api.Discovery");
-        var count = await scanner.ImportDiscoveredAsync(request.Tags, repo, ct);
+        var plan = await engineering.PlanAsync(request.Tags, $"Discovery via {instance.Id}", ct);
+        if (!plan.CanApply)
+            return Results.UnprocessableEntity(new DiscoveryImportError { Error = "Discovered tags failed canonical validation.", Plan = plan });
+        var count = await engineering.ApplyAsync(plan, "discovery", "Reviewed discovery import", ct);
 
         // İçe aktarılan etiketleri ANINDA canlı adaptörlere bağla; böylece
         // yeniden başlatmadan abonelik kurulur ve telemetri akmaya başlar.
@@ -580,6 +594,13 @@ public static class ApiEndpoints
         catch (Exception ex)
         {
             logger.LogError(ex, "İçe aktarım sonrası adaptör senkronizasyonu başarısız.");
+            return Results.Json(new ImportResultResponse
+            {
+                Imported = count,
+                Subscribed = 0,
+                Error = "Tags were applied, but subscription synchronization failed.",
+                Stage = "subscription"
+            }, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
         logger.LogInformation(
@@ -1124,6 +1145,13 @@ public sealed class ExcelImportResponse
 public sealed class ImportTagsRequest
 {
     public List<TagDefinition> Tags { get; set; } = new();
+    public string? AdapterInstanceId { get; set; }
+}
+
+public sealed class DiscoveryImportError
+{
+    public string Error { get; set; } = string.Empty;
+    public TagChangePlan Plan { get; set; } = new();
 }
 
 /// <summary>Toplu etiket silme isteği — silinecek veritabanı satır kimlikleri.</summary>
@@ -1177,8 +1205,7 @@ public sealed class LoginRequest
 
 public sealed class DiscoveryRequest
 {
-    public string AdapterType { get; set; } = string.Empty;
-    public string? ConnectionString { get; set; }
+    public string AdapterInstanceId { get; set; } = string.Empty;
 }
 
 public sealed class DiscoveryResponse
@@ -1197,6 +1224,8 @@ public sealed class ImportResultResponse
 
     /// <summary>İçe aktarım sonrası adaptörlere abone edilen toplam etiket sayısı.</summary>
     public int Subscribed { get; set; }
+    public string? Error { get; set; }
+    public string? Stage { get; set; }
 }
 
 /// <summary>Toplu alarm onaylama isteği.</summary>

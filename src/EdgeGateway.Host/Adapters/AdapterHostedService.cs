@@ -39,6 +39,9 @@ public sealed class AdapterHostedService : BackgroundService
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Give Kestrel an explicit management-first startup window before any
+        // leadership/adapter work can compete for startup resources.
+        await Task.Delay(1000, stoppingToken);
         try
         {
             await _leadership.WaitUntilReadyAsync(stoppingToken);

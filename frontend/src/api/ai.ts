@@ -1,3 +1,4 @@
+import { handleUnauthorizedResponse } from "./httpClient";
 // =====================================================
 // EdgeGateway — AI Operations API client (Phase 5)
 // =====================================================
@@ -18,6 +19,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
   const res = await fetch(`${BASE}${path}`, { headers, ...init });
 
+  handleUnauthorizedResponse(res);
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     const message = `API ${res.status} (${path}): ${text}`;

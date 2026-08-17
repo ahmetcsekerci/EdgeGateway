@@ -1,5 +1,21 @@
 # React + TypeScript + Vite
 
+## Integrated browser stability gate
+
+STAB-1 is run from the repository root with one command:
+
+```bash
+npm --prefix frontend run test:e2e
+```
+
+The command allocates an unused loopback port, builds the Release host and production frontend, creates a temporary SQLite database, provisions linked domain data and viewer/operator/supervisor/admin accounts, runs Chromium, and removes the database when the host exits. It requires the repository-pinned .NET 8 SDK and Node 24. Install the pinned browser (and Linux system libraries) once with:
+
+```bash
+npx --prefix frontend playwright install --with-deps chromium
+```
+
+Failures retain screenshots, video, Playwright traces, console/page/network diagnostics, and route timing/request artifacts under `frontend/test-results/`. CI caches `~/.cache/ms-playwright` using the lockfile hash and always publishes that diagnostics directory. The reset endpoint is unavailable unless both `ASPNETCORE_ENVIRONMENT=Testing` and `StabilityTesting:Enabled=true` are set; startup rejects any attempt to enable it in another environment, and every reset requires the process-scoped secret header.
+
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
 Currently, two official plugins are available:

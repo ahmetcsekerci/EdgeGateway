@@ -38,6 +38,7 @@ public sealed class ReportSchedulerService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await Task.Delay(1000, stoppingToken);
         var pollInterval = TimeSpan.FromSeconds(Math.Clamp(_options.SchedulerPollSeconds, 1, 300));
         var claimLease = TimeSpan.FromMinutes(Math.Clamp(_options.ClaimLeaseMinutes, 1, 24 * 60));
 

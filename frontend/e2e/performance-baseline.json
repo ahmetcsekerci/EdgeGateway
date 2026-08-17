@@ -1,0 +1,34 @@
+{
+  "recordedAt": "2026-08-13",
+  "runner": "local Chromium, integrated Release host, populated Testing fixture",
+  "classification": {
+    "routeAndResource": "MEASURED",
+    "listenerAndHeap": "MEASURED in Chromium; heap values are comparative, not an absolute SLA",
+    "timers": "NOT MEASURABLE IN CURRENT RUNNER"
+  },
+  "variance": {
+    "samples": 3,
+    "statistic": "median",
+    "routeRegressionPercent": 20,
+    "requestRegressionPercent": 10,
+    "note": "Cold and warm samples are paired in one worker. Gates use medians and relative percentages; no developer-machine absolute timing is used. Request ceilings are the measured request count plus 10%, rounded up."
+  },
+  "auditRouteContentReadyMs": {
+    "/app/analytics/oee": 683,
+    "/app/analytics/reports": 480,
+    "/app/engineering/tags": 410,
+    "/app/engineering/visualization/process-screens": 460
+  },
+  "productionAssetsBefore": {
+    "main": { "bytes": 333871, "gzipBytes": 102510 },
+    "cartesianChart": { "bytes": 327886, "gzipBytes": 95000 },
+    "oeeRoute": { "bytes": 71340, "gzipBytes": 19680 },
+    "xlsx": { "bytes": 424085, "gzipBytes": 141360, "initialRouteDownload": false }
+  },
+  "representativeRequestBaseline": {
+    "/app/analytics/oee": 8,
+    "/app/analytics/reports": 8,
+    "/app/engineering/tags": 8,
+    "/app/engineering/visualization/process-screens": 8
+  }
+}

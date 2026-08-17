@@ -5,13 +5,14 @@ import "./index.css";
 import App from "./App";
 import { AuthProvider } from "./auth/AuthContext";
 import { ToastProvider } from "./toast/ToastContext";
+import AppErrorBoundary from "./components/AppErrorBoundary";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter basename="/">
       <AuthProvider>
         <ToastProvider>
-          <App />
+          <AppErrorBoundary scope="application"><App /></AppErrorBoundary>
         </ToastProvider>
       </AuthProvider>
     </BrowserRouter>
