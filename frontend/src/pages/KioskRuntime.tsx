@@ -232,7 +232,7 @@ export default function KioskRuntime({ layoutType }: Props) {
     ? "OFFLINE"
     : staleCount === 0
       ? "LIVE"
-      : `${staleCount}/${tagCount} bayat`;
+      : `${staleCount}/${tagCount} stale`;
 
   useEffect(() => {
     if (mode !== "carousel" || paused || activeLayouts.length < 2) return;
@@ -387,7 +387,7 @@ export default function KioskRuntime({ layoutType }: Props) {
                   ? "text-slate-500"
                   : "text-amber-400"
             }`}
-            title={`Telemetri: ${!connected ? "bağlı değil" : `bağlı, ${staleCount}/${tagCount} etiket bayat (>${STALE_THRESHOLD_MS / 1000}s)`}`}
+            title={`Telemetry: ${!connected ? "disconnected" : `connected, ${staleCount}/${tagCount} tags stale (>${STALE_THRESHOLD_MS / 1000}s)`}`}
           >
             <HealthLED level={healthLevel} />
             {healthLabel}

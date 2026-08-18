@@ -27,8 +27,8 @@ import {
   Zap,
 } from "lucide-react";
 import { writeTag } from "@/api/scada";
-// NOT: 'xlsx' (~900 KB) yalnızca içe/dışa aktarım anında dinamik olarak
-// yüklenir (await import) — ana paket boyutundan çıkarılır (code splitting).
+// CSV/XLSX import and export are handled by the backend engineering pipeline;
+// no spreadsheet parser is shipped in the browser bundle.
 import DiscoveryModal from "@/components/DiscoveryModal";
 import CalculatedTagModal from "@/components/CalculatedTagModal";
 import TagHierarchyTree, { matchesPrefix } from "@/components/TagHierarchyTree";

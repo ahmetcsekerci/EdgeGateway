@@ -2,9 +2,11 @@ import { expect, test, type Browser, type Page, type TestInfo } from "@playwrigh
 import { canonicalRoutes, legacyRoutes } from "./routes";
 import { PRODUCT_NAVIGATION, PRODUCT_ROUTES } from "../src/navigation/productNavigation";
 import { readFile } from "node:fs/promises";
-import * as XLSX from "xlsx";
 
 const password = "Stability-Only-Password!42";
+
+const freshXlsxFixture = Buffer.from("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", "base64");
+const emptyXlsxFixture = Buffer.from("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", "base64");
 
 async function realLogin(page: Page, role = "admin") {
   await page.goto("/login");
@@ -81,12 +83,7 @@ test("fresh canonical XLSX upload is async-safe, bounded, reviewed, and applied"
     .find((item: { name: string }) => item.name === "edgegateway_token")?.value;
   expect(token).toBeTruthy();
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet([{
-    TagId: "xlsx.fresh", Name: "Fresh XLSX", Protocol: "ModbusTcp", Connection: "stability-adapter",
-    Address: "40002", DataType: "float", Enabled: "true",
-  }]), "Tags");
-  const body = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+  const body = freshXlsxFixture;
   const preview = await request.post("/api/tag-engineering/imports/xlsx/preview", { headers, data: body });
   expect(preview.status(), await preview.text()).toBe(200);
   const plan = await preview.json();
@@ -106,9 +103,7 @@ test("fresh canonical XLSX upload is async-safe, bounded, reviewed, and applied"
   const oversized = await request.post("/api/tag-engineering/imports/xlsx/preview", { headers, data: Buffer.alloc(10 * 1024 * 1024 + 1) });
   expect(oversized.status()).toBe(413);
 
-  const emptyBook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(emptyBook, XLSX.utils.aoa_to_sheet([["TagId", "Name"]]), "Tags");
-  const empty = await request.post("/api/tag-engineering/imports/xlsx/preview", { headers, data: XLSX.write(emptyBook, { type: "buffer", bookType: "xlsx" }) });
+  const empty = await request.post("/api/tag-engineering/imports/xlsx/preview", { headers, data: emptyXlsxFixture });
   expect(empty.status()).toBe(200);
   expect((await empty.json()).items).toHaveLength(0);
 });

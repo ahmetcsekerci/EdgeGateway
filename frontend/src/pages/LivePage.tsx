@@ -381,20 +381,46 @@ export default function LivePage() {
     URL.revokeObjectURL(url);
   };
 
-  const exportExcel = async () => {
-    // Action-lazy by design: no ordinary route (including reports/trends)
-    // downloads the large workbook implementation. The user's explicit Excel
-    // action owns the import even when the current selection has no rows.
-    const XLSX = await import("xlsx");
+  const exportExcel = () => {
     const rows = exportRows();
     if (rows.length === 0) {
       setNotice("Nothing to export yet.");
       return;
     }
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Trend");
-    XLSX.writeFile(wb, `trend_${fileStamp()}.xlsx`);
+
+    // SpreadsheetML 2003 is understood natively by desktop Excel and keeps the
+    // browser bundle free of a general-purpose spreadsheet parser/writer.
+    const escapeXml = (value: string) =>
+      value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&apos;");
+    const stringCell = (value: string) =>
+      `<Cell><Data ss:Type="String">${escapeXml(value)}</Data></Cell>`;
+    const numberCell = (value: number) =>
+      `<Cell><Data ss:Type="Number">${value}</Data></Cell>`;
+
+    const header = ["tagId", "name", "timestamp", "value"]
+      .map(stringCell)
+      .join("");
+    const body = rows
+      .map(
+        (row) =>
+          `<Row>${stringCell(row.tagId)}${stringCell(row.name)}${stringCell(row.timestamp)}${numberCell(row.value)}</Row>`,
+      )
+      .join("");
+    const xml = `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Trend"><Table><Row>${header}</Row>${body}</Table></Worksheet></Workbook>`;
+    const blob = new Blob([xml], {
+      type: "application/vnd.ms-excel;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `trend_${fileStamp()}.xml`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   // ---- presets ----

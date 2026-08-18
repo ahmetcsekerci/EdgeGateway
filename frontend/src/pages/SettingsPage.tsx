@@ -261,7 +261,7 @@ export default function SettingsPage() {
             Uses SQLite VACUUM INTO for consistent hot-backups without blocking
             read operations. Backups are stored in{" "}
             <code className="text-xs bg-gray-800 px-1 py-0.5 rounded">
-              /app/backups
+              /data/backups
             </code>
             .
           </p>

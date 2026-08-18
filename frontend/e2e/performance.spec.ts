@@ -107,21 +107,36 @@ test("STAB-4 20-cycle ownership soak is bounded", async ({ page }, testInfo) => 
     listenerSamples.push(await globalListenerCount());
     requestSamples.push(cycleRequests);
   }
-  const evidence = { listenerSamples, heapSamples, requestSamples, signalRNegotiations, domNodes: await page.locator("*").count() };
+  const firstHeap = heapSamples[0];
+  const finalHeap = heapSamples.at(-1)!;
+  const tailHeap = heapSamples.at(-5)!;
+  const totalHeapGrowthRatio = (finalHeap - firstHeap) / firstHeap;
+  const tailHeapGrowthRatio = Math.max(0, finalHeap - tailHeap) / tailHeap;
+  const evidence = {
+    listenerSamples,
+    heapSamples,
+    requestSamples,
+    signalRNegotiations,
+    domNodes: await page.locator("*").count(),
+    totalHeapGrowthRatio,
+    tailHeapGrowthRatio,
+  };
   await testInfo.attach("stab4-ownership-soak.json", { body: Buffer.from(JSON.stringify(evidence, null, 2)), contentType: "application/json" });
   expect(strictlyIncreasing(listenerSamples), `listener ownership grew monotonically: ${listenerSamples.join(",")}`).toBeFalsy();
   expect(listenerSamples.at(-1)!, "final listener ownership exceeded the first completed cycle").toBeLessThanOrEqual(listenerSamples[0]);
-  expect(strictlyIncreasing(heapSamples), "Chromium heap grew monotonically after forced GC").toBeFalsy();
-  // Heap is intentionally trend-gated, not compared to an arbitrary absolute
-  // workstation value. Chromium/V8 may retain a bounded warmed code/data cache.
+  // V8 legitimately retains a warmed code/data cache after forced GC. Gate the
+  // soak on a bounded warm-up plus a tail that has converged, rather than on the
+  // brittle requirement that at least one individual sample must decrease.
+  expect(totalHeapGrowthRatio, "Chromium heap grew more than 50% across the 20-cycle soak").toBeLessThanOrEqual(0.5);
+  expect(tailHeapGrowthRatio, "Chromium heap did not converge in the final five cycles").toBeLessThanOrEqual(0.05);
   expect(strictlyIncreasing(requestSamples), "per-cycle request ownership grew monotonically").toBeFalsy();
   expect(signalRNegotiations, "the soak must retain one intentional SignalR lifecycle").toBe(1);
 });
 
-test("STAB-4 large fixture, SCADA layout, and xlsx action boundary", async ({ page }, testInfo) => {
+test("STAB-4 large fixture, SCADA layout, and dependency-free Excel export boundary", async ({ page }, testInfo) => {
   const manifest = JSON.parse(await readFile("../src/EdgeGateway.Host/wwwroot/.vite/manifest.json", "utf8"));
   await testInfo.attach("stab4-vite-manifest.json", { body: Buffer.from(JSON.stringify(manifest, null, 2)), contentType: "application/json" });
-  expect(Object.values(manifest).some((entry: any) => entry.file?.includes("xlsx-") && entry.isDynamicEntry)).toBeTruthy();
+  expect(Object.values(manifest).some((entry: any) => entry.file?.includes("xlsx-")), "vulnerable xlsx code must not be shipped in the browser manifest").toBeFalsy();
   const loaded: string[] = [];
   page.on("response", response => loaded.push(response.url()));
   await ready(page, "/app/engineering/tags");
@@ -138,10 +153,18 @@ test("STAB-4 large fixture, SCADA layout, and xlsx action boundary", async ({ pa
   await ready(page, "/app/operations/trends");
   await page.getByPlaceholder("Search tags…").fill("Line Temperature");
   await page.getByRole("button", { name: /Line Temperature/ }).click();
+  const activeRow = page.getByRole("row").filter({ hasText: "Line Temperature" }).last();
+  await expect.poll(async () => Number((await activeRow.getByRole("cell").nth(5).innerText()).trim()), {
+    message: "trend export never received a data point",
+    timeout: 10_000,
+  }).toBeGreaterThan(0);
+  const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Excel" }).click();
-  await expect.poll(() => loaded.some(url => /\/xlsx-[^/]+\.js(?:\?|$)/.test(url))).toBeTruthy();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^trend_.*\.xml$/);
+  expect(loaded.some(url => /\/xlsx-[^/]+\.js(?:\?|$)/.test(url)), "dependency-free export unexpectedly loaded xlsx code").toBeFalsy();
   await testInfo.attach("stab4-large-resource.json", {
-    body: Buffer.from(JSON.stringify({ tagDomNodes: tagResult.domNodes, scadaDomNodes, xlsxLoadedOnAction: true, resources: loaded }, null, 2)),
+    body: Buffer.from(JSON.stringify({ tagDomNodes: tagResult.domNodes, scadaDomNodes, xlsxLoadedOnAction: false, exportFile: download.suggestedFilename(), resources: loaded }, null, 2)),
     contentType: "application/json",
   });
 });
