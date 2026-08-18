@@ -116,6 +116,10 @@ public sealed class ModuleCatalog
         // Phase 2 brownfield validation consumes canonical tags/current snapshots but
         // never writes process values; the incumbent SCADA remains authoritative.
         services.AddMigrationRuntime();
+        // P21 is deliberately composed after all product modules because a portable
+        // site package spans connections, tags, assets, SCADA, alarms and routes.
+        // This runtime is export/preflight/stage only; it does not mutate live config.
+        services.AddConfigurationPackageRuntime();
         // IHostedService.StartAsync runs after Program.cs completes migration/seed work,
         // so the new release marker is committed only after a successful upgrade.
         services.AddHostedService<ReleaseStateCommitService>();
@@ -127,5 +131,6 @@ public sealed class ModuleCatalog
         foreach (var module in OrderedModules()) module.MapEndpoints(app);
         app.MapIncidentRuntime();
         app.MapMigrationRuntime();
+        app.MapConfigurationPackageRuntime();
     }
 }
