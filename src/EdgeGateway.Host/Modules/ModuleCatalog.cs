@@ -1,4 +1,5 @@
 using EdgeGateway.Host.Deployment;
+using EdgeGateway.Host.Maintenance;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -108,6 +109,9 @@ public sealed class ModuleCatalog
         ReleaseStateBootstrap.PrepareBeforeMigration(configuration);
 
         foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);
+        // P16 intentionally consumes persisted canonical alarm state rather than
+        // creating a data-plane dependency on the maintenance module.
+        services.AddIncidentRuntime();
         // IHostedService.StartAsync runs after Program.cs completes migration/seed work,
         // so the new release marker is committed only after a successful upgrade.
         services.AddHostedService<ReleaseStateCommitService>();
@@ -117,5 +121,6 @@ public sealed class ModuleCatalog
     public void MapEndpoints(WebApplication app)
     {
         foreach (var module in OrderedModules()) module.MapEndpoints(app);
+        app.MapIncidentRuntime();
     }
 }

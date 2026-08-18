@@ -18,19 +18,44 @@ public sealed class P16IncidentLifecycleTests
         var incident = new Incident();
         IncidentLifecycle.Transition(incident, IncidentState.Investigating, "tech", DateTimeOffset.UtcNow);
         Assert.Throws<InvalidOperationException>(() => IncidentLifecycle.Transition(incident, IncidentState.Resolved, "tech", DateTimeOffset.UtcNow));
-        incident.RootCause = "bearing"; incident.Resolution = "replaced";
+        IncidentLifecycle.UpdateDiagnosis(incident, "bearing", "replaced", null, "tech", DateTimeOffset.UtcNow);
         IncidentLifecycle.Transition(incident, IncidentState.Resolved, "tech", DateTimeOffset.UtcNow);
         Assert.Throws<InvalidOperationException>(() => IncidentLifecycle.Transition(incident, IncidentState.Closed, "supervisor", DateTimeOffset.UtcNow));
         incident.DowntimeCategory = "Mechanical";
         IncidentLifecycle.Transition(incident, IncidentState.Closed, "supervisor", DateTimeOffset.UtcNow);
-        Assert.Equal(3, incident.Audit.Count);
+        Assert.Equal(4, incident.Audit.Count);
     }
 
     [Fact]
-    public void Incident_links_multiple_alarms_asset_and_work_order()
+    public void Incident_links_multiple_alarms_and_work_orders_idempotently()
     {
-        var incident = new Incident { AlarmIds = [1, 2], AssetId = "line-2-motor", WorkOrderId = "WO-7" };
+        var now = DateTimeOffset.UtcNow;
+        var incident = new Incident { AssetId = "line-2-motor" };
+        IncidentLifecycle.LinkAlarm(incident, 1, "engine", now);
+        IncidentLifecycle.LinkAlarm(incident, 2, "engine", now.AddMilliseconds(1));
+        IncidentLifecycle.LinkAlarm(incident, 2, "engine", now.AddMilliseconds(2));
+        IncidentLifecycle.LinkWorkOrder(incident, "WO-7", "engine", now.AddMilliseconds(3));
+        IncidentLifecycle.LinkWorkOrder(incident, "wo-7", "engine", now.AddMilliseconds(4));
         Assert.Equal(new long[] { 1, 2 }, incident.AlarmIds);
-        Assert.Equal("WO-7", incident.WorkOrderId);
+        Assert.Single(incident.WorkOrderIds);
+        Assert.Equal("WO-7", incident.WorkOrderIds[0]);
+    }
+
+    [Fact]
+    public void Closed_incident_is_immutable_and_same_state_transition_is_idempotent()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var incident = new Incident
+        {
+            State = IncidentState.Resolved,
+            RootCause = "electrical",
+            Resolution = "terminal replaced",
+            DowntimeCategory = "Electrical"
+        };
+        IncidentLifecycle.Transition(incident, IncidentState.Resolved, "supervisor", now);
+        Assert.Empty(incident.Audit);
+        IncidentLifecycle.Transition(incident, IncidentState.Closed, "supervisor", now);
+        Assert.Throws<InvalidOperationException>(() => IncidentLifecycle.LinkAlarm(incident, 99, "operator", now));
+        Assert.Throws<InvalidOperationException>(() => IncidentLifecycle.UpdateDiagnosis(incident, "x", "y", "z", "operator", now));
     }
 }
