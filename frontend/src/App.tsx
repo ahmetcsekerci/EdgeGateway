@@ -81,6 +81,7 @@ const DiagnosticsPage = lazy(() => import("./pages/DiagnosticsPage"));
 const WorkspacesPage = lazy(() => import("./pages/WorkspacesPage"));
 const VisualizationPage = lazy(() => import("./pages/VisualizationPage"));
 const AssetModelPage = lazy(() => import("./pages/AssetModelPage"));
+const MigrationStudioPage = lazy(() => import("./pages/MigrationStudioPage"));
 
 /**
  * Lazy bir sayfa bileşenini Suspense sınırına sarar. Kabuk (kenar çubuğu)
@@ -128,6 +129,7 @@ export default function App() {
         <Route path="engineering/connectivity" element={roleView("supervisor", <AdaptersPage />)} />
         <Route path="engineering/data-routes" element={roleView("supervisor", <DataRoutesPage />)} />
         <Route path="engineering/assets" element={roleView("supervisor", <AssetModelPage />)} />
+        <Route path="engineering/migrations" element={roleView("supervisor", <MigrationStudioPage />)} />
         <Route path="engineering/visualization" element={roleView("admin", <VisualizationPage />)} />
         <Route
           path="engineering/visualization/process-screens"

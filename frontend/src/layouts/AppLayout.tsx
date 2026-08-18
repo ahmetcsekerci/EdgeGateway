@@ -8,7 +8,7 @@ import { useTelemetryConnected } from "@/telemetry/useTelemetry";
 import { routeMetadata, visibleNavigation, type NavigationIcon } from "@/navigation/productNavigation";
 import {
   Activity, BarChart3, Bell, Brain, Cable, ChevronLeft, ChevronRight,
-  FileBarChart, Gauge, HeartPulse, LayoutDashboard, LogOut, MonitorPlay,
+  FileBarChart, Gauge, GitCompareArrows, HeartPulse, LayoutDashboard, LogOut, MonitorPlay,
   Radio, Settings, Tags, UserCircle, Wifi, WifiOff, Wrench,
 } from "lucide-react";
 
@@ -19,6 +19,7 @@ const ICONS: Record<NavigationIcon, typeof Gauge> = {
   dashboard: LayoutDashboard, advisory: Brain, gateway: Settings,
   diagnostics: HeartPulse,
   assets: Activity,
+  migration: GitCompareArrows,
 };
 
 export default function AppLayout() {

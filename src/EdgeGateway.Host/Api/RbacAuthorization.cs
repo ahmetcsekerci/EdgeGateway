@@ -115,6 +115,7 @@ public static class ApiAccessPolicy
         if (resource.Equals("layouts", StringComparison.OrdinalIgnoreCase) && mutation) return RbacRoleLevel.Admin;
         if (resource.Equals("config", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
         if (resource.Equals("adapters", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
+        if (resource.Equals("migrations", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
         if (resource.Equals("smtp", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
         if (resource.Equals("ai", StringComparison.OrdinalIgnoreCase)) return RbacRoleLevel.Supervisor;
         if (resource.Equals("alarm-rules", StringComparison.OrdinalIgnoreCase)) return mutation ? RbacRoleLevel.Supervisor : RbacRoleLevel.Viewer;

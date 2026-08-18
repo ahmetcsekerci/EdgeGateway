@@ -123,8 +123,8 @@ test("theme bootstrap obeys CSP and survives corrupt persisted state", async ({ 
 });
 
 test("route inventory is derived from product navigation and covers every route", async ({ page }, testInfo) => {
-  // Twenty authenticated route patterns plus the public login document.
-  expect(new Set(canonicalRoutes).size).toBe(21);
+  // Inventory is derived from product metadata; adding a real product route must not require updating a magic number.
+  expect(new Set(canonicalRoutes).size).toBe(PRODUCT_ROUTES.length + 1);
   const stop = diagnostics(page, testInfo);
   for (const route of canonicalRoutes.filter((route) => route !== "/login")) {
     const started = performance.now();
@@ -199,6 +199,15 @@ for (const role of ["viewer", "operator", "supervisor", "admin"] as const) {
     await page.goto("/app/engineering/tags");
     if (role === "admin" || role === "supervisor") await expectRendered(page);
     else await expect(page.getByText(/403.*Access Denied/i)).toBeVisible();
+    await page.goto("/app/engineering/migrations");
+    if (role === "admin" || role === "supervisor") {
+      await expectRendered(page);
+      await expect(page.getByRole("heading", { name: "Migration Studio" })).toBeVisible();
+    } else await expect(page.getByText(/403.*Access Denied/i)).toBeVisible();
+    const migrationApiStatus = await page.evaluate(async () => (await fetch("/api/migrations/", {
+      headers: { Authorization: `Bearer ${localStorage.getItem("edgegateway_token")}` },
+    })).status);
+    expect(migrationApiStatus).toBe(role === "admin" || role === "supervisor" ? 200 : 403);
     await page.goto("/app/maintenance/work-orders");
     if (role === "viewer") await expect(page.getByText(/403.*Access Denied/i)).toBeVisible();
     else await expectRendered(page);

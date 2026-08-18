@@ -39,13 +39,15 @@ public sealed class P20MigrationCompositionTests
     }
 
     [Theory]
-    [InlineData("GET", "/api/migrations/", RbacRoleLevel.Viewer)]
-    [InlineData("GET", "/api/migrations/x/parity", RbacRoleLevel.Viewer)]
+    [InlineData("GET", "/api/migrations/", RbacRoleLevel.Supervisor)]
+    [InlineData("GET", "/api/migrations/x", RbacRoleLevel.Supervisor)]
+    [InlineData("GET", "/api/migrations/x/mappings", RbacRoleLevel.Supervisor)]
+    [InlineData("GET", "/api/migrations/x/parity", RbacRoleLevel.Supervisor)]
     [InlineData("POST", "/api/migrations/", RbacRoleLevel.Supervisor)]
     [InlineData("PUT", "/api/migrations/x/mappings", RbacRoleLevel.Supervisor)]
     [InlineData("POST", "/api/migrations/x/start-shadow", RbacRoleLevel.Supervisor)]
     [InlineData("POST", "/api/migrations/x/reference-samples", RbacRoleLevel.Supervisor)]
-    public void Migration_api_inherits_fail_closed_role_boundaries(string method, string path, RbacRoleLevel expected)
+    public void Migration_api_requires_engineering_supervisor_for_read_and_write(string method, string path, RbacRoleLevel expected)
         => Assert.Equal(expected, ApiAccessPolicy.MinimumRoleFor(method, path));
 
     private static void ConfigureProductionSecurity(WebApplicationBuilder builder)
