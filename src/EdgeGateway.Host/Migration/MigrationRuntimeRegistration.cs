@@ -1,0 +1,24 @@
+using EdgeGateway.Core.Abstractions;
+using EdgeGateway.Host.Api;
+using EdgeGateway.Infrastructure.Sqlite;
+
+namespace EdgeGateway.Host.Migration;
+
+public static class MigrationRuntimeRegistration
+{
+    public static IServiceCollection AddMigrationRuntime(this IServiceCollection services)
+    {
+        services.AddSingleton<IMigrationRepository, SqliteMigrationRepository>();
+        services.AddSingleton<BrownfieldMigrationService>();
+        services.ConfigureHttpJsonOptions(options =>
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, MigrationJsonContext.Default));
+        services.AddHostedService<MigrationSchemaHostedService>();
+        return services;
+    }
+
+    public static WebApplication MapMigrationRuntime(this WebApplication app)
+    {
+        app.MapMigrationApi();
+        return app;
+    }
+}

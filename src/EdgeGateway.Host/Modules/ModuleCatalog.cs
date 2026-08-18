@@ -1,5 +1,6 @@
 using EdgeGateway.Host.Deployment;
 using EdgeGateway.Host.Maintenance;
+using EdgeGateway.Host.Migration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -109,9 +110,12 @@ public sealed class ModuleCatalog
         ReleaseStateBootstrap.PrepareBeforeMigration(configuration);
 
         foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);
-        // P16 intentionally consumes persisted canonical alarm state rather than
-        // creating a data-plane dependency on the maintenance module.
+        // P16 consumes persisted canonical alarm state rather than creating a
+        // data-plane dependency on the maintenance intelligence plane.
         services.AddIncidentRuntime();
+        // Phase 2 brownfield validation consumes canonical tags/current snapshots but
+        // never writes process values; the incumbent SCADA remains authoritative.
+        services.AddMigrationRuntime();
         // IHostedService.StartAsync runs after Program.cs completes migration/seed work,
         // so the new release marker is committed only after a successful upgrade.
         services.AddHostedService<ReleaseStateCommitService>();
@@ -122,5 +126,6 @@ public sealed class ModuleCatalog
     {
         foreach (var module in OrderedModules()) module.MapEndpoints(app);
         app.MapIncidentRuntime();
+        app.MapMigrationRuntime();
     }
 }
