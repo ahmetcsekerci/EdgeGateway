@@ -1,3 +1,4 @@
+using EdgeGateway.Host.Testing;
 using Microsoft.AspNetCore.Http.Json;
 
 namespace EdgeGateway.Host.Field;
@@ -20,11 +21,19 @@ public static class FieldLifecycleRuntime
         services.AddSingleton<FieldRuntimeGuardState>();
         services.AddSingleton<FieldHardeningService>();
         services.AddHostedService<FieldRuntimeEvidenceHostedService>();
+
+        var capacityTestingEnabled = environment.IsEnvironment("Testing")
+            && configuration.GetValue<bool>("StabilityTesting:Enabled");
+        if (capacityTestingEnabled)
+            services.AddSingleton<CapacityTestData>();
+
         services.Configure<JsonOptions>(options =>
         {
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, FieldSecurityJsonContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, ManualRetirementJsonContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, FieldHardeningJsonContext.Default);
+            if (capacityTestingEnabled)
+                options.SerializerOptions.TypeInfoResolverChain.Insert(0, CapacityTestingJsonContext.Default);
         });
         return services;
     }
@@ -34,6 +43,7 @@ public static class FieldLifecycleRuntime
         app.MapFieldSecurityApi();
         app.MapManualRetirementApi();
         app.MapFieldHardeningApi();
+        app.MapCapacityTestingApi();
         return app;
     }
 }

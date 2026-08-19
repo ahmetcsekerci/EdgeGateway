@@ -25,6 +25,8 @@ concurrency:
 # - [qual-runtime-only] Docker integration + failure/restart only (targeted rerun)
 # - [qual-failure]      failure/restart only (targeted recovery rerun)
 # - [qual-supply]       backend + frontend + supply-chain gate
+# - [qual-supply-only]  supply-chain gate only (targeted rerun)
+# - [qual-browser]      authenticated Playwright browser/UAT gate only
 # - [qual-full]         all gates
 
 jobs:
@@ -163,10 +165,84 @@ jobs:
 
   supply-chain:
     name: Supply-chain release gate
-    if: github.ref != 'refs/heads/agent/field-release-gate' || github.event_name != 'push' || contains(github.event.head_commit.message, '[qual-supply]') || contains(github.event.head_commit.message, '[qual-full]')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
     needs: [backend, frontend]
+    if: >-
+      always() &&
+      (github.ref != 'refs/heads/agent/field-release-gate' ||
+       github.event_name != 'push' ||
+       contains(github.event.head_commit.message, '[qual-supply]') ||
+       contains(github.event.head_commit.message, '[qual-supply-only]') ||
+       contains(github.event.head_commit.message, '[qual-full]')) &&
+      (contains(github.event.head_commit.message, '[qual-supply-only]') ||
+       (needs.backend.result == 'success' && needs.frontend.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Audit NuGet and npm dependencies
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            dotnet restore EdgeGateway.sln -p:NuGetAudit=true -p:NuGetAuditMode=all '-p:WarningsAsErrors=NU1901;NU1902;NU1903;NU1904'
+            npm --prefix frontend ci
+            npm --prefix frontend audit --audit-level=high
+          } 2>&1 | tee "$RUNNER_TEMP/supply-audit.log"
+      - name: Build release container
+        shell: bash
+        run: |
+          set -o pipefail
+          docker build -t edgegateway-ci:${{ github.sha }} -f src/EdgeGateway.Host/Dockerfile . 2>&1 | tee "$RUNNER_TEMP/supply-container-build.log"
+      - name: Generate container SBOM
+        uses: anchore/sbom-action@v0.24.0
+        with:
+          image: edgegateway-ci:${{ github.sha }}
+          format: spdx-json
+          output-file: edgegateway-sbom.spdx.json
+          artifact-name: edgegateway-sbom-${{ github.sha }}
+          upload-artifact: true
+      - name: Scan release container for HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@0.36.0
+        with:
+          image-ref: edgegateway-ci:${{ github.sha }}
+          format: table
+          output: trivy-report.txt
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+      - name: Upload supply-chain diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualification-supply-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/supply-audit.log
+            ${{ runner.temp }}/supply-container-build.log
+            trivy-report.txt
+          if-no-files-found: warn
+          retention-days: 3
+
+  browser-uat:
+    name: Authenticated browser UAT
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/agent/field-release-gate' &&
+      (contains(github.event.head_commit.message, '[qual-browser]') ||
+       contains(github.event.head_commit.message, '[qual-full]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -182,13 +258,29 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
-      - name: Audit
-        run: ./scripts/ci/supply-chain-gate.sh
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run authenticated browser qualification
+        shell: bash
+        run: |
+          set -o pipefail
+          npm --prefix frontend run test:e2e 2>&1 | tee "$RUNNER_TEMP/browser-gate.log"
+      - name: Upload browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualification-browser-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/browser-gate.log
+            frontend/test-results
+          if-no-files-found: warn
+          retention-days: 3
 
   qualification-evidence:
     name: Persist qualification evidence
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/agent/field-release-gate' && contains(github.event.head_commit.message, '[qual-')
-    needs: [backend, frontend, integration, failure, supply-chain]
+    needs: [backend, frontend, integration, failure, supply-chain, browser-uat]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -216,6 +308,18 @@ jobs:
         with:
           name: qualification-failure-${{ github.sha }}
           path: ${{ runner.temp }}/qualification-failure
+      - name: Download supply-chain diagnostics
+        if: needs.supply-chain.result == 'failure'
+        uses: actions/download-artifact@v4
+        with:
+          name: qualification-supply-${{ github.sha }}
+          path: ${{ runner.temp }}/qualification-supply
+      - name: Download browser diagnostics
+        if: needs.browser-uat.result == 'failure'
+        uses: actions/download-artifact@v4
+        with:
+          name: qualification-browser-${{ github.sha }}
+          path: ${{ runner.temp }}/qualification-browser
       - name: Record gate result
         env:
           QUAL_COMMIT: ${{ github.sha }}
@@ -225,13 +329,15 @@ jobs:
           INTEGRATION_RESULT: ${{ needs.integration.result }}
           FAILURE_RESULT: ${{ needs.failure.result }}
           SUPPLY_RESULT: ${{ needs.supply-chain.result }}
+          BROWSER_RESULT: ${{ needs.browser-uat.result }}
         run: |
           set -euo pipefail
           mkdir -p docs/operations/qualification
           if [[ "$QUAL_MESSAGE" == *"[qual-full]"* ]]; then gate="full";
+          elif [[ "$QUAL_MESSAGE" == *"[qual-browser]"* ]]; then gate="browser";
           elif [[ "$QUAL_MESSAGE" == *"[qual-failure]"* ]]; then gate="failure";
           elif [[ "$QUAL_MESSAGE" == *"[qual-runtime-only]"* || "$QUAL_MESSAGE" == *"[qual-runtime]"* ]]; then gate="runtime";
-          elif [[ "$QUAL_MESSAGE" == *"[qual-supply]"* ]]; then gate="supply";
+          elif [[ "$QUAL_MESSAGE" == *"[qual-supply-only]"* || "$QUAL_MESSAGE" == *"[qual-supply]"* ]]; then gate="supply";
           elif [[ "$QUAL_MESSAGE" == *"[qual-backend]"* ]]; then gate="backend";
           else gate="static"; fi
           generated="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -246,6 +352,7 @@ jobs:
           - Docker integration: ${INTEGRATION_RESULT}
           - Failure/restart: ${FAILURE_RESULT}
           - Supply-chain: ${SUPPLY_RESULT}
+          - Browser UAT: ${BROWSER_RESULT}
           EOF
           if [[ "$BACKEND_RESULT" == "failure" && -f "$RUNNER_TEMP/qualification-backend/backend-gate.log" ]]; then
             tail -n 250 "$RUNNER_TEMP/qualification-backend/backend-gate.log" > docs/operations/qualification/latest-backend.log
@@ -261,6 +368,25 @@ jobs:
             tail -n 300 "$RUNNER_TEMP/qualification-failure/failure-gate.log" > docs/operations/qualification/latest-failure.log
           else
             rm -f docs/operations/qualification/latest-failure.log
+          fi
+          if [[ "$SUPPLY_RESULT" == "failure" && -d "$RUNNER_TEMP/qualification-supply" ]]; then
+            {
+              find "$RUNNER_TEMP/qualification-supply" -type f -maxdepth 3 -print0 | while IFS= read -r -d '' file; do
+                echo "===== $(basename "$file") ====="
+                tail -n 220 "$file"
+                echo
+              done
+            } > docs/operations/qualification/latest-supply.log
+          else
+            rm -f docs/operations/qualification/latest-supply.log
+          fi
+          if [[ "$BROWSER_RESULT" == "failure" && -d "$RUNNER_TEMP/qualification-browser" ]]; then
+            browser_log="$(find "$RUNNER_TEMP/qualification-browser" -name browser-gate.log -print -quit)"
+            if [[ -n "$browser_log" ]]; then
+              tail -n 320 "$browser_log" > docs/operations/qualification/latest-browser.log
+            fi
+          else
+            rm -f docs/operations/qualification/latest-browser.log
           fi
           git config user.name "EdgeGateway Qualification Bot"
           git config user.email "actions@users.noreply.github.com"
