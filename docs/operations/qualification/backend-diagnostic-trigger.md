@@ -1,3 +1,3 @@
-# RC static qualification trigger
+# RC runtime qualification trigger
 
-This commit deliberately runs the backend build/tests and frontend lint/unit/production-build gates after aligning ConfigurationApplyPlanner tests with the same semantic-normalization pipeline used by production deployment planning.
+Static qualification is already green on the current RC line. This commit deliberately runs only the Docker integration and failure/restart gates so Actions minutes are not spent repeating backend/frontend qualification.

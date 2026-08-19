@@ -14,6 +14,24 @@ internal sealed class StabilityTestData(ISqliteConnectionFactory connections)
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         var now = DateTimeOffset.UtcNow.ToString("O");
 
+        // Roadmap capabilities added after the original STAB fixture own additional
+        // lifecycle tables. Some of those schemas are hosted-service-created while
+        // others are lazy-created by their repository. Conditional deletion keeps the
+        // reset deterministic without duplicating production schema or failing when a
+        // browser run has not opened that workspace yet. Child tables are cleared first
+        // so foreign-key enforcement remains meaningful during tests.
+        foreach (var table in new[]
+        {
+            "commissioning_events", "commissioning_checklist", "commissioning_projects",
+            "migration_cutover_events", "migration_cutover_checklist", "migration_cutovers",
+            "migration_reference_latest", "migration_tag_mappings", "migration_projects",
+            "configuration_retirements", "recovery_drill_evidence",
+            "incident_audit", "incident_alarm_links", "incident_work_order_links", "incidents",
+        })
+        {
+            await DeleteTableIfExistsAsync(connection, transaction, table, cancellationToken);
+        }
+
         await ExecuteAsync(connection, transaction, """
             DELETE FROM SensorData; DELETE FROM alarm_events; DELETE FROM alarm_rules;
             DELETE FROM work_order_history; DELETE FROM work_orders; DELETE FROM scada_screen_revisions;
@@ -70,6 +88,27 @@ internal sealed class StabilityTestData(ISqliteConnectionFactory connections)
             FROM n;
             """, cancellationToken, ("$now", now));
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static async Task DeleteTableIfExistsAsync(
+        Microsoft.Data.Sqlite.SqliteConnection connection,
+        System.Data.Common.DbTransaction transaction,
+        string table,
+        CancellationToken ct)
+    {
+        if (table.Length == 0 || table.Any(c => !(char.IsLetterOrDigit(c) || c == '_')))
+            throw new ArgumentException("Testing reset table name is invalid.", nameof(table));
+
+        await using var exists = connection.CreateCommand();
+        exists.Transaction = (Microsoft.Data.Sqlite.SqliteTransaction)transaction;
+        exists.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=$name LIMIT 1";
+        exists.Parameters.AddWithValue("$name", table);
+        if (await exists.ExecuteScalarAsync(ct) is null) return;
+
+        await using var delete = connection.CreateCommand();
+        delete.Transaction = (Microsoft.Data.Sqlite.SqliteTransaction)transaction;
+        delete.CommandText = $"DELETE FROM \"{table}\"";
+        await delete.ExecuteNonQueryAsync(ct);
     }
 
     private static async Task ExecuteAsync(Microsoft.Data.Sqlite.SqliteConnection connection,

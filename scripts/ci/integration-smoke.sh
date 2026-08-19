@@ -51,7 +51,6 @@ wait_tcp 127.0.0.1 5020
 wait_http http://127.0.0.1:8080/health/ready || wait_http http://127.0.0.1:8080/ready
 
 # Authenticate once and carry the same stateless JWT across gateway restarts.
-# This intentionally makes every protected API assertion exercise production-like auth.
 export EDGE_CI_TOKEN="$(curl --fail --silent -H 'Content-Type: application/json' \
   -d "{\"username\":\"${JWT_USERNAME}\",\"password\":\"${JWT_PASSWORD}\"}" \
   http://127.0.0.1:8080/api/auth/login | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
@@ -141,6 +140,7 @@ curl --fail --silent -H "Authorization: Bearer $token" -H 'Content-Type: applica
 
 # End-to-end assertion: at least one simulator value has traversed a protocol
 # adapter, ingestion pipeline and current-state monitoring API.
+telemetry_ready=0
 for _ in $(seq 1 60); do
   snapshots="$(curl --fail --silent -H "Authorization: Bearer $token" \
     http://127.0.0.1:8080/api/monitoring/snapshots || true)"
@@ -162,13 +162,37 @@ for item in data:
 sys.exit(0 if valid > 0 else 1)
 PY
   then
-    echo "Integration smoke succeeded with live telemetry."
-    exit 0
+    telemetry_ready=1
+    break
   fi
   sleep 2
 done
 
-echo "Gateway became ready but no live telemetry reached the monitoring API." >&2
-docker compose ps >&2 || true
-docker compose logs --no-color --tail=250 edge-gateway plant-simulator mosquitto >&2 || true
-exit 1
+if [[ "$telemetry_ready" != "1" ]]; then
+  echo "Gateway became ready but no live telemetry reached the monitoring API." >&2
+  docker compose ps >&2 || true
+  docker compose logs --no-color --tail=250 edge-gateway plant-simulator mosquitto >&2 || true
+  exit 1
+fi
+
+echo "Base protocol/integration layer passed; entering RC brownfield lifecycle qualification..."
+
+# Shadow migration persists project/mapping/reference evidence across a real gateway
+# restart. Preserve its final JSON line for the controlled cutover rehearsal.
+python3 scripts/ci/migration-shadow-smoke.py | tee /tmp/edge-migration-shadow.log
+tail -n 1 /tmp/edge-migration-shadow.log > /tmp/edge-migration-shadow.json
+python3 scripts/ci/cutover-rehearsal.py
+
+# Portable package trust/preflight/staging must persist across restart, including
+# tamper rejection and persistent signing identity.
+python3 scripts/ci/config-package-smoke.py
+
+# Queue a real restart-bound signed activation that reverts deliberate runtime drift;
+# startup must commit it transactionally and preserve verified rollback evidence.
+python3 scripts/ci/config-activation-smoke.py
+
+# Finally prove verified-backup discovery, SQLite field-readiness evidence, security
+# posture visibility and two-step dependency-aware retirement with audit history.
+python3 scripts/ci/field-lifecycle-smoke.py
+
+echo "RC runtime integration gate passed: protocols, migration, cutover, deployment activation, readiness and retirement are coherent."
