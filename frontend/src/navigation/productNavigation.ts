@@ -70,6 +70,7 @@ export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
     items: [
       { label: "Gateway & Data", to: "/app/system/gateway", icon: "gateway", minRole: "supervisor" },
       { label: "Diagnostics", to: "/app/system/diagnostics", icon: "diagnostics", minRole: "supervisor" },
+      { label: "Config Deployment", to: "/app/system/config-deployment", icon: "migration", minRole: "admin" },
       { label: "Recovery", to: "/app/system/recovery", icon: "gateway", minRole: "admin" },
       { label: "Recovery Audit", to: "/app/system/recovery-audit", icon: "diagnostics", minRole: "admin" },
       { label: "Support Bundle", to: "/app/system/support-bundle", icon: "diagnostics", minRole: "admin" },
@@ -125,6 +126,7 @@ export const LEGACY_ROUTE_ALIASES: ReadonlyArray<readonly [string, string]> = [
   ["ai", "/app/analytics/advisory"],
   ["settings", "/app/system/gateway"],
   ["settings/diagnostics", "/app/system/diagnostics"],
+  ["config-deployment", "/app/system/config-deployment"],
   ["recovery", "/app/system/recovery"],
   ["recovery-audit", "/app/system/recovery-audit"],
   ["support-bundle", "/app/system/support-bundle"],

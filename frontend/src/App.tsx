@@ -66,6 +66,7 @@ const OeeDashboardPage = lazy(() => import("./pages/OeeDashboardPage"));
 const ReliabilityPage = lazy(() => import("./pages/ReliabilityPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
 const DiagnosticsPage = lazy(() => import("./pages/DiagnosticsPage"));
+const ConfigurationDeploymentPage = lazy(() => import("./pages/ConfigurationDeploymentPage"));
 const RecoveryPage = lazy(() => import("./pages/RecoveryPage"));
 const RecoveryAuditPage = lazy(() => import("./pages/RecoveryAuditPage"));
 const SupportBundlePage = lazy(() => import("./pages/SupportBundlePage"));
@@ -127,6 +128,7 @@ export default function App() {
         <Route path="analytics/advisory" element={roleView("supervisor", <AiOperations />)} />
         <Route path="system/gateway" element={roleView("supervisor", <SettingsPage />)} />
         <Route path="system/diagnostics" element={roleView("supervisor", <DiagnosticsPage />)} />
+        <Route path="system/config-deployment" element={roleView("admin", <ConfigurationDeploymentPage />)} />
         <Route path="system/recovery" element={roleView("admin", <RecoveryPage />)} />
         <Route path="system/recovery-audit" element={roleView("admin", <RecoveryAuditPage />)} />
         <Route path="system/support-bundle" element={roleView("admin", <SupportBundlePage />)} />

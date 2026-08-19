@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using EdgeGateway.Core.Deployment;
 using EdgeGateway.Host.Api;
 
@@ -18,6 +19,8 @@ public static class ConfigurationPackageEndpoints
         group.MapPost("/preflight", Preflight);
         group.MapPost("/stage", Stage);
         group.MapGet("/staged", ListStaged);
+        group.MapGet("/apply-plan", GetApplyPlan);
+        group.MapPost("/apply-plan", CreateApplyPlan);
     }
 
     private static async Task<IResult> Export(
@@ -58,10 +61,7 @@ public static class ConfigurationPackageEndpoints
     {
         try
         {
-            var actor = httpContext.User.FindFirstValue("sub")
-                ?? httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? httpContext.User.Identity?.Name
-                ?? "unknown";
+            var actor = ResolveActor(httpContext);
             var result = await service.StageAsync(package, actor, cancellationToken);
             return result.Staged
                 ? Results.Ok(result)
@@ -77,4 +77,39 @@ public static class ConfigurationPackageEndpoints
         ConfigurationPackageService service,
         CancellationToken cancellationToken) =>
         Results.Ok((await service.ListStagedAsync(cancellationToken)).ToList());
+
+    private static async Task<IResult> GetApplyPlan(
+        ConfigurationApplyPlanner planner,
+        CancellationToken cancellationToken) =>
+        Results.Ok(await planner.GetPlanAsync(cancellationToken));
+
+    private static async Task<IResult> CreateApplyPlan(
+        ConfigurationApplyPlanner planner,
+        ConfigurationApplyPlanRequest request,
+        HttpContext httpContext,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Results.Ok(await planner.PlanAsync(
+                request.PackageId,
+                ResolveActor(httpContext),
+                request.Reason,
+                cancellationToken));
+        }
+        catch (FileNotFoundException ex)
+        {
+            return Results.NotFound(new ErrorResponse { Error = ex.Message });
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or InvalidDataException or JsonException)
+        {
+            return Results.Conflict(new ErrorResponse { Error = ex.Message });
+        }
+    }
+
+    private static string ResolveActor(HttpContext httpContext) =>
+        httpContext.User.FindFirstValue("sub")
+        ?? httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
+        ?? httpContext.User.Identity?.Name
+        ?? "unknown";
 }

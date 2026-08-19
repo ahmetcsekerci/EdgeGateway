@@ -9,10 +9,12 @@ public static class ConfigurationPackageRuntimeExtensions
     {
         services.AddSingleton<ConfigurationPackageTrustStore>();
         services.AddSingleton<ConfigurationPackageService>();
+        services.AddSingleton<ConfigurationApplyPlanner>();
         services.Configure<JsonOptions>(options =>
         {
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, ConfigurationPackageJsonContext.Default);
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, ConfigurationPackageApiJsonContext.Default);
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, ConfigurationApplyJsonContext.Default);
         });
         return services;
     }
