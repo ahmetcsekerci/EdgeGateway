@@ -70,6 +70,7 @@ export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
     items: [
       { label: "Gateway & Data", to: "/app/system/gateway", icon: "gateway", minRole: "supervisor" },
       { label: "Diagnostics", to: "/app/system/diagnostics", icon: "diagnostics", minRole: "supervisor" },
+      { label: "Support Bundle", to: "/app/system/support-bundle", icon: "diagnostics", minRole: "admin" },
     ],
   },
 ];
@@ -122,6 +123,7 @@ export const LEGACY_ROUTE_ALIASES: ReadonlyArray<readonly [string, string]> = [
   ["ai", "/app/analytics/advisory"],
   ["settings", "/app/system/gateway"],
   ["settings/diagnostics", "/app/system/diagnostics"],
+  ["support-bundle", "/app/system/support-bundle"],
 ];
 
 export function visibleNavigation(role: RbacRole): ProductNavigationGroup[] {

@@ -1,5 +1,6 @@
 using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Analytics;
+using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Deployment;
 using EdgeGateway.Host.Maintenance;
 using EdgeGateway.Host.Migration;
@@ -107,12 +108,13 @@ public sealed class ModuleCatalog
         foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);
         services.AddIncidentRuntime();
         services.AddReliabilityRuntime();
-        // P23 is composed after both AiModule and the incident runtime are registered.
-        // Its provider can read evidence and call the optional LLM, but has no control
-        // service dependency and exposes only an advisory endpoint.
         services.AddOperationsAdvisorRuntime();
         services.AddMigrationRuntime();
         services.AddConfigurationPackageRuntime();
+        // P24 spans diagnostics plus read-only inventory across product modules. It is
+        // composed after all repositories and the ModuleCatalog itself can be resolved
+        // lazily when an admin requests a bundle. No database/process-value export is performed.
+        services.AddSupportBundleRuntime();
         services.AddHostedService<ReleaseStateCommitService>();
         services.AddSingleton(this);
     }
@@ -125,5 +127,6 @@ public sealed class ModuleCatalog
         app.MapOperationsAdvisorRuntime();
         app.MapMigrationRuntime();
         app.MapConfigurationPackageRuntime();
+        app.MapSupportBundleRuntime();
     }
 }

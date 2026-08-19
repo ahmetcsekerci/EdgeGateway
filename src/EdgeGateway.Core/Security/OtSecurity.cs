@@ -42,7 +42,22 @@ public sealed class FileSecretProvider(string root) : ISecretProvider
 
 public static class SecretRedactor
 {
-    private static readonly string[] Sensitive = ["password", "secret", "token", "privatekey", "connectionstring"];
+    private static readonly string[] Sensitive =
+    [
+        "password", "passwd", "secret", "token", "privatekey", "private_key",
+        "connectionstring", "connection_string", "apikey", "api_key", "authorization",
+        "cookie", "credential", "clientsecret", "client_secret", "bearer"
+    ];
+
+    public static bool IsSensitiveKey(string? key) =>
+        !string.IsNullOrWhiteSpace(key) && Sensitive.Any(s => key.Contains(s, StringComparison.OrdinalIgnoreCase));
+
+    public static bool LooksSensitive(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && Sensitive.Any(s => value.Contains(s, StringComparison.OrdinalIgnoreCase));
+
     public static IReadOnlyDictionary<string, string?> Redact(IEnumerable<KeyValuePair<string, string?>> values) =>
-        values.ToDictionary(x => x.Key, x => Sensitive.Any(s => x.Key.Contains(s, StringComparison.OrdinalIgnoreCase)) ? "[REDACTED]" : x.Value);
+        values.ToDictionary(
+            x => x.Key,
+            x => IsSensitiveKey(x.Key) ? "[REDACTED]" : x.Value,
+            StringComparer.OrdinalIgnoreCase);
 }
