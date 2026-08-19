@@ -64,7 +64,33 @@ export interface RecoveryExecuteResponse {
   message: string;
 }
 
+export interface RecoveryAuditEntry {
+  formatVersion: number;
+  eventId: string;
+  atUtc: string;
+  actor: string;
+  action: string;
+  outcome: string;
+  planId: string | null;
+  backupFile: string | null;
+  sha256: string | null;
+  reason: string | null;
+  detail: string | null;
+  previousHash: string | null;
+  entryHash: string;
+}
+
+export interface RecoveryAuditHistory {
+  entries: RecoveryAuditEntry[];
+  integrityValid: boolean;
+  integrityError: string | null;
+  totalEntries: number;
+}
+
 export const getRecoveryStatus = () => apiRequest<RecoveryStatus>("/admin/recovery/status");
+
+export const getRecoveryAuditHistory = (limit = 100) =>
+  apiRequest<RecoveryAuditHistory>(`/admin/recovery/history?limit=${Math.max(1, Math.min(500, limit))}`);
 
 export const preflightRecovery = (fileName: string) =>
   apiRequest<RecoveryPreflightReport>("/admin/recovery/preflight", {

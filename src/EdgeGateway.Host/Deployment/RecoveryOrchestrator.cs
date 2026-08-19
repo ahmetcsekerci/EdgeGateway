@@ -63,12 +63,14 @@ public sealed class RecoveryRollbackStageRequest
 }
 
 /// <summary>
-/// Orchestrates the already hardened PendingRestoreBootstrap through a human-reviewable
+/// Orchestrates the hardened PendingRestoreBootstrap through a human-reviewable
 /// preflight -> stage -> execute workflow. It never copies the database itself.
+/// State-changing commands are recorded in the tamper-evident recovery audit ledger.
 /// </summary>
 public sealed class RecoveryOrchestrator(
     IConfiguration configuration,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    RecoveryAuditStore? auditStore = null)
 {
     public const int PlanFormatVersion = 1;
     private const string PlanFileName = "recovery-plan.json";
@@ -135,6 +137,7 @@ public sealed class RecoveryOrchestrator(
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(actor)) throw new ArgumentException("Authenticated actor is required.", nameof(actor));
+        var normalizedActor = actor.Trim();
         var normalizedReason = NormalizeReason(reason);
 
         await _gate.WaitAsync(cancellationToken);
@@ -142,11 +145,20 @@ public sealed class RecoveryOrchestrator(
         {
             var preflight = await PreflightAsync(fileName, cancellationToken);
             if (!preflight.Accepted || preflight.Sha256 is null || preflight.BackupRelease is null)
+            {
+                await AuditFailureAsync(
+                    normalizedActor, "Stage", fileName, null, normalizedReason,
+                    preflight.Error ?? "Backup preflight failed.", cancellationToken);
                 throw new InvalidOperationException(preflight.Error ?? "Backup preflight failed.");
+            }
 
             var current = await LoadPlanAsync(cancellationToken);
             if (current is { State: RecoveryPlanStates.Queued } && File.Exists(PendingMarkerPath()))
-                throw new InvalidOperationException("A recovery plan is already queued and awaiting restart.");
+            {
+                const string detail = "A recovery plan is already queued and awaiting restart.";
+                await AuditFailureAsync(normalizedActor, "Stage", preflight.BackupFile, preflight.Sha256, normalizedReason, detail, cancellationToken);
+                throw new InvalidOperationException(detail);
+            }
 
             var plan = new RecoveryPlan(
                 PlanFormatVersion,
@@ -154,12 +166,25 @@ public sealed class RecoveryOrchestrator(
                 preflight.BackupFile,
                 preflight.Sha256,
                 preflight.BackupRelease,
-                actor.Trim(),
+                normalizedActor,
                 normalizedReason,
                 source,
                 timeProvider.GetUtcNow(),
                 RecoveryPlanStates.Staged,
                 null);
+
+            // Audit authorization before persisting the state-changing plan. If the
+            // ledger is corrupt/unwritable, staging fails closed and no plan is saved.
+            await RequireAuditAsync(
+                normalizedActor,
+                source == "RollbackLastRestore" ? "RollbackStage" : "Stage",
+                "Authorized",
+                plan.PlanId,
+                plan.BackupFile,
+                plan.Sha256,
+                plan.Reason,
+                "Verified recovery plan authorized for staging.",
+                cancellationToken);
             await SavePlanAsync(plan, cancellationToken);
             return plan;
         }
@@ -171,6 +196,7 @@ public sealed class RecoveryOrchestrator(
 
     public async Task<RecoveryPlan> ExecuteAsync(
         string planId,
+        string? actor = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(planId)) throw new ArgumentException("Plan ID is required.", nameof(planId));
@@ -183,16 +209,46 @@ public sealed class RecoveryOrchestrator(
 
             var plan = await LoadPlanAsync(cancellationToken)
                 ?? throw new InvalidOperationException("No staged recovery plan exists.");
+            var commandActor = string.IsNullOrWhiteSpace(actor) ? plan.Actor : actor.Trim();
             if (!string.Equals(plan.PlanId, planId.Trim(), StringComparison.Ordinal))
+            {
+                await AuditFailureAsync(commandActor, "Execute", plan.BackupFile, plan.Sha256, plan.Reason,
+                    "Recovery plan ID does not match the currently staged plan.", cancellationToken, plan.PlanId);
                 throw new InvalidOperationException("Recovery plan ID does not match the currently staged plan.");
+            }
             if (!string.Equals(plan.State, RecoveryPlanStates.Staged, StringComparison.Ordinal))
-                throw new InvalidOperationException($"Recovery plan is in '{plan.State}' state and cannot be executed.");
+            {
+                var detail = $"Recovery plan is in '{plan.State}' state and cannot be executed.";
+                await AuditFailureAsync(commandActor, "Execute", plan.BackupFile, plan.Sha256, plan.Reason, detail, cancellationToken, plan.PlanId);
+                throw new InvalidOperationException(detail);
+            }
 
             var preflight = await PreflightAsync(plan.BackupFile, cancellationToken);
             if (!preflight.Accepted || preflight.Sha256 is null)
+            {
+                await AuditFailureAsync(commandActor, "Execute", plan.BackupFile, plan.Sha256, plan.Reason,
+                    preflight.Error ?? "Backup revalidation failed before execute.", cancellationToken, plan.PlanId);
                 throw new InvalidOperationException(preflight.Error ?? "Backup revalidation failed before execute.");
+            }
             if (!string.Equals(preflight.Sha256, plan.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Backup changed after staging. Recovery execution is blocked.");
+            {
+                const string detail = "Backup changed after staging. Recovery execution is blocked.";
+                await AuditFailureAsync(commandActor, "Execute", plan.BackupFile, preflight.Sha256, plan.Reason, detail, cancellationToken, plan.PlanId);
+                throw new InvalidOperationException(detail);
+            }
+
+            // A destructive restart-bound operation may proceed only after its exact
+            // plan/hash/actor have been durably appended to the audit chain.
+            await RequireAuditAsync(
+                commandActor,
+                "Execute",
+                "Authorized",
+                plan.PlanId,
+                plan.BackupFile,
+                plan.Sha256,
+                plan.Reason,
+                "Recovery execution authorized; backup was revalidated against the staged SHA-256.",
+                cancellationToken);
 
             var backupPath = ResolveBackupPath(plan.BackupFile);
             var pending = await PendingRestoreBootstrap.QueueAsync(
@@ -208,6 +264,16 @@ public sealed class RecoveryOrchestrator(
                 QueuedAtUtc = timeProvider.GetUtcNow(),
             };
             await SavePlanAsync(queued, cancellationToken);
+            await BestEffortAuditAsync(
+                commandActor,
+                "Execute",
+                "Queued",
+                queued.PlanId,
+                queued.BackupFile,
+                queued.Sha256,
+                queued.Reason,
+                "Verified restore marker persisted. Gateway restart is required.",
+                cancellationToken);
             return queued;
         }
         finally
@@ -221,10 +287,17 @@ public sealed class RecoveryOrchestrator(
         string actor,
         CancellationToken cancellationToken = default)
     {
-        var result = await LoadLastRestoreResultAsync(cancellationToken)
-            ?? throw new InvalidOperationException("No completed restore result exists.");
+        var result = await LoadLastRestoreResultAsync(cancellationToken);
+        if (result is null)
+        {
+            await AuditFailureAsync(actor, "RollbackStage", null, null, reason, "No completed restore result exists.", cancellationToken);
+            throw new InvalidOperationException("No completed restore result exists.");
+        }
         if (string.IsNullOrWhiteSpace(result.RollbackBackup))
+        {
+            await AuditFailureAsync(actor, "RollbackStage", null, null, reason, "The last restore did not produce a rollback backup.", cancellationToken);
             throw new InvalidOperationException("The last restore did not produce a rollback backup.");
+        }
 
         return await StageAsync(
             result.RollbackBackup,
@@ -262,6 +335,16 @@ public sealed class RecoveryOrchestrator(
         {
             var completed = plan with { State = RecoveryPlanStates.Completed };
             await SavePlanAsync(completed, cancellationToken);
+            await BestEffortAuditAsync(
+                "system",
+                "RestoreStartup",
+                "Completed",
+                completed.PlanId,
+                completed.BackupFile,
+                completed.Sha256,
+                completed.Reason,
+                $"Startup restore completed. Rollback artifact: {result.RollbackBackup ?? "none"}.",
+                cancellationToken);
             return new RecoveryStatus(
                 RecoveryPlanStates.Completed,
                 completed,
@@ -283,6 +366,56 @@ public sealed class RecoveryOrchestrator(
                 ? "Restore is queued. Gateway restart is required; startup will revalidate the selected backup before replacement."
                 : "Recovery plan is staged and has not modified the running database.");
     }
+
+    private async Task RequireAuditAsync(
+        string actor,
+        string action,
+        string outcome,
+        string? planId,
+        string? backupFile,
+        string? sha256,
+        string? reason,
+        string? detail,
+        CancellationToken cancellationToken)
+    {
+        if (auditStore is null) return;
+        await auditStore.AppendAsync(actor, action, outcome, planId, backupFile, sha256, reason, detail, cancellationToken);
+    }
+
+    private async Task BestEffortAuditAsync(
+        string actor,
+        string action,
+        string outcome,
+        string? planId,
+        string? backupFile,
+        string? sha256,
+        string? reason,
+        string? detail,
+        CancellationToken cancellationToken)
+    {
+        if (auditStore is null) return;
+        try
+        {
+            await auditStore.AppendAsync(actor, action, outcome, planId, backupFile, sha256, reason, detail, cancellationToken);
+        }
+        catch
+        {
+            // Authorization was already written before the state mutation. A secondary
+            // outcome entry must not turn a successfully queued recovery into a false
+            // API failure. Ledger integrity remains visible through /history.
+        }
+    }
+
+    private Task AuditFailureAsync(
+        string actor,
+        string action,
+        string? backupFile,
+        string? sha256,
+        string? reason,
+        string detail,
+        CancellationToken cancellationToken,
+        string? planId = null) =>
+        RequireAuditAsync(actor, action, "Rejected", planId, backupFile, sha256, reason, detail, cancellationToken);
 
     private RecoveryPreflightReport Rejected(string? fileName, string error, bool pending = false) => new(
         false,
@@ -400,6 +533,7 @@ public static class RecoveryEndpoints
         var group = app.MapGroup("/api/admin/recovery")
             .RequireAuthorization(RbacPolicies.RequireAdmin);
         group.MapGet("/status", Status);
+        group.MapGet("/history", History);
         group.MapPost("/preflight", Preflight);
         group.MapPost("/stage", Stage);
         group.MapPost("/execute", Execute);
@@ -411,11 +545,32 @@ public static class RecoveryEndpoints
         CancellationToken cancellationToken) =>
         service.GetStatusAsync(cancellationToken);
 
-    private static async Task<IResult> Preflight(
-        RecoveryOrchestrator service,
-        RecoveryStageRequest request,
+    private static Task<RecoveryAuditHistory> History(
+        RecoveryAuditStore audit,
+        int? limit,
         CancellationToken cancellationToken) =>
-        Results.Ok(await service.PreflightAsync(request.FileName, cancellationToken));
+        audit.ReadAsync(Math.Clamp(limit ?? 100, 1, 500), cancellationToken);
+
+    private static async Task<IResult> Preflight(
+        HttpContext http,
+        RecoveryOrchestrator service,
+        RecoveryAuditStore audit,
+        RecoveryStageRequest request,
+        CancellationToken cancellationToken)
+    {
+        var actor = JwtIdentity.ResolveUser(http.User);
+        var report = await service.PreflightAsync(request.FileName, cancellationToken);
+        await audit.AppendAsync(
+            actor,
+            "Preflight",
+            report.Accepted ? "Accepted" : "Rejected",
+            backupFile: report.BackupFile,
+            sha256: report.Sha256,
+            reason: request.Reason,
+            detail: report.Error ?? $"Compatibility={report.Compatibility}.",
+            cancellationToken: cancellationToken);
+        return Results.Ok(report);
+    }
 
     private static async Task<IResult> Stage(
         HttpContext http,
@@ -446,7 +601,10 @@ public static class RecoveryEndpoints
     {
         try
         {
-            var plan = await service.ExecuteAsync(request.PlanId, cancellationToken);
+            var plan = await service.ExecuteAsync(
+                request.PlanId,
+                JwtIdentity.ResolveUser(http.User),
+                cancellationToken);
             http.Response.OnCompleted(() =>
             {
                 lifetime.StopApplication();
@@ -496,9 +654,13 @@ public static class RecoveryRuntimeRegistration
 {
     public static IServiceCollection AddRecoveryRuntime(this IServiceCollection services)
     {
+        services.AddSingleton<RecoveryAuditStore>();
         services.AddSingleton<RecoveryOrchestrator>();
         services.Configure<Microsoft.AspNetCore.Http.Json.JsonOptions>(options =>
-            options.SerializerOptions.TypeInfoResolverChain.Insert(0, RecoveryJsonContext.Default));
+        {
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, RecoveryJsonContext.Default);
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, RecoveryAuditJsonContext.Default);
+        });
         return services;
     }
 

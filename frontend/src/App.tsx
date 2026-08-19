@@ -67,6 +67,7 @@ const ReliabilityPage = lazy(() => import("./pages/ReliabilityPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
 const DiagnosticsPage = lazy(() => import("./pages/DiagnosticsPage"));
 const RecoveryPage = lazy(() => import("./pages/RecoveryPage"));
+const RecoveryAuditPage = lazy(() => import("./pages/RecoveryAuditPage"));
 const SupportBundlePage = lazy(() => import("./pages/SupportBundlePage"));
 const WorkspacesPage = lazy(() => import("./pages/WorkspacesPage"));
 const VisualizationPage = lazy(() => import("./pages/VisualizationPage"));
@@ -127,6 +128,7 @@ export default function App() {
         <Route path="system/gateway" element={roleView("supervisor", <SettingsPage />)} />
         <Route path="system/diagnostics" element={roleView("supervisor", <DiagnosticsPage />)} />
         <Route path="system/recovery" element={roleView("admin", <RecoveryPage />)} />
+        <Route path="system/recovery-audit" element={roleView("admin", <RecoveryAuditPage />)} />
         <Route path="system/support-bundle" element={roleView("admin", <SupportBundlePage />)} />
         <Route path="system/users/org-chart" element={roleView("admin", <OrgChartPage />)} />
 
