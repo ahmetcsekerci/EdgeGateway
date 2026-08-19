@@ -5,7 +5,6 @@ on:
     branches:
       - master
       - 'agent/**'
-      - '!agent/field-release-gate'
       - 'feature/**'
   pull_request:
     branches:
@@ -15,12 +14,21 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/agent/field-release-gate' && github.sha || 'rolling' }}
   cancel-in-progress: true
+
+# Qualification branch policy:
+# - Ordinary commits on agent/field-release-gate consume no runner jobs.
+# - [qual-backend] backend diagnostics only
+# - [qual-static] backend + frontend compile/unit gate
+# - [qual-runtime] backend + frontend + Docker integration + failure/restart
+# - [qual-supply] backend + frontend + supply-chain gate
+# - [qual-full] all gates
 
 jobs:
   backend:
     name: Backend build and tests
+    if: github.ref != 'refs/heads/agent/field-release-gate' || github.event_name != 'push' || contains(github.event.head_commit.message, '[qual-')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -32,17 +40,28 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Restore
-        run: dotnet restore EdgeGateway.sln
+      - name: Backend gate
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            dotnet restore EdgeGateway.sln
+            dotnet build EdgeGateway.sln --configuration Release --no-restore
+            dotnet test tests/EdgeGateway.Core.Tests/EdgeGateway.Core.Tests.csproj --configuration Release --no-build
+          } 2>&1 | tee "$RUNNER_TEMP/backend-gate.log"
 
-      - name: Build
-        run: dotnet build EdgeGateway.sln --configuration Release --no-restore
-
-      - name: Test
-        run: dotnet test tests/EdgeGateway.Core.Tests/EdgeGateway.Core.Tests.csproj --configuration Release --no-build
+      - name: Upload backend diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualification-backend-${{ github.sha }}
+          path: ${{ runner.temp }}/backend-gate.log
+          if-no-files-found: error
+          retention-days: 3
 
   frontend:
     name: Frontend lint, unit, and build
+    if: github.ref != 'refs/heads/agent/field-release-gate' || github.event_name != 'push' || contains(github.event.head_commit.message, '[qual-static]') || contains(github.event.head_commit.message, '[qual-runtime]') || contains(github.event.head_commit.message, '[qual-supply]') || contains(github.event.head_commit.message, '[qual-full]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -73,51 +92,111 @@ jobs:
 
   integration:
     name: Docker integration smoke
+    if: github.ref != 'refs/heads/agent/field-release-gate' || github.event_name != 'push' || contains(github.event.head_commit.message, '[qual-runtime]') || contains(github.event.head_commit.message, '[qual-full]')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: [backend, frontend]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Integration smoke
         run: ./scripts/ci/integration-smoke.sh
 
   failure:
     name: Failure and restart smoke
+    if: github.ref != 'refs/heads/agent/field-release-gate' || github.event_name != 'push' || contains(github.event.head_commit.message, '[qual-runtime]') || contains(github.event.head_commit.message, '[qual-full]')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: [backend, frontend]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Failure smoke
         run: ./scripts/ci/failure-smoke.sh
 
   supply-chain:
     name: Supply-chain release gate
+    if: github.ref != 'refs/heads/agent/field-release-gate' || github.event_name != 'push' || contains(github.event.head_commit.message, '[qual-supply]') || contains(github.event.head_commit.message, '[qual-full]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [backend, frontend]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
-
       - name: Audit
         run: ./scripts/ci/supply-chain-gate.sh
+
+  qualification-evidence:
+    name: Persist qualification evidence
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/agent/field-release-gate' && contains(github.event.head_commit.message, '[qual-')
+    needs: [backend, frontend, integration, failure, supply-chain]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout qualification head
+        uses: actions/checkout@v4
+        with:
+          ref: agent/field-release-gate
+
+      - name: Download backend diagnostics
+        if: needs.backend.result == 'failure'
+        uses: actions/download-artifact@v4
+        with:
+          name: qualification-backend-${{ github.sha }}
+          path: ${{ runner.temp }}/qualification-backend
+
+      - name: Record gate result
+        env:
+          QUAL_COMMIT: ${{ github.sha }}
+          QUAL_MESSAGE: ${{ github.event.head_commit.message }}
+          BACKEND_RESULT: ${{ needs.backend.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
+          FAILURE_RESULT: ${{ needs.failure.result }}
+          SUPPLY_RESULT: ${{ needs.supply-chain.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p docs/operations/qualification
+          if [[ "$QUAL_MESSAGE" == *"[qual-full]"* ]]; then gate="full";
+          elif [[ "$QUAL_MESSAGE" == *"[qual-runtime]"* ]]; then gate="runtime";
+          elif [[ "$QUAL_MESSAGE" == *"[qual-supply]"* ]]; then gate="supply";
+          elif [[ "$QUAL_MESSAGE" == *"[qual-backend]"* ]]; then gate="backend";
+          else gate="static"; fi
+          generated="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          cat > "docs/operations/qualification/latest-${gate}.md" <<EOF
+          # EdgeGateway RC qualification evidence
+
+          - Gate: ${gate}
+          - Qualified commit: ${QUAL_COMMIT}
+          - Generated UTC: ${generated}
+          - Backend: ${BACKEND_RESULT}
+          - Frontend: ${FRONTEND_RESULT}
+          - Docker integration: ${INTEGRATION_RESULT}
+          - Failure/restart: ${FAILURE_RESULT}
+          - Supply-chain: ${SUPPLY_RESULT}
+          EOF
+          if [[ "$BACKEND_RESULT" == "failure" && -f "$RUNNER_TEMP/qualification-backend/backend-gate.log" ]]; then
+            tail -n 250 "$RUNNER_TEMP/qualification-backend/backend-gate.log" > "docs/operations/qualification/latest-backend.log"
+          else
+            rm -f docs/operations/qualification/latest-backend.log
+          fi
+          git config user.name "EdgeGateway Qualification Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add docs/operations/qualification/
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "qualification: record ${gate} gate evidence"
+          git push origin HEAD:agent/field-release-gate

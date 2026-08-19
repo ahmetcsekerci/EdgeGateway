@@ -41,7 +41,9 @@ public sealed class ConfigurationApplyPlannerTests
         }
         """;
 
-        var changes = ConfigurationChangeSetBuilder.Compare(current, target);
+        var changes = ConfigurationChangeSetBuilder.Compare(
+            ConfigurationSemanticNormalizer.Normalize(current),
+            ConfigurationSemanticNormalizer.Normalize(target));
         var tags = changes.Single(x => x.Domain == "Tags");
         var runtime = changes.Single(x => x.Domain == "Runtime settings");
         var scada = changes.Single(x => x.Domain == "SCADA engineering");
@@ -60,7 +62,9 @@ public sealed class ConfigurationApplyPlannerTests
         const string current = """{"connections":[],"tags":[],"dataRoutes":[],"sites":[],"assets":[],"devices":[],"assetTemplates":[],"layouts":[],"scadaEngineering":{},"alarmRules":[],"runtime":{"deadband":0.5}}""";
         const string target = """{"connections":[],"tags":[],"dataRoutes":[],"sites":[],"assets":[],"devices":[],"assetTemplates":[],"layouts":[],"scadaEngineering":{},"alarmRules":[],"runtime":{"deadband":1.0}}""";
 
-        var runtime = ConfigurationChangeSetBuilder.Compare(current, target)
+        var runtime = ConfigurationChangeSetBuilder.Compare(
+                ConfigurationSemanticNormalizer.Normalize(current),
+                ConfigurationSemanticNormalizer.Normalize(target))
             .Single(x => x.Domain == "Runtime settings");
 
         Assert.Equal(1, runtime.ChangedCount);
