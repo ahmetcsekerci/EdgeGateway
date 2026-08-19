@@ -27,10 +27,6 @@ export interface ProductNavigationGroup {
   items: ProductNavigationItem[];
 }
 
-/**
- * C1 product navigation. Entries represent working destinations only. Role checks
- * improve discoverability; backend authorization remains the security boundary.
- */
 export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
   {
     label: "Operations",
@@ -62,6 +58,7 @@ export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
     label: "Analytics",
     items: [
       { label: "OEE & Downtime", to: "/app/analytics/oee", icon: "oee", minRole: "viewer" },
+      { label: "Reliability", to: "/app/analytics/reliability", icon: "diagnostics", minRole: "viewer" },
       { label: "Management Dashboards", to: "/dashboard", icon: "dashboard", minRole: "viewer" },
       { label: "Reports", to: "/app/analytics/reports", icon: "reports", minRole: "supervisor" },
       { label: "Advisory Analytics", to: "/app/analytics/advisory", icon: "advisory", minRole: "supervisor" },
@@ -118,6 +115,7 @@ export const LEGACY_ROUTE_ALIASES: ReadonlyArray<readonly [string, string]> = [
   ["dashboard/designer", "/app/engineering/visualization/dashboards"],
   ["maintenance", "/app/maintenance/work-orders"],
   ["oee", "/app/analytics/oee"],
+  ["reliability", "/app/analytics/reliability"],
   ["reports", "/app/analytics/reports"],
   ["ai", "/app/analytics/advisory"],
   ["settings", "/app/system/gateway"],

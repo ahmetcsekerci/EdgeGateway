@@ -1,3 +1,4 @@
+using EdgeGateway.Host.Analytics;
 using EdgeGateway.Host.Deployment;
 using EdgeGateway.Host.Maintenance;
 using EdgeGateway.Host.Migration;
@@ -101,27 +102,17 @@ public sealed class ModuleCatalog
     public void RegisterServices(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         ProductionSecurityHardening.Apply(services, configuration, environment);
-        // Restore is intentionally applied before any module can instantiate a
-        // SqliteConnectionFactory or migrator. A failed verification aborts startup.
         PendingRestoreBootstrap.ApplyIfPending(configuration);
-        // A restored database may rewrite release-state to the release that produced
-        // the backup. Validate that state before migrations and capture an automatic
-        // pre-upgrade safety backup whenever binary/schema identity changes.
         ReleaseStateBootstrap.PrepareBeforeMigration(configuration);
 
         foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);
-        // P16 consumes persisted canonical alarm state rather than creating a
-        // data-plane dependency on the maintenance intelligence plane.
         services.AddIncidentRuntime();
-        // Phase 2 brownfield validation consumes canonical tags/current snapshots but
-        // never writes process values; the incumbent SCADA remains authoritative.
+        // P22 consumes the durable incident repository registered above. Keeping this
+        // outside the alarm data-plane avoids a reverse dependency from alarms into
+        // maintenance/reliability intelligence.
+        services.AddReliabilityRuntime();
         services.AddMigrationRuntime();
-        // P21 is deliberately composed after all product modules because a portable
-        // site package spans connections, tags, assets, SCADA, alarms and routes.
-        // This runtime is export/preflight/stage only; it does not mutate live config.
         services.AddConfigurationPackageRuntime();
-        // IHostedService.StartAsync runs after Program.cs completes migration/seed work,
-        // so the new release marker is committed only after a successful upgrade.
         services.AddHostedService<ReleaseStateCommitService>();
         services.AddSingleton(this);
     }
@@ -130,6 +121,7 @@ public sealed class ModuleCatalog
     {
         foreach (var module in OrderedModules()) module.MapEndpoints(app);
         app.MapIncidentRuntime();
+        app.MapReliabilityRuntime();
         app.MapMigrationRuntime();
         app.MapConfigurationPackageRuntime();
     }
