@@ -53,6 +53,7 @@ public sealed record ConfigurationActivationStatus(
 /// </summary>
 public sealed class ConfigurationActivationCoordinator(
     ConfigurationApplyPlanner planner,
+    ISqliteConnectionFactory liveDatabase,
     IConfiguration configuration,
     TimeProvider timeProvider)
 {
@@ -89,6 +90,14 @@ public sealed class ConfigurationActivationCoordinator(
                 throw new InvalidOperationException("Apply plan has no semantic configuration changes.");
 
             var package = await planner.LoadPlannedPackageAsync(plan, cancellationToken);
+            var targetDocument = JsonSerializer.Deserialize(
+                package.ConfigurationJson,
+                ConfigurationPackageJsonContext.Default.PortableConfigurationDocument)
+                ?? throw new InvalidDataException("Signed configuration payload is empty.");
+            // SCADA removals are not visible as ordinary array removals in older plan
+            // files, so enforce the non-destructive boundary explicitly before restart.
+            ScadaConfigurationDeployment.EnsureNonDestructive(liveDatabase, targetDocument.ScadaEngineering);
+
             var currentHash = await planner.CaptureCurrentSemanticHashAsync(package, cancellationToken);
             if (!string.Equals(currentHash, plan.CurrentConfigurationSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Live configuration changed after planning. Generate a new apply plan before activation.");
@@ -139,14 +148,14 @@ public sealed class ConfigurationActivationCoordinator(
                 "ActivationQueued",
                 pending,
                 result,
-                "Activation is immutable and restart-bound. Database and runtime-config candidates are validated before either becomes authoritative.")
+                "Activation is immutable and restart-bound. Database, runtime-config and Published SCADA candidates are validated before becoming authoritative.")
             : result is not null
                 ? new ConfigurationActivationStatus(
                     result.Succeeded ? "Activated" : "ActivationFailed",
                     null,
                     result,
                     result.Succeeded
-                        ? "The signed package was applied through coordinated startup activation. A verified pre-activation database rollback backup is available."
+                        ? "The signed package was applied through coordinated startup activation. SCADA changes were published as local target revisions and a verified pre-activation rollback backup is available."
                         : "Startup activation failed or was recovered fail-closed; the pre-activation configuration was restored when commit had begun.")
                 : new ConfigurationActivationStatus("Idle", null, null, "No configuration activation is queued.");
     }
@@ -158,10 +167,6 @@ public sealed class ConfigurationActivationCoordinator(
             throw new InvalidOperationException(
                 "Configuration activation is add/update-only until explicit retire/archive semantics are available. Cannot remove: " +
                 string.Join(", ", removals.Select(x => x.Domain)) + ".");
-
-        var scada = plan.Domains.FirstOrDefault(x => string.Equals(x.Domain, "SCADA engineering", StringComparison.Ordinal));
-        if (scada is { TotalChanges: > 0 })
-            throw new InvalidOperationException("SCADA engineering revisions require revision-aware activation and are reserved for R3D.");
     }
 
     private string StateRoot() => ReleaseStateBootstrap.ResolveStateRoot(configuration);
@@ -181,8 +186,8 @@ public sealed class ConfigurationActivationCoordinator(
 
 /// <summary>
 /// Executes a queued signed configuration deployment before runtime services open the
-/// database. It clones the latest live DB, prepares the target runtime config, proves
-/// the coordinated candidate matches the signed target semantically, then commits both
+/// database. It clones the latest live DB, prepares target runtime and SCADA revisions,
+/// proves the coordinated candidate matches the signed target semantically, then commits
 /// persistence layers behind a crash-recoverable transaction journal.
 /// </summary>
 public static class PendingConfigurationActivationBootstrap
@@ -259,6 +264,7 @@ public static class PendingConfigurationActivationBootstrap
 
             var livePath = PendingRestoreBootstrap.ResolveDatabasePath(configuration);
             var liveFactory = Factory(livePath);
+            ScadaConfigurationDeployment.EnsureNonDestructive(liveFactory, document.ScadaEngineering);
             var runtime = CoordinatedRuntimeConfigActivation.CurrentEffective(configuration, loadedRuntimeConfig);
             var runtimeCandidate = CoordinatedRuntimeConfigActivation.PrepareCandidate(document.Runtime, configuration);
 
@@ -277,7 +283,11 @@ public static class PendingConfigurationActivationBootstrap
             VacuumInto(liveFactory, candidatePath);
 
             var candidateFactory = Factory(candidatePath);
-            ApplySupportedDocument(candidateFactory, document);
+            ApplySupportedDocument(
+                candidateFactory,
+                document,
+                request.Actor,
+                $"Signed package {request.PackageId}; plan {request.PlanId}; {request.Reason}");
             BackupArtifactIntegrity.EnsureSqliteHealthyAsync(candidatePath).GetAwaiter().GetResult();
 
             var candidateDocument = Capture(candidateFactory, runtimeCandidate.Effective, request.PackageId);
@@ -288,7 +298,7 @@ public static class PendingConfigurationActivationBootstrap
             var targetSemantic = ConfigurationChangeSetBuilder.ComputeSemanticHash(
                 ConfigurationSemanticNormalizer.Normalize(package.ConfigurationJson));
             if (!string.Equals(candidateSemantic, targetSemantic, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Prepared database/runtime candidate does not semantically match the signed configuration package.");
+                throw new InvalidDataException("Prepared database/runtime/SCADA candidate does not semantically match the signed configuration package.");
 
             var candidateMetadata = BackupArtifactIntegrity.CreateMetadataAsync(
                 candidatePath,
@@ -396,7 +406,9 @@ public static class PendingConfigurationActivationBootstrap
 
     private static void ApplySupportedDocument(
         ISqliteConnectionFactory factory,
-        PortableConfigurationDocument document)
+        PortableConfigurationDocument document,
+        string actor,
+        string summary)
     {
         var adapters = new SqliteAdapterInstanceRepository(factory);
         var tags = new SqliteTagRepository(factory);
@@ -442,6 +454,10 @@ public static class PendingConfigurationActivationBootstrap
                 throw new InvalidOperationException($"Data route '{portableRoute.Id}' requires a target-side password before activation.");
             routes.UpsertAsync(portableRoute.ToRuntime(existing?.Password)).GetAwaiter().GetResult();
         }
+
+        // R3D: source revisions are never copied. Desired Published content becomes a
+        // new target-local Draft → Validated → Published revision on the candidate DB.
+        ScadaConfigurationDeployment.ApplyPublished(factory, document.ScadaEngineering, actor, summary);
 
         foreach (var layout in document.Layouts.OrderBy(x => x.Id, StringComparer.Ordinal))
             layouts.SaveAsync(layout).GetAwaiter().GetResult();

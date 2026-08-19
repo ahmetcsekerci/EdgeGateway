@@ -275,7 +275,9 @@ public static class ConfigurationChangeSetBuilder
         new("Devices", "devices", "id"),
         new("Asset templates", "assetTemplates", "id"),
         new("Layouts", "layouts", "id"),
-        new("SCADA engineering", "scadaEngineering", null),
+        // ConfigurationSemanticNormalizer projects Published screens/templates into a
+        // stable array with identities screen:<id> / template:<id>.
+        new("SCADA engineering", "scadaEngineering", "id"),
         new("Alarm rules", "alarmRules", "id"),
         new("Runtime settings", "runtime", null),
     ];
