@@ -45,6 +45,7 @@ export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
       { label: "Asset Model", to: "/app/engineering/assets", icon: "assets", minRole: "supervisor" },
       { label: "Tags", to: "/app/engineering/tags", icon: "tags", minRole: "supervisor" },
       { label: "Migration Studio", to: "/app/engineering/migrations", icon: "migration", minRole: "supervisor" },
+      { label: "Cutover", to: "/app/engineering/cutover", icon: "migration", minRole: "supervisor" },
       { label: "Visualization", to: "/app/engineering/visualization", icon: "visualization", minRole: "admin" },
     ],
   },

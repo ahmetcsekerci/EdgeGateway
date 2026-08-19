@@ -74,6 +74,7 @@ const WorkspacesPage = lazy(() => import("./pages/WorkspacesPage"));
 const VisualizationPage = lazy(() => import("./pages/VisualizationPage"));
 const AssetModelPage = lazy(() => import("./pages/AssetModelPage"));
 const MigrationStudioPage = lazy(() => import("./pages/MigrationStudioPage"));
+const CutoverPage = lazy(() => import("./pages/CutoverPage"));
 
 function view(element: ReactNode): ReactNode {
   return <AppErrorBoundary scope="page"><Suspense fallback={<PageFallback />}>{element}</Suspense></AppErrorBoundary>;
@@ -112,6 +113,7 @@ export default function App() {
         <Route path="engineering/data-routes" element={roleView("supervisor", <DataRoutesPage />)} />
         <Route path="engineering/assets" element={roleView("supervisor", <AssetModelPage />)} />
         <Route path="engineering/migrations" element={roleView("supervisor", <MigrationStudioPage />)} />
+        <Route path="engineering/cutover" element={roleView("supervisor", <CutoverPage />)} />
         <Route path="engineering/visualization" element={roleView("admin", <VisualizationPage />)} />
         <Route
           path="engineering/visualization/process-screens"

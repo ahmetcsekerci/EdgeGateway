@@ -10,8 +10,13 @@ public static class MigrationRuntimeRegistration
     {
         services.AddSingleton<IMigrationRepository, SqliteMigrationRepository>();
         services.AddSingleton<BrownfieldMigrationService>();
+        services.AddSingleton<CutoverRepository>();
+        services.AddSingleton<CutoverOrchestrator>();
         services.ConfigureHttpJsonOptions(options =>
-            options.SerializerOptions.TypeInfoResolverChain.Insert(0, MigrationJsonContext.Default));
+        {
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, MigrationJsonContext.Default);
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, CutoverApiJsonContext.Default);
+        });
         services.AddHostedService<MigrationSchemaHostedService>();
         return services;
     }
@@ -19,6 +24,7 @@ public static class MigrationRuntimeRegistration
     public static WebApplication MapMigrationRuntime(this WebApplication app)
     {
         app.MapMigrationApi();
+        app.MapCutoverApi();
         return app;
     }
 }
