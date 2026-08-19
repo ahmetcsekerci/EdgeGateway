@@ -8,6 +8,7 @@ using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Assets;
 using EdgeGateway.Host.Config;
 using EdgeGateway.Host.Connectivity;
+using EdgeGateway.Host.Field;
 using EdgeGateway.Host.HighAvailability;
 using EdgeGateway.Host.Kpi;
 using EdgeGateway.Host.Maintenance;
@@ -187,8 +188,37 @@ internal sealed class AiModule() : EdgeModuleBase(EdgeGatewayModules.AiAdvisory,
     public override void MapEndpoints(WebApplication app)=>app.MapAiApi();
 }
 
-internal sealed class SystemModule() : EdgeModuleBase(EdgeGatewayModules.System, "Diagnostics, backup and system APIs", ModulePlane.Presentation, [EdgeGatewayModules.Platform,EdgeGatewayModules.HighAvailability], ["Api/Diagnostics", "Api/Backup", "Api/Metrics"])
+internal sealed class SystemModule() : EdgeModuleBase(
+    EdgeGatewayModules.System,
+    "Diagnostics, recovery, deployment and field lifecycle APIs",
+    ModulePlane.Presentation,
+    [
+        EdgeGatewayModules.Platform,
+        EdgeGatewayModules.HighAvailability,
+        EdgeGatewayModules.Assets,
+        EdgeGatewayModules.Connectivity,
+        EdgeGatewayModules.Tags,
+        EdgeGatewayModules.Historian,
+        EdgeGatewayModules.Alarms,
+        EdgeGatewayModules.Visualization,
+        EdgeGatewayModules.Maintenance
+    ],
+    ["Api/Diagnostics", "Api/Backup", "Api/Metrics", "Deployment", "Migration", "Field"])
 {
-    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e){s.AddSingleton<SystemDiagnosticsSampler>();s.AddSingleton<HubConnectionCounter>();s.AddSingleton<DiagnosticsService>();}
-    public override void MapEndpoints(WebApplication app){app.MapHealthChecks();app.MapDiagnosticsEndpoints();app.MapBackupEndpoints();app.MapMetricsEndpoints();}
+    public override void RegisterServices(IServiceCollection s,IConfiguration c,IHostEnvironment e)
+    {
+        s.AddSingleton<SystemDiagnosticsSampler>();
+        s.AddSingleton<HubConnectionCounter>();
+        s.AddSingleton<DiagnosticsService>();
+        s.AddFieldLifecycleRuntime(c, e);
+    }
+
+    public override void MapEndpoints(WebApplication app)
+    {
+        app.MapHealthChecks();
+        app.MapDiagnosticsEndpoints();
+        app.MapBackupEndpoints();
+        app.MapMetricsEndpoints();
+        app.MapFieldLifecycleRuntime();
+    }
 }

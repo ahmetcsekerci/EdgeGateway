@@ -45,6 +45,7 @@ export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
       { label: "Asset Model", to: "/app/engineering/assets", icon: "assets", minRole: "supervisor" },
       { label: "Tags", to: "/app/engineering/tags", icon: "tags", minRole: "supervisor" },
       { label: "Migration Studio", to: "/app/engineering/migrations", icon: "migration", minRole: "supervisor" },
+      { label: "Commissioning", to: "/app/engineering/commissioning", icon: "migration", minRole: "supervisor" },
       { label: "Cutover", to: "/app/engineering/cutover", icon: "migration", minRole: "supervisor" },
       { label: "Visualization", to: "/app/engineering/visualization", icon: "visualization", minRole: "admin" },
     ],
@@ -71,6 +72,7 @@ export const PRODUCT_NAVIGATION: ProductNavigationGroup[] = [
     items: [
       { label: "Gateway & Data", to: "/app/system/gateway", icon: "gateway", minRole: "supervisor" },
       { label: "Diagnostics", to: "/app/system/diagnostics", icon: "diagnostics", minRole: "supervisor" },
+      { label: "Field Readiness", to: "/app/system/field-readiness", icon: "diagnostics", minRole: "admin" },
       { label: "Config Deployment", to: "/app/system/config-deployment", icon: "migration", minRole: "admin" },
       { label: "Recovery", to: "/app/system/recovery", icon: "gateway", minRole: "admin" },
       { label: "Recovery Audit", to: "/app/system/recovery-audit", icon: "diagnostics", minRole: "admin" },
