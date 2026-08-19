@@ -1,6 +1,7 @@
 using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Analytics;
 using EdgeGateway.Host.Api;
+using EdgeGateway.Host.Config;
 using EdgeGateway.Host.Deployment;
 using EdgeGateway.Host.Maintenance;
 using EdgeGateway.Host.Migration;
@@ -103,12 +104,20 @@ public sealed class ModuleCatalog
     {
         ProductionSecurityHardening.Apply(services, configuration, environment);
 
+        // Program.cs has already loaded RuntimeConfig and registered the exact instance
+        // that workers will consume. Coordinated activation therefore receives that
+        // instance and refreshes it in-place after config.json commits, avoiding a
+        // second restart just to make the new runtime settings visible.
+        var loadedRuntimeConfig = services
+            .LastOrDefault(x => x.ServiceType == typeof(RuntimeConfig))?
+            .ImplementationInstance as RuntimeConfig;
+
         // Restore remains the highest-priority recovery operation. If a restore and a
         // signed-config activation marker somehow coexist, restore runs first; the
         // activation baseline check then rejects any stale plan rather than overwriting
         // the newly restored configuration.
         PendingRestoreBootstrap.ApplyIfPending(configuration);
-        PendingConfigurationActivationBootstrap.ApplyIfPending(configuration);
+        PendingConfigurationActivationBootstrap.ApplyIfPending(configuration, loadedRuntimeConfig);
         ReleaseStateBootstrap.PrepareBeforeMigration(configuration);
 
         foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);

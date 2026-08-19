@@ -67,8 +67,6 @@ export default function ConfigurationDeploymentPage() {
     if (plan.totalChanges === 0) blockers.push("The plan has no semantic configuration changes.");
     const removed = plan.domains.filter((domain) => domain.removedCount > 0);
     if (removed.length > 0) blockers.push(`Removal requires explicit retire/archive semantics: ${removed.map((domain) => domain.domain).join(", ")}.`);
-    const runtime = plan.domains.find((domain) => domain.domain === "Runtime settings");
-    if (runtime && runtime.totalChanges > 0) blockers.push("Runtime settings are outside SQLite and require the separate atomic runtime-config phase.");
     const scada = plan.domains.find((domain) => domain.domain === "SCADA engineering");
     if (scada && scada.totalChanges > 0) blockers.push("SCADA engineering revisions require the separate revision-aware activation phase.");
     if (plan.state !== "Planned") blockers.push(`Only a fresh Planned change set can be queued; current state is ${plan.state}.`);
@@ -119,8 +117,8 @@ export default function ConfigurationDeploymentPage() {
   const queueActivation = async () => {
     if (!plan || activationBlockers.length > 0) return;
     if (!window.confirm(
-      `Queue signed configuration package "${plan.packageId}" for restart-bound activation?\n\n` +
-      "The gateway process will stop after the request is persisted. On the next start, EdgeGateway will clone the latest live database, apply and validate the package on that clone, create a rollback point, and only then replace the live database.",
+      `Queue signed configuration package "${plan.packageId}" for coordinated restart-bound activation?\n\n` +
+      "The gateway process will stop after the request is persisted. On the next start, EdgeGateway will validate the latest live database and runtime configuration, prepare signed candidates, create rollback artifacts, and commit the supported configuration as one coordinated startup operation.",
     )) return;
 
     try {
@@ -131,7 +129,7 @@ export default function ConfigurationDeploymentPage() {
         phase: "ActivationQueued",
         pending,
         lastResult: activation?.lastResult ?? null,
-        detail: "Activation request persisted. Gateway restart is required.",
+        detail: "Coordinated activation request persisted. Gateway restart is required.",
       });
       setPlan({ ...plan, state: "ActivationQueued" });
     } catch (err) {
@@ -150,7 +148,7 @@ export default function ConfigurationDeploymentPage() {
           </div>
           <h1 className="text-2xl font-semibold text-white">Configuration Deployment</h1>
           <p className="mt-1 max-w-3xl text-sm text-gray-400">
-            Verify and stage a portable site package, review its semantic change set, then use restart-bound activation for supported DB-backed add/update changes.
+            Verify and stage a portable site package, review its semantic change set, then activate supported database and runtime settings together behind restart-bound rollback protection.
           </p>
         </div>
         <button
@@ -331,8 +329,8 @@ export default function ConfigurationDeploymentPage() {
               <div className="flex items-start gap-2">
                 <ShieldCheck size={14} className="mt-0.5 shrink-0" />
                 <div>
-                  <div className="font-medium">R3B restart-bound activation is eligible</div>
-                  <div className="mt-1 text-emerald-200/75">No removals, runtime-config changes or SCADA-engineering revisions are present. The startup bootstrap will create the candidate from the latest live DB, verify semantic equality to the signed package, create a rollback point and only then replace the live DB.</div>
+                  <div className="font-medium">Coordinated restart-bound activation is eligible</div>
+                  <div className="mt-1 text-emerald-200/75">No destructive removals or SCADA revision changes are present. Database-backed configuration and runtime config.json changes are validated against the signed target together. A transaction journal and rollback artifacts protect startup from partial commit or power-loss recovery.</div>
                 </div>
               </div>
             </div>

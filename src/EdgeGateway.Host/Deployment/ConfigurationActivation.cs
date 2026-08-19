@@ -46,10 +46,10 @@ public sealed record ConfigurationActivationStatus(
     string? Detail);
 
 /// <summary>
-/// Queues only an immutable activation intent. The candidate database is deliberately
-/// NOT built while the gateway is running because that would snapshot historian and
-/// maintenance state too early. Candidate construction happens at the next process
-/// start before product workers open SQLite.
+/// Queues only an immutable activation intent. The candidate database and runtime
+/// configuration are deliberately NOT built while the gateway is running because that
+/// would snapshot historian/maintenance state too early. Candidate construction happens
+/// at the next process start before product workers open SQLite.
 /// </summary>
 public sealed class ConfigurationActivationCoordinator(
     ConfigurationApplyPlanner planner,
@@ -139,15 +139,15 @@ public sealed class ConfigurationActivationCoordinator(
                 "ActivationQueued",
                 pending,
                 result,
-                "Activation is immutable and restart-bound. The candidate database will be created from the latest live database before workers start.")
+                "Activation is immutable and restart-bound. Database and runtime-config candidates are validated before either becomes authoritative.")
             : result is not null
                 ? new ConfigurationActivationStatus(
                     result.Succeeded ? "Activated" : "ActivationFailed",
                     null,
                     result,
                     result.Succeeded
-                        ? "The signed package was applied through a validated startup candidate. A verified pre-activation rollback backup is available."
-                        : "The startup candidate was rejected and the live database was left unchanged.")
+                        ? "The signed package was applied through coordinated startup activation. A verified pre-activation database rollback backup is available."
+                        : "Startup activation failed or was recovered fail-closed; the pre-activation configuration was restored when commit had begun.")
                 : new ConfigurationActivationStatus("Idle", null, null, "No configuration activation is queued.");
     }
 
@@ -156,16 +156,12 @@ public sealed class ConfigurationActivationCoordinator(
         var removals = plan.Domains.Where(x => x.RemovedCount > 0).ToList();
         if (removals.Count > 0)
             throw new InvalidOperationException(
-                "R3B activation is add/update-only. Explicit retire/archive semantics are required before removing: " +
+                "Configuration activation is add/update-only until explicit retire/archive semantics are available. Cannot remove: " +
                 string.Join(", ", removals.Select(x => x.Domain)) + ".");
-
-        var runtime = plan.Domains.FirstOrDefault(x => string.Equals(x.Domain, "Runtime settings", StringComparison.Ordinal));
-        if (runtime is { TotalChanges: > 0 })
-            throw new InvalidOperationException("Runtime settings are stored outside SQLite and require the separate atomic runtime-config activation phase.");
 
         var scada = plan.Domains.FirstOrDefault(x => string.Equals(x.Domain, "SCADA engineering", StringComparison.Ordinal));
         if (scada is { TotalChanges: > 0 })
-            throw new InvalidOperationException("SCADA engineering revisions require revision-aware activation and are not applied by R3B v1.");
+            throw new InvalidOperationException("SCADA engineering revisions require revision-aware activation and are reserved for R3D.");
     }
 
     private string StateRoot() => ReleaseStateBootstrap.ResolveStateRoot(configuration);
@@ -185,9 +181,9 @@ public sealed class ConfigurationActivationCoordinator(
 
 /// <summary>
 /// Executes a queued signed configuration deployment before runtime services open the
-/// database. It clones the latest live DB, applies only supported configuration domains
-/// to that clone, proves the clone matches the signed target semantically, then delegates
-/// the actual replacement/rollback/HA publication to PendingRestoreBootstrap.
+/// database. It clones the latest live DB, prepares the target runtime config, proves
+/// the coordinated candidate matches the signed target semantically, then commits both
+/// persistence layers behind a crash-recoverable transaction journal.
 /// </summary>
 public static class PendingConfigurationActivationBootstrap
 {
@@ -196,15 +192,43 @@ public static class PendingConfigurationActivationBootstrap
     private const string ResultFileName = "configuration-activation-result.json";
     private const string PlanFileName = "configuration-apply-plan.json";
 
-    public static ConfigurationActivationResult? ApplyIfPending(IConfiguration configuration)
+    public static ConfigurationActivationResult? ApplyIfPending(
+        IConfiguration configuration,
+        RuntimeConfig? loadedRuntimeConfig = null)
     {
         var root = ReleaseStateBootstrap.ResolveStateRoot(configuration);
         var packageRoot = Path.Combine(root, "configuration-packages");
         var requestPath = Path.Combine(packageRoot, RequestFileName);
+
+        var interrupted = CoordinatedRuntimeConfigActivation.RecoverInterrupted(
+            configuration,
+            root,
+            loadedRuntimeConfig);
+        if (interrupted is not null)
+        {
+            var recovered = new ConfigurationActivationResult(
+                CurrentFormatVersion,
+                interrupted.RequestId,
+                interrupted.PlanId,
+                interrupted.PackageId,
+                false,
+                null,
+                null,
+                Path.GetFileName(interrupted.DatabaseRollbackPath),
+                "A previous coordinated configuration activation was interrupted. Pre-activation database and runtime configuration were restored before startup.",
+                DateTimeOffset.UtcNow);
+            Directory.CreateDirectory(packageRoot);
+            WriteResult(packageRoot, recovered);
+            TryMarkPlanFailed(Path.Combine(packageRoot, PlanFileName));
+            try { File.Delete(requestPath); } catch { }
+            return recovered;
+        }
+
         if (!File.Exists(requestPath)) return null;
 
         ConfigurationActivationRequest? request = null;
         string? candidatePath = null;
+        CoordinatedRuntimeActivationJournal? transaction = null;
         try
         {
             request = ReadRequired(
@@ -235,14 +259,16 @@ public static class PendingConfigurationActivationBootstrap
 
             var livePath = PendingRestoreBootstrap.ResolveDatabasePath(configuration);
             var liveFactory = Factory(livePath);
-            var runtime = RuntimeConfigStore.Load();
+            var runtime = CoordinatedRuntimeConfigActivation.CurrentEffective(configuration, loadedRuntimeConfig);
+            var runtimeCandidate = CoordinatedRuntimeConfigActivation.PrepareCandidate(document.Runtime, configuration);
+
             var liveDocument = Capture(liveFactory, runtime, request.PackageId);
             var liveHash = ConfigurationChangeSetBuilder.ComputeSemanticHash(
                 ConfigurationSemanticNormalizer.Normalize(JsonSerializer.Serialize(
                     liveDocument,
                     ConfigurationPackageJsonContext.Default.PortableConfigurationDocument)));
             if (!string.Equals(liveHash, request.BaselineSemanticSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Live configuration changed after activation was queued. Candidate activation was cancelled without changing the database.");
+                throw new InvalidOperationException("Live configuration changed after activation was queued. Candidate activation was cancelled without changing persistent configuration.");
 
             var backups = Path.Combine(root, "backups");
             Directory.CreateDirectory(backups);
@@ -254,7 +280,7 @@ public static class PendingConfigurationActivationBootstrap
             ApplySupportedDocument(candidateFactory, document);
             BackupArtifactIntegrity.EnsureSqliteHealthyAsync(candidatePath).GetAwaiter().GetResult();
 
-            var candidateDocument = Capture(candidateFactory, runtime, request.PackageId);
+            var candidateDocument = Capture(candidateFactory, runtimeCandidate.Effective, request.PackageId);
             var candidateSemantic = ConfigurationChangeSetBuilder.ComputeSemanticHash(
                 ConfigurationSemanticNormalizer.Normalize(JsonSerializer.Serialize(
                     candidateDocument,
@@ -262,14 +288,24 @@ public static class PendingConfigurationActivationBootstrap
             var targetSemantic = ConfigurationChangeSetBuilder.ComputeSemanticHash(
                 ConfigurationSemanticNormalizer.Normalize(package.ConfigurationJson));
             if (!string.Equals(candidateSemantic, targetSemantic, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Prepared candidate does not semantically match the signed configuration package.");
+                throw new InvalidDataException("Prepared database/runtime candidate does not semantically match the signed configuration package.");
 
             var candidateMetadata = BackupArtifactIntegrity.CreateMetadataAsync(
                 candidatePath,
                 ReleaseCatalog.Current).GetAwaiter().GetResult();
+
+            // From this point forward a power loss may leave one persistence layer
+            // committed and the other untouched. The durable journal owns recovery.
+            transaction = CoordinatedRuntimeConfigActivation.Begin(configuration, root, request);
+
             PendingRestoreBootstrap.QueueAsync(candidatePath, root).GetAwaiter().GetResult();
             var restore = PendingRestoreBootstrap.ApplyIfPending(configuration, root, backups)
                 ?? throw new InvalidOperationException("Configuration candidate restore did not execute.");
+
+            CoordinatedRuntimeConfigActivation.CommitRuntime(
+                configuration,
+                runtimeCandidate,
+                loadedRuntimeConfig);
 
             var result = new ConfigurationActivationResult(
                 CurrentFormatVersion,
@@ -285,11 +321,18 @@ public static class PendingConfigurationActivationBootstrap
             WriteResult(packageRoot, result);
             WritePlanState(planPath, plan, ConfigurationApplyPlanStates.Activated);
             File.Delete(requestPath);
+            CoordinatedRuntimeConfigActivation.Complete(root, transaction);
             return result;
         }
         catch (Exception ex)
         {
+            var rollbackError = CoordinatedRuntimeConfigActivation.RollbackAfterFailure(
+                configuration,
+                root,
+                transaction,
+                loadedRuntimeConfig);
             if (candidatePath is not null) DeleteArtifacts(candidatePath);
+            var error = rollbackError is null ? ex.Message : $"{ex.Message} {rollbackError}";
             var failed = new ConfigurationActivationResult(
                 CurrentFormatVersion,
                 request?.RequestId ?? "unknown",
@@ -298,8 +341,8 @@ public static class PendingConfigurationActivationBootstrap
                 false,
                 null,
                 null,
-                null,
-                ex.Message,
+                transaction is null ? null : Path.GetFileName(transaction.DatabaseRollbackPath),
+                error,
                 DateTimeOffset.UtcNow);
             Directory.CreateDirectory(packageRoot);
             WriteResult(packageRoot, failed);
