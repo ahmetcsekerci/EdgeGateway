@@ -23,6 +23,18 @@ import UserManagement from "./UserManagement";
 import { useAuth } from "@/auth/AuthContext";
 import { Link } from "react-router-dom";
 
+// Backup listing gained integrity metadata in the hardened recovery work. The shared
+// frontend BackupInfo contract is intentionally kept backward-compatible here until
+// API types are consolidated/generated from the server contract.
+type VerifiedBackupInfo = BackupInfo & {
+  verified?: boolean;
+  sha256?: string | null;
+  integrityError?: string | null;
+  productMajor?: number | null;
+  productMinor?: number | null;
+  schemaVersion?: number | null;
+};
+
 function formatBytes(bytes: number): string {
   if (bytes === 0) return "0 B";
   const units = ["B", "KB", "MB", "GB"];
@@ -40,7 +52,7 @@ export default function SettingsPage() {
   const { hasRole } = useAuth();
   const [tab, setTab] = useState<"general" | "users">("general");
 
-  const [backups, setBackups] = useState<BackupInfo[]>([]);
+  const [backups, setBackups] = useState<VerifiedBackupInfo[]>([]);
   const [loadingBackups, setLoadingBackups] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
@@ -250,8 +262,8 @@ export default function SettingsPage() {
                         <span className="truncate font-mono text-xs" title={backup.fileName}>{backup.fileName}</span>
                       </div>
                       <div className="col-span-2">
-                        <span className={`rounded border px-2 py-0.5 text-[10px] ${backup.verified ? "border-emerald-800 text-emerald-300" : "border-red-800 text-red-300"}`} title={backup.integrityError ?? undefined}>
-                          {backup.verified ? "VERIFIED" : "INVALID"}
+                        <span className={`rounded border px-2 py-0.5 text-[10px] ${backup.verified === true ? "border-emerald-800 text-emerald-300" : "border-red-800 text-red-300"}`} title={backup.integrityError ?? undefined}>
+                          {backup.verified === true ? "VERIFIED" : "INVALID"}
                         </span>
                       </div>
                       <div className="col-span-2 text-gray-400">{formatBytes(backup.sizeBytes)}</div>

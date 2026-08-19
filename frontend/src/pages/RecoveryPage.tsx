@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, DatabaseBackup, Play, RefreshCw, RotateCcw, ShieldCheck } from "lucide-react";
 import { createBackup, getBackups } from "@/api/client";
 import type { BackupInfo } from "@/api/types";
@@ -12,6 +12,18 @@ import {
   type RecoveryPreflightReport,
   type RecoveryStatus,
 } from "@/api/recovery";
+
+// R1 extended the backend BackupInfo contract with integrity/release metadata.
+// Keep the page compatible with the older shared frontend contract until the API
+// types are regenerated/consolidated; all added fields are optional at this boundary.
+type VerifiedBackupInfo = BackupInfo & {
+  verified?: boolean;
+  sha256?: string | null;
+  integrityError?: string | null;
+  productMajor?: number | null;
+  productMinor?: number | null;
+  schemaVersion?: number | null;
+};
 
 function formatBytes(bytes: number | null): string {
   if (bytes == null || !Number.isFinite(bytes)) return "—";
@@ -27,7 +39,7 @@ function errorText(error: unknown): string {
 }
 
 export default function RecoveryPage() {
-  const [backups, setBackups] = useState<BackupInfo[]>([]);
+  const [backups, setBackups] = useState<VerifiedBackupInfo[]>([]);
   const [status, setStatus] = useState<RecoveryStatus | null>(null);
   const [selectedFile, setSelectedFile] = useState("");
   const [preflight, setPreflight] = useState<RecoveryPreflightReport | null>(null);
@@ -51,11 +63,6 @@ export default function RecoveryPage() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
-
-  const selectedBackup = useMemo(
-    () => backups.find((backup) => backup.fileName === selectedFile) ?? null,
-    [backups, selectedFile],
-  );
 
   async function createFreshBackup() {
     try {
@@ -177,7 +184,7 @@ export default function RecoveryPage() {
         <div className="mt-3 grid gap-2 lg:grid-cols-2">
           {backups.length === 0 && <div className="rounded border border-dashed border-gray-800 p-4 text-xs text-gray-500">No backups available.</div>}
           {backups.map((backup) => <button key={backup.fileName} type="button" onClick={() => { setSelectedFile(backup.fileName); setPreflight(null); setPlan(null); setConfirmation(""); }} className={`rounded border p-3 text-left ${selectedFile === backup.fileName ? "border-industrial-600 bg-industrial-950/30" : "border-gray-800 bg-gray-950/40 hover:border-gray-700"}`}>
-            <div className="flex items-center justify-between gap-3"><span className="truncate font-mono text-xs text-gray-200">{backup.fileName}</span><span className={`rounded border px-2 py-0.5 text-[10px] ${backup.verified ? "border-emerald-800 text-emerald-300" : "border-red-800 text-red-300"}`}>{backup.verified ? "VERIFIED" : "INVALID"}</span></div>
+            <div className="flex items-center justify-between gap-3"><span className="truncate font-mono text-xs text-gray-200">{backup.fileName}</span><span className={`rounded border px-2 py-0.5 text-[10px] ${backup.verified === true ? "border-emerald-800 text-emerald-300" : "border-red-800 text-red-300"}`}>{backup.verified === true ? "VERIFIED" : "INVALID"}</span></div>
             <div className="mt-2 text-[10px] text-gray-500">{formatBytes(backup.sizeBytes)} · {new Date(backup.createdAt).toLocaleString()} · release {backup.productMajor ?? "?"}.{backup.productMinor ?? "?"}/schema {backup.schemaVersion ?? "?"}</div>
           </button>)}
         </div>

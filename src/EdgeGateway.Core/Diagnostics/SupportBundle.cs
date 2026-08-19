@@ -100,7 +100,7 @@ public static class SupportBundleGenerator
     private static string ValidateEntryName(string value)
     {
         if (string.IsNullOrWhiteSpace(value)
-            || value.StartsWith('/', StringComparison.Ordinal)
+            || value.StartsWith("/", StringComparison.Ordinal)
             || value.Contains("..", StringComparison.Ordinal)
             || value.Contains('\\'))
             throw new InvalidDataException("Support bundle entry name is unsafe.");

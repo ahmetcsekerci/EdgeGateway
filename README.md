@@ -19,10 +19,14 @@ Open `http://localhost:8080`. Before production use, supply a unique `Jwt__Secre
 - Multi-instance industrial protocol adapters with diagnostics and commissioning evidence.
 - Quality/provenance-aware local historian, alarms and bounded trends.
 - Process visualization, kiosk runtime and audited select-before-operate controls.
-- Work-order, OEE, energy and reporting workflows; incident and reliability-analysis domain foundations are not yet runtime features.
+- Work-order, incident, OEE, energy, reliability-analysis and reporting workflows.
+- Evidence-cited Operations Advisor with advisory-only provider fallback and mandatory human review boundaries.
+- Verified hot backups plus Admin-only preflight → stage → execute recovery, restart-bound restore and verified rollback artifacts.
+- Tamper-evident local recovery audit ledger with actor, plan, SHA-256, reason and outcome evidence.
+- Signed portable configuration export, target/schema/secret preflight, staging, semantic change planning and restart-bound DB-backed activation.
 - HA fencing and durable store-and-forward synchronization.
-- Fleet-heartbeat and signed configuration-package foundations (not a fleet-management runtime).
-- Optional layout/anomaly assistance; the evidence-based Operations Advisor remains a foundation only.
+- Fleet-heartbeat foundations (not a fleet-management runtime).
+- Optional layout/anomaly assistance; intelligence providers are not part of the process-control authority chain.
 
 ## Documentation
 
@@ -32,9 +36,13 @@ Open `http://localhost:8080`. Before production use, supply a unique `Jwt__Secre
 
 ## Honest operational limits
 
-This is not a safety PLC, safety instrumented system, or deterministic real-time controller. Runtime backup endpoints are not yet converged with the separate validation primitives, and restore is not yet a staged rollback-capable workflow. HA fencing is implemented, but only standalone Level 0 operation is currently claimed; higher availability levels still require field failure evidence. Fleet foundations and AI do not provide remote PLC control. Validate device behavior, retention sizing, certificate policy and recovery time against the plant's risk assessment before production use.
+This is not a safety PLC, safety instrumented system, or deterministic real-time controller. Recovery and signed-configuration deployment are implemented as restart-bound workflows so the running process is never left on a partially applied database configuration; they still require site-specific commissioning and recovery-time evidence before a production claim.
 
-## Development gates
+Signed configuration activation currently supports **add/update-only DB-backed domains**. It deliberately rejects destructive removals, external `config.json` runtime-setting changes and SCADA-engineering revision changes. Those need explicit retire/archive semantics, coordinated runtime-config rollback, and revision-aware SCADA activation rather than unsafe best-effort writes. Target-side passwords are never packaged; required credentials must already exist on the destination and are preserved during activation.
+
+HA fencing is implemented, but only standalone Level 0 operation is currently claimed; higher availability levels still require field failure evidence. Fleet foundations and AI do not provide remote PLC control. Validate device behavior, retention sizing, certificate policy, rollback behavior and recovery time against the plant's risk assessment before production use.
+
+## Local development gates
 
 ```bash
 dotnet restore EdgeGateway.sln

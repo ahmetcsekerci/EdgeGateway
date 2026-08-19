@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, FileCheck2, Loader2, RefreshCw, ShieldCheck, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileCheck2, Loader2, Power, RefreshCw, ShieldCheck, Upload } from "lucide-react";
 import {
   createConfigurationApplyPlan,
+  getConfigurationActivationStatus,
   getConfigurationApplyPlan,
   getConfigurationPackageTrust,
   listStagedConfigurationPackages,
   preflightConfigurationPackage,
+  queueConfigurationActivation,
   stageConfigurationPackage,
+  type ConfigurationActivationStatus,
   type ConfigurationApplyPlan,
   type ConfigurationPackage,
   type ConfigurationPackagePreflightReport,
@@ -22,6 +25,7 @@ export default function ConfigurationDeploymentPage() {
   const [trust, setTrust] = useState<ConfigurationPackageTrustInfo | null>(null);
   const [staged, setStaged] = useState<StagedConfigurationPackageInfo[]>([]);
   const [plan, setPlan] = useState<ConfigurationApplyPlan | null>(null);
+  const [activation, setActivation] = useState<ConfigurationActivationStatus | null>(null);
   const [selectedPackageId, setSelectedPackageId] = useState("");
   const [reason, setReason] = useState("");
   const [preflight, setPreflight] = useState<ConfigurationPackagePreflightReport | null>(null);
@@ -32,14 +36,16 @@ export default function ConfigurationDeploymentPage() {
     try {
       setBusy(true);
       setError("");
-      const [trustInfo, stagedPackages, currentPlan] = await Promise.all([
+      const [trustInfo, stagedPackages, currentPlan, activationStatus] = await Promise.all([
         getConfigurationPackageTrust(),
         listStagedConfigurationPackages(),
         getConfigurationApplyPlan(),
+        getConfigurationActivationStatus(),
       ]);
       setTrust(trustInfo);
       setStaged(stagedPackages);
       setPlan(currentPlan);
+      setActivation(activationStatus);
       setSelectedPackageId((current) => current || stagedPackages[0]?.packageId || "");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -54,6 +60,21 @@ export default function ConfigurationDeploymentPage() {
     () => staged.find((item) => item.packageId === selectedPackageId) ?? null,
     [staged, selectedPackageId],
   );
+
+  const activationBlockers = useMemo(() => {
+    if (!plan) return [] as string[];
+    const blockers: string[] = [];
+    if (plan.totalChanges === 0) blockers.push("The plan has no semantic configuration changes.");
+    const removed = plan.domains.filter((domain) => domain.removedCount > 0);
+    if (removed.length > 0) blockers.push(`Removal requires explicit retire/archive semantics: ${removed.map((domain) => domain.domain).join(", ")}.`);
+    const runtime = plan.domains.find((domain) => domain.domain === "Runtime settings");
+    if (runtime && runtime.totalChanges > 0) blockers.push("Runtime settings are outside SQLite and require the separate atomic runtime-config phase.");
+    const scada = plan.domains.find((domain) => domain.domain === "SCADA engineering");
+    if (scada && scada.totalChanges > 0) blockers.push("SCADA engineering revisions require the separate revision-aware activation phase.");
+    if (plan.state !== "Planned") blockers.push(`Only a fresh Planned change set can be queued; current state is ${plan.state}.`);
+    if (activation?.phase === "ActivationQueued") blockers.push("Another configuration activation is already queued.");
+    return blockers;
+  }, [plan, activation]);
 
   const importPackage = async (file: File | null) => {
     if (!file) return;
@@ -85,9 +106,36 @@ export default function ConfigurationDeploymentPage() {
     try {
       setBusy(true);
       setError("");
-      setPlan(await createConfigurationApplyPlan(selectedPackageId, reason));
+      const created = await createConfigurationApplyPlan(selectedPackageId, reason);
+      setPlan(created);
+      setActivation(await getConfigurationActivationStatus());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Apply planning failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const queueActivation = async () => {
+    if (!plan || activationBlockers.length > 0) return;
+    if (!window.confirm(
+      `Queue signed configuration package "${plan.packageId}" for restart-bound activation?\n\n` +
+      "The gateway process will stop after the request is persisted. On the next start, EdgeGateway will clone the latest live database, apply and validate the package on that clone, create a rollback point, and only then replace the live database.",
+    )) return;
+
+    try {
+      setBusy(true);
+      setError("");
+      const pending = await queueConfigurationActivation(plan.planId);
+      setActivation({
+        phase: "ActivationQueued",
+        pending,
+        lastResult: activation?.lastResult ?? null,
+        detail: "Activation request persisted. Gateway restart is required.",
+      });
+      setPlan({ ...plan, state: "ActivationQueued" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Activation queueing failed.");
     } finally {
       setBusy(false);
     }
@@ -102,7 +150,7 @@ export default function ConfigurationDeploymentPage() {
           </div>
           <h1 className="text-2xl font-semibold text-white">Configuration Deployment</h1>
           <p className="mt-1 max-w-3xl text-sm text-gray-400">
-            Import, verify and stage portable site configuration, then generate an immutable change plan. This phase does not modify live configuration.
+            Verify and stage a portable site package, review its semantic change set, then use restart-bound activation for supported DB-backed add/update changes.
           </p>
         </div>
         <button
@@ -117,6 +165,30 @@ export default function ConfigurationDeploymentPage() {
 
       {error && (
         <div className="rounded border border-red-900/60 bg-red-950/30 px-4 py-3 text-sm text-red-300">{error}</div>
+      )}
+
+      {activation && activation.phase !== "Idle" && (
+        <section className={`rounded-lg border p-4 ${activation.phase === "ActivationFailed" ? "border-red-800 bg-red-950/20" : activation.phase === "Activated" ? "border-emerald-800 bg-emerald-950/20" : "border-amber-800 bg-amber-950/20"}`}>
+          <div className="flex items-start gap-3">
+            {activation.phase === "ActivationFailed"
+              ? <AlertTriangle size={20} className="mt-0.5 shrink-0 text-red-300" />
+              : <Power size={20} className="mt-0.5 shrink-0 text-amber-300" />}
+            <div className="min-w-0">
+              <div className="font-medium text-white">Configuration activation · {activation.phase}</div>
+              <div className="mt-1 text-xs text-gray-400">{activation.detail}</div>
+              {activation.pending && (
+                <div className="mt-2 font-mono text-[10px] text-gray-500">request {shortHash(activation.pending.requestId)} · package {activation.pending.packageId}</div>
+              )}
+              {activation.lastResult && (
+                <div className="mt-2 space-y-1 text-xs text-gray-400">
+                  {activation.lastResult.error && <div className="text-red-300">{activation.lastResult.error}</div>}
+                  {activation.lastResult.candidateBackup && <div>Validated candidate: <span className="font-mono text-gray-300">{activation.lastResult.candidateBackup}</span></div>}
+                  {activation.lastResult.rollbackBackup && <div>Pre-activation rollback: <span className="font-mono text-emerald-300">{activation.lastResult.rollbackBackup}</span></div>}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
       )}
 
       <section className="grid gap-4 xl:grid-cols-2">
@@ -198,7 +270,7 @@ export default function ConfigurationDeploymentPage() {
           <button
             type="button"
             onClick={() => void createPlan()}
-            disabled={busy || !selected}
+            disabled={busy || !selected || activation?.phase === "ActivationQueued"}
             className="inline-flex items-center justify-center gap-2 rounded bg-cyan-700 px-4 py-2 text-sm font-medium text-white hover:bg-cyan-600 disabled:opacity-40"
           >
             {busy ? <Loader2 size={15} className="animate-spin" /> : <FileCheck2 size={15} />}
@@ -213,12 +285,12 @@ export default function ConfigurationDeploymentPage() {
             <div>
               <div className="text-xs font-semibold uppercase tracking-wide text-cyan-300">Immutable apply plan</div>
               <div className="mt-1 font-mono text-sm text-white">{plan.packageId} · {plan.state}</div>
-              <div className="mt-1 text-xs text-gray-400">{plan.totalChanges} logical changes · created by {plan.actor} · restart required</div>
+              <div className="mt-1 text-xs text-gray-400">{plan.totalChanges} semantic changes · created by {plan.actor} · restart required</div>
             </div>
             <div className="text-right font-mono text-[10px] text-gray-500">
               <div title={plan.planId}>plan {shortHash(plan.planId)}</div>
               <div title={plan.packageSha256}>target {shortHash(plan.packageSha256)}</div>
-              <div title={plan.currentConfigurationSha256}>current {shortHash(plan.currentConfigurationSha256)}</div>
+              <div title={plan.currentConfigurationSha256}>baseline {shortHash(plan.currentConfigurationSha256)}</div>
             </div>
           </div>
 
@@ -249,9 +321,33 @@ export default function ConfigurationDeploymentPage() {
             </table>
           </div>
 
-          <div className="flex items-start gap-2 rounded border border-blue-900/60 bg-blue-950/20 px-3 py-2 text-xs text-blue-200">
-            <ShieldCheck size={14} className="mt-0.5 shrink-0" />
-            R3A is planning-only. Live repositories and runtime configuration have not been modified. Activation becomes available only after the restart-bound R3B candidate workflow is prepared.
+          {activationBlockers.length > 0 ? (
+            <div className="rounded border border-amber-800/60 bg-amber-950/20 px-3 py-3 text-xs text-amber-200">
+              <div className="mb-1 flex items-center gap-2 font-medium"><AlertTriangle size={14} /> Activation is intentionally blocked</div>
+              {activationBlockers.map((blocker) => <div key={blocker} className="mt-1">• {blocker}</div>)}
+            </div>
+          ) : (
+            <div className="rounded border border-emerald-800/60 bg-emerald-950/20 px-3 py-3 text-xs text-emerald-200">
+              <div className="flex items-start gap-2">
+                <ShieldCheck size={14} className="mt-0.5 shrink-0" />
+                <div>
+                  <div className="font-medium">R3B restart-bound activation is eligible</div>
+                  <div className="mt-1 text-emerald-200/75">No removals, runtime-config changes or SCADA-engineering revisions are present. The startup bootstrap will create the candidate from the latest live DB, verify semantic equality to the signed package, create a rollback point and only then replace the live DB.</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void queueActivation()}
+              disabled={busy || activationBlockers.length > 0}
+              className="inline-flex items-center gap-2 rounded bg-amber-700 px-4 py-2 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-40"
+            >
+              {busy ? <Loader2 size={15} className="animate-spin" /> : <Power size={15} />}
+              Queue Restart-Bound Activation
+            </button>
           </div>
         </section>
       )}

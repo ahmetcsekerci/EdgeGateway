@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using EdgeGateway.Core.Deployment;
 using EdgeGateway.Host.Api;
+using Microsoft.Extensions.Hosting;
 
 namespace EdgeGateway.Host.Deployment;
 
@@ -21,6 +22,8 @@ public static class ConfigurationPackageEndpoints
         group.MapGet("/staged", ListStaged);
         group.MapGet("/apply-plan", GetApplyPlan);
         group.MapPost("/apply-plan", CreateApplyPlan);
+        group.MapGet("/activation-status", GetActivationStatus);
+        group.MapPost("/apply-plan/queue-activation", QueueActivation);
     }
 
     private static async Task<IResult> Export(
@@ -102,6 +105,37 @@ public static class ConfigurationPackageEndpoints
             return Results.NotFound(new ErrorResponse { Error = ex.Message });
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or InvalidDataException or JsonException)
+        {
+            return Results.Conflict(new ErrorResponse { Error = ex.Message });
+        }
+    }
+
+    private static async Task<IResult> GetActivationStatus(
+        ConfigurationActivationCoordinator activation,
+        CancellationToken cancellationToken) =>
+        Results.Ok(await activation.GetStatusAsync(cancellationToken));
+
+    private static async Task<IResult> QueueActivation(
+        ConfigurationActivationCoordinator activation,
+        ConfigurationActivationQueueRequest request,
+        HttpContext httpContext,
+        IHostApplicationLifetime lifetime,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var queued = await activation.QueueAsync(
+                request.PlanId,
+                ResolveActor(httpContext),
+                cancellationToken);
+            httpContext.Response.OnCompleted(() =>
+            {
+                lifetime.StopApplication();
+                return Task.CompletedTask;
+            });
+            return Results.Ok(queued);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or InvalidDataException or IOException)
         {
             return Results.Conflict(new ErrorResponse { Error = ex.Message });
         }

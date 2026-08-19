@@ -166,7 +166,7 @@ public sealed class DeepSeekOperationsAdvisoryProvider(DeepSeekClient client) : 
             var root = document.RootElement;
             var observed = ReadStrings(root, "observedFacts", 20);
             var hypotheses = ReadStrings(root, "hypotheses", 12);
-            var review = ReadStrings(root, "humanReviewRequired", 12);
+            var review = ReadStrings(root, "humanReviewRequired", 12).ToList();
             var citationIds = ReadStrings(root, "citationIds", 50).ToHashSet(StringComparer.Ordinal);
             var allowed = context.Evidence.ToDictionary(item => item.Id, StringComparer.Ordinal);
             var citations = citationIds.Where(allowed.ContainsKey).Select(id => allowed[id]).ToList();

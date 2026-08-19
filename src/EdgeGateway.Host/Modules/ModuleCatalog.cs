@@ -102,7 +102,13 @@ public sealed class ModuleCatalog
     public void RegisterServices(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         ProductionSecurityHardening.Apply(services, configuration, environment);
+
+        // Restore remains the highest-priority recovery operation. If a restore and a
+        // signed-config activation marker somehow coexist, restore runs first; the
+        // activation baseline check then rejects any stale plan rather than overwriting
+        // the newly restored configuration.
         PendingRestoreBootstrap.ApplyIfPending(configuration);
+        PendingConfigurationActivationBootstrap.ApplyIfPending(configuration);
         ReleaseStateBootstrap.PrepareBeforeMigration(configuration);
 
         foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);
@@ -112,9 +118,6 @@ public sealed class ModuleCatalog
         services.AddMigrationRuntime();
         services.AddConfigurationPackageRuntime();
         services.AddSupportBundleRuntime();
-        // R1 wraps the existing verified, restart-bound restore bootstrap with an
-        // explicit preflight/stage/execute state machine. It does not replace the
-        // low-level database copy or HA publication logic.
         services.AddRecoveryRuntime();
         services.AddHostedService<ReleaseStateCommitService>();
         services.AddSingleton(this);

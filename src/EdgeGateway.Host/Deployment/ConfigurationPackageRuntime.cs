@@ -244,14 +244,15 @@ public sealed class ConfigurationPackageService(
         List<string> warnings,
         CancellationToken cancellationToken)
     {
-        var existingRoutes = (await routes.ListAsync(cancellationToken))
-            .ToDictionary(x => x.Id, StringComparer.Ordinal);
-
         foreach (var route in document.DataRoutes.Where(x => x.RequiresPassword))
         {
-            if (existingRoutes.TryGetValue(route.Id, out var existing) && !string.IsNullOrEmpty(existing.Password))
+            // ListAsync intentionally redacts credentials. Secret presence checks must
+            // use the single-route internal repository read without ever returning the
+            // password through the package/preflight API.
+            var existing = await routes.GetAsync(route.Id, cancellationToken);
+            if (!string.IsNullOrEmpty(existing?.Password))
             {
-                warnings.Add($"Data route '{route.Id}' will require preservation of its target-side password during apply.");
+                warnings.Add($"Data route '{route.Id}' will preserve its target-side password during apply.");
                 continue;
             }
 

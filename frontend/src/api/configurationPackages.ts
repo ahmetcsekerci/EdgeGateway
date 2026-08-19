@@ -80,6 +80,38 @@ export interface ConfigurationApplyPlan {
   domains: ConfigurationDomainChange[];
 }
 
+export interface ConfigurationActivationRequest {
+  formatVersion: number;
+  requestId: string;
+  planId: string;
+  packageId: string;
+  packageSha256: string;
+  baselineSemanticSha256: string;
+  actor: string;
+  reason: string;
+  queuedAtUtc: string;
+}
+
+export interface ConfigurationActivationResult {
+  formatVersion: number;
+  requestId: string;
+  planId: string;
+  packageId: string;
+  succeeded: boolean;
+  candidateBackup: string | null;
+  candidateSha256: string | null;
+  rollbackBackup: string | null;
+  error: string | null;
+  completedAtUtc: string;
+}
+
+export interface ConfigurationActivationStatus {
+  phase: string;
+  pending: ConfigurationActivationRequest | null;
+  lastResult: ConfigurationActivationResult | null;
+  detail: string | null;
+}
+
 export const getConfigurationPackageTrust = () =>
   apiRequest<ConfigurationPackageTrustInfo>("/admin/configuration-packages/trust");
 
@@ -105,4 +137,14 @@ export const createConfigurationApplyPlan = (packageId: string, reason: string) 
   apiRequest<ConfigurationApplyPlan>("/admin/configuration-packages/apply-plan", {
     method: "POST",
     body: JSON.stringify({ packageId, reason }),
+  });
+
+export const getConfigurationActivationStatus = () =>
+  apiRequest<ConfigurationActivationStatus>("/admin/configuration-packages/activation-status");
+
+export const queueConfigurationActivation = (planId: string) =>
+  apiRequest<ConfigurationActivationRequest>("/admin/configuration-packages/apply-plan/queue-activation", {
+    method: "POST",
+    body: JSON.stringify({ planId }),
+    timeoutMs: 30_000,
   });
