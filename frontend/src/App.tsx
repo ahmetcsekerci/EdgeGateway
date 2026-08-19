@@ -59,6 +59,7 @@ const ScadaDesigner = lazy(() => import("./pages/ScadaDesigner"));
 const ScadaAlarmConsole = lazy(() => import("./pages/ScadaAlarmConsole"));
 const KioskRuntime = lazy(() => import("./pages/KioskRuntime"));
 const AiOperations = lazy(() => import("./pages/AiOperations"));
+const OperationsInvestigationPage = lazy(() => import("./pages/OperationsInvestigationPage"));
 const MaintenanceHub = lazy(() => import("./pages/MaintenanceHub"));
 const OrgChartPage = lazy(() => import("./pages/OrgChartPage"));
 const OeeDashboardPage = lazy(() => import("./pages/OeeDashboardPage"));
@@ -119,6 +120,7 @@ export default function App() {
         <Route path="analytics/oee" element={view(<OeeDashboardPage />)} />
         <Route path="analytics/reliability" element={view(<ReliabilityPage />)} />
         <Route path="analytics/reports" element={roleView("supervisor", <ReportsPage />)} />
+        <Route path="analytics/operations-advisor" element={roleView("supervisor", <OperationsInvestigationPage />)} />
         <Route path="analytics/advisory" element={roleView("supervisor", <AiOperations />)} />
         <Route path="system/gateway" element={roleView("supervisor", <SettingsPage />)} />
         <Route path="system/diagnostics" element={roleView("supervisor", <DiagnosticsPage />)} />

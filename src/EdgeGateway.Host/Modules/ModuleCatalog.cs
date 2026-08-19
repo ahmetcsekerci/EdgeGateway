@@ -1,3 +1,4 @@
+using EdgeGateway.Host.Ai;
 using EdgeGateway.Host.Analytics;
 using EdgeGateway.Host.Deployment;
 using EdgeGateway.Host.Maintenance;
@@ -11,7 +12,6 @@ namespace EdgeGateway.Host.Modules;
 
 public enum ModulePlane { Foundation, Data, Control, Intelligence, Presentation }
 
-/// <summary>The single runtime contract for an EdgeGateway product module.</summary>
 public interface IEdgeModule
 {
     string Id { get; }
@@ -27,7 +27,6 @@ public interface IEdgeModule
 public sealed class ModuleCatalog
 {
     private readonly Dictionary<string, IEdgeModule> _modules = new(StringComparer.Ordinal);
-
     public IReadOnlyCollection<IEdgeModule> Modules => _modules.Values;
 
     public ModuleCatalog Register(IEdgeModule module)
@@ -107,10 +106,11 @@ public sealed class ModuleCatalog
 
         foreach (var module in OrderedModules()) module.RegisterServices(services, configuration, environment);
         services.AddIncidentRuntime();
-        // P22 consumes the durable incident repository registered above. Keeping this
-        // outside the alarm data-plane avoids a reverse dependency from alarms into
-        // maintenance/reliability intelligence.
         services.AddReliabilityRuntime();
+        // P23 is composed after both AiModule and the incident runtime are registered.
+        // Its provider can read evidence and call the optional LLM, but has no control
+        // service dependency and exposes only an advisory endpoint.
+        services.AddOperationsAdvisorRuntime();
         services.AddMigrationRuntime();
         services.AddConfigurationPackageRuntime();
         services.AddHostedService<ReleaseStateCommitService>();
@@ -122,6 +122,7 @@ public sealed class ModuleCatalog
         foreach (var module in OrderedModules()) module.MapEndpoints(app);
         app.MapIncidentRuntime();
         app.MapReliabilityRuntime();
+        app.MapOperationsAdvisorRuntime();
         app.MapMigrationRuntime();
         app.MapConfigurationPackageRuntime();
     }
