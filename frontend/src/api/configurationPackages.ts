@@ -52,6 +52,16 @@ export interface StagedConfigurationPackageInfo {
   stagedAtUtc: string;
 }
 
+export interface ConfigurationRetirementRecord {
+  domain: string;
+  identity: string;
+  retiredAtUtc: string;
+  retiredBy: string;
+  reason: string;
+  replacementId: string | null;
+  sourcePackageId: string | null;
+}
+
 export interface ConfigurationDomainChange {
   domain: string;
   addedCount: number;
@@ -117,6 +127,9 @@ export const getConfigurationPackageTrust = () =>
 
 export const listStagedConfigurationPackages = () =>
   apiRequest<StagedConfigurationPackageInfo[]>("/admin/configuration-packages/staged");
+
+export const listConfigurationRetirements = () =>
+  apiRequest<ConfigurationRetirementRecord[]>("/admin/configuration-packages/retirements");
 
 export const preflightConfigurationPackage = (pkg: ConfigurationPackage) =>
   apiRequest<ConfigurationPackagePreflightReport>("/admin/configuration-packages/preflight", {

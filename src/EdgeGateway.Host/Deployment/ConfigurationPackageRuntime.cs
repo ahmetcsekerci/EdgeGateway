@@ -10,9 +10,9 @@ using Microsoft.Extensions.Logging;
 namespace EdgeGateway.Host.Deployment;
 
 /// <summary>
-/// Builds, verifies and stages portable logical configuration packages. P21 deliberately
-/// stops before live apply: staging is non-disruptive and a later restart-bound apply
-/// step can consume only packages that already passed this exact preflight.
+/// Builds, verifies and stages portable logical configuration packages. Export represents
+/// active engineering intent only; physically retained retired identities are removed by
+/// the retirement projection before signing.
 /// </summary>
 public sealed class ConfigurationPackageService(
     IAdapterInstanceRepository adapters,
@@ -24,6 +24,7 @@ public sealed class ConfigurationPackageService(
     IScadaAlarmRepository alarms,
     RuntimeConfig runtimeConfig,
     ConfigurationPackageTrustStore trustStore,
+    ConfigurationRetirementStore retirementStore,
     IConfiguration configuration,
     TimeProvider timeProvider,
     ILogger<ConfigurationPackageService> logger)
@@ -197,6 +198,8 @@ public sealed class ConfigurationPackageService(
         return result;
     }
 
+    public IReadOnlyList<ConfigurationRetirementRecord> ListRetirements() => retirementStore.List();
+
     private async Task<PortableConfigurationDocument> CaptureAsync(
         ConfigurationPackageIdentity identity,
         string? siteProfile,
@@ -217,7 +220,7 @@ public sealed class ConfigurationPackageService(
             connectionsTask, tagsTask, routesTask, sitesTask, assetsTask,
             devicesTask, templatesTask, layoutsTask, alarmsTask, scadaTask);
 
-        return new PortableConfigurationDocument
+        var document = new PortableConfigurationDocument
         {
             ExportedAtUtc = timeProvider.GetUtcNow(),
             SourceGatewayId = identity.GatewayId,
@@ -236,6 +239,7 @@ public sealed class ConfigurationPackageService(
                 .Select(ClearTransientSuppression).ToList(),
             Runtime = PortableRuntime(runtimeConfig),
         };
+        return retirementStore.ActiveProjection(document);
     }
 
     private async Task ValidateSecretsAsync(
@@ -246,9 +250,6 @@ public sealed class ConfigurationPackageService(
     {
         foreach (var route in document.DataRoutes.Where(x => x.RequiresPassword))
         {
-            // ListAsync intentionally redacts credentials. Secret presence checks must
-            // use the single-route internal repository read without ever returning the
-            // password through the package/preflight API.
             var existing = await routes.GetAsync(route.Id, cancellationToken);
             if (!string.IsNullOrEmpty(existing?.Password))
             {
@@ -297,7 +298,10 @@ public sealed class ConfigurationPackageService(
         var siteId = configuration["Deployment:ConfigurationPackages:SiteId"];
         if (string.IsNullOrWhiteSpace(siteId))
         {
-            var configuredSites = await assets.ListSitesAsync(cancellationToken);
+            var retiredSites = retirementStore.RetiredIds(ConfigurationRetirementDomains.Sites);
+            var configuredSites = (await assets.ListSitesAsync(cancellationToken))
+                .Where(x => !retiredSites.Contains(x.Id))
+                .ToList();
             siteId = configuredSites.Count == 1 ? configuredSites[0].Id : "default-site";
         }
 

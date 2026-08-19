@@ -53,7 +53,6 @@ public sealed record ConfigurationActivationStatus(
 /// </summary>
 public sealed class ConfigurationActivationCoordinator(
     ConfigurationApplyPlanner planner,
-    ISqliteConnectionFactory liveDatabase,
     IConfiguration configuration,
     TimeProvider timeProvider)
 {
@@ -90,14 +89,6 @@ public sealed class ConfigurationActivationCoordinator(
                 throw new InvalidOperationException("Apply plan has no semantic configuration changes.");
 
             var package = await planner.LoadPlannedPackageAsync(plan, cancellationToken);
-            var targetDocument = JsonSerializer.Deserialize(
-                package.ConfigurationJson,
-                ConfigurationPackageJsonContext.Default.PortableConfigurationDocument)
-                ?? throw new InvalidDataException("Signed configuration payload is empty.");
-            // SCADA removals are not visible as ordinary array removals in older plan
-            // files, so enforce the non-destructive boundary explicitly before restart.
-            ScadaConfigurationDeployment.EnsureNonDestructive(liveDatabase, targetDocument.ScadaEngineering);
-
             var currentHash = await planner.CaptureCurrentSemanticHashAsync(package, cancellationToken);
             if (!string.Equals(currentHash, plan.CurrentConfigurationSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Live configuration changed after planning. Generate a new apply plan before activation.");
@@ -120,7 +111,13 @@ public sealed class ConfigurationActivationCoordinator(
             }
             catch
             {
-                try { await planner.SavePlanStateAsync(plan with { State = ConfigurationApplyPlanStates.ActivationQueued }, ConfigurationApplyPlanStates.Planned, cancellationToken); }
+                try
+                {
+                    await planner.SavePlanStateAsync(
+                        plan with { State = ConfigurationApplyPlanStates.ActivationQueued },
+                        ConfigurationApplyPlanStates.Planned,
+                        cancellationToken);
+                }
                 catch { }
                 throw;
             }
@@ -148,25 +145,30 @@ public sealed class ConfigurationActivationCoordinator(
                 "ActivationQueued",
                 pending,
                 result,
-                "Activation is immutable and restart-bound. Database, runtime-config and Published SCADA candidates are validated before becoming authoritative.")
+                "Activation is immutable and restart-bound. Database, runtime-config, Published SCADA and retirement candidates are validated before becoming authoritative.")
             : result is not null
                 ? new ConfigurationActivationStatus(
                     result.Succeeded ? "Activated" : "ActivationFailed",
                     null,
                     result,
                     result.Succeeded
-                        ? "The signed package was applied through coordinated startup activation. SCADA changes were published as local target revisions and a verified pre-activation rollback backup is available."
+                        ? "The signed package was applied through coordinated startup activation. Removed identities were retired instead of hard-deleted, SCADA changes were published as local target revisions, and a verified pre-activation rollback backup is available."
                         : "Startup activation failed or was recovered fail-closed; the pre-activation configuration was restored when commit had begun.")
                 : new ConfigurationActivationStatus("Idle", null, null, "No configuration activation is queued.");
     }
 
     internal static void EnsureSupported(ConfigurationApplyPlan plan)
     {
-        var removals = plan.Domains.Where(x => x.RemovedCount > 0).ToList();
-        if (removals.Count > 0)
+        ArgumentNullException.ThrowIfNull(plan);
+        var supported = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Connections", "Tags", "Data routes", "Sites", "Assets", "Devices",
+            "Asset templates", "Layouts", "SCADA engineering", "Alarm rules", "Runtime settings",
+        };
+        var unknown = plan.Domains.Where(x => !supported.Contains(x.Domain)).Select(x => x.Domain).Distinct().ToList();
+        if (unknown.Count > 0)
             throw new InvalidOperationException(
-                "Configuration activation is add/update-only until explicit retire/archive semantics are available. Cannot remove: " +
-                string.Join(", ", removals.Select(x => x.Domain)) + ".");
+                "Configuration plan contains unsupported domains: " + string.Join(", ", unknown) + ".");
     }
 
     private string StateRoot() => ReleaseStateBootstrap.ResolveStateRoot(configuration);
@@ -187,8 +189,9 @@ public sealed class ConfigurationActivationCoordinator(
 /// <summary>
 /// Executes a queued signed configuration deployment before runtime services open the
 /// database. It clones the latest live DB, prepares target runtime and SCADA revisions,
-/// proves the coordinated candidate matches the signed target semantically, then commits
-/// persistence layers behind a crash-recoverable transaction journal.
+/// converts omissions into auditable retirement state, proves the coordinated candidate
+/// matches the signed active target semantically, then commits persistence layers behind
+/// a crash-recoverable transaction journal.
 /// </summary>
 public static class PendingConfigurationActivationBootstrap
 {
@@ -264,7 +267,6 @@ public static class PendingConfigurationActivationBootstrap
 
             var livePath = PendingRestoreBootstrap.ResolveDatabasePath(configuration);
             var liveFactory = Factory(livePath);
-            ScadaConfigurationDeployment.EnsureNonDestructive(liveFactory, document.ScadaEngineering);
             var runtime = CoordinatedRuntimeConfigActivation.CurrentEffective(configuration, loadedRuntimeConfig);
             var runtimeCandidate = CoordinatedRuntimeConfigActivation.PrepareCandidate(document.Runtime, configuration);
 
@@ -283,11 +285,18 @@ public static class PendingConfigurationActivationBootstrap
             VacuumInto(liveFactory, candidatePath);
 
             var candidateFactory = Factory(candidatePath);
+            ConfigurationRetirementDeployment.ReactivateTargetIdentities(candidateFactory, document);
             ApplySupportedDocument(
                 candidateFactory,
                 document,
                 request.Actor,
                 $"Signed package {request.PackageId}; plan {request.PlanId}; {request.Reason}");
+            ConfigurationRetirementDeployment.ApplyRemovals(
+                candidateFactory,
+                plan,
+                request.Actor,
+                request.Reason,
+                request.PackageId);
             BackupArtifactIntegrity.EnsureSqliteHealthyAsync(candidatePath).GetAwaiter().GetResult();
 
             var candidateDocument = Capture(candidateFactory, runtimeCandidate.Effective, request.PackageId);
@@ -298,7 +307,7 @@ public static class PendingConfigurationActivationBootstrap
             var targetSemantic = ConfigurationChangeSetBuilder.ComputeSemanticHash(
                 ConfigurationSemanticNormalizer.Normalize(package.ConfigurationJson));
             if (!string.Equals(candidateSemantic, targetSemantic, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Prepared database/runtime/SCADA candidate does not semantically match the signed configuration package.");
+                throw new InvalidDataException("Prepared database/runtime/SCADA/retirement candidate does not semantically match the signed configuration package.");
 
             var candidateMetadata = BackupArtifactIntegrity.CreateMetadataAsync(
                 candidatePath,
@@ -388,7 +397,11 @@ public static class PendingConfigurationActivationBootstrap
         var siteId = configuration["Deployment:ConfigurationPackages:SiteId"]?.Trim();
         if (string.IsNullOrWhiteSpace(siteId))
         {
-            var sites = new SqliteIndustrialAssetRepository(liveFactory).ListSitesAsync().GetAwaiter().GetResult();
+            var retirements = new ConfigurationRetirementStore(liveFactory);
+            var retiredSites = retirements.RetiredIds(ConfigurationRetirementDomains.Sites);
+            var sites = new SqliteIndustrialAssetRepository(liveFactory).ListSitesAsync().GetAwaiter().GetResult()
+                .Where(x => !retiredSites.Contains(x.Id))
+                .ToList();
             siteId = sites.Count == 1 ? sites[0].Id : "default-site";
         }
 
@@ -481,7 +494,7 @@ public static class PendingConfigurationActivationBootstrap
 
         var scadaPackage = scada.ExportAsync().GetAwaiter().GetResult();
         SortScada(scadaPackage);
-        return new PortableConfigurationDocument
+        var document = new PortableConfigurationDocument
         {
             ExportedAtUtc = DateTimeOffset.UtcNow,
             SourceGatewayId = "activation-candidate",
@@ -499,6 +512,7 @@ public static class PendingConfigurationActivationBootstrap
             AlarmRules = alarms.GetRulesAsync().GetAwaiter().GetResult().OrderBy(x => x.Id, StringComparer.Ordinal).Select(ClearSuppression).ToList(),
             Runtime = PortableRuntime(runtime),
         };
+        return new ConfigurationRetirementStore(factory).ActiveProjection(document);
     }
 
     private static IEnumerable<IndustrialAsset> TopologicalAssets(IReadOnlyList<IndustrialAsset> source)

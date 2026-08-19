@@ -65,8 +65,6 @@ export default function ConfigurationDeploymentPage() {
     if (!plan) return [] as string[];
     const blockers: string[] = [];
     if (plan.totalChanges === 0) blockers.push("The plan has no semantic configuration changes.");
-    const removed = plan.domains.filter((domain) => domain.removedCount > 0);
-    if (removed.length > 0) blockers.push(`Removal requires explicit retire/archive semantics: ${removed.map((domain) => domain.domain).join(", ")}.`);
     if (plan.state !== "Planned") blockers.push(`Only a fresh Planned change set can be queued; current state is ${plan.state}.`);
     if (activation?.phase === "ActivationQueued") blockers.push("Another configuration activation is already queued.");
     return blockers;
@@ -116,7 +114,7 @@ export default function ConfigurationDeploymentPage() {
     if (!plan || activationBlockers.length > 0) return;
     if (!window.confirm(
       `Queue signed configuration package "${plan.packageId}" for coordinated restart-bound activation?\n\n` +
-      "The gateway process will stop after the request is persisted. On the next start, EdgeGateway will validate the latest live database and runtime configuration, create local SCADA revisions for signed Published content, prepare rollback artifacts, and commit the supported configuration as one coordinated startup operation.",
+      "The gateway process will stop after the request is persisted. On the next start, EdgeGateway will validate the latest live database and runtime configuration, create local SCADA revisions for signed Published content, convert removed active identities into auditable retirements, prepare rollback artifacts, and commit the configuration as one coordinated startup operation.",
     )) return;
 
     try {
@@ -146,7 +144,7 @@ export default function ConfigurationDeploymentPage() {
           </div>
           <h1 className="text-2xl font-semibold text-white">Configuration Deployment</h1>
           <p className="mt-1 max-w-3xl text-sm text-gray-400">
-            Verify and stage a portable site package, review its semantic change set, then activate database, runtime and Published SCADA configuration behind restart-bound rollback protection.
+            Verify and stage a portable site package, review its semantic change set, then activate database, runtime, Published SCADA and retirement changes behind restart-bound rollback protection.
           </p>
         </div>
         <button
@@ -299,7 +297,7 @@ export default function ConfigurationDeploymentPage() {
           <div className="overflow-x-auto rounded border border-gray-800">
             <table className="min-w-full text-left text-xs">
               <thead className="bg-gray-950/60 text-[10px] uppercase tracking-wide text-gray-500">
-                <tr><th className="px-3 py-2">Domain</th><th className="px-3 py-2">Added</th><th className="px-3 py-2">Removed</th><th className="px-3 py-2">Changed</th><th className="px-3 py-2">IDs</th></tr>
+                <tr><th className="px-3 py-2">Domain</th><th className="px-3 py-2">Added</th><th className="px-3 py-2">Retire</th><th className="px-3 py-2">Changed</th><th className="px-3 py-2">IDs</th></tr>
               </thead>
               <tbody>
                 {plan.domains.map((domain) => (
@@ -309,7 +307,7 @@ export default function ConfigurationDeploymentPage() {
                     <td className="px-3 py-2 text-red-300">{domain.removedCount}</td>
                     <td className="px-3 py-2 text-amber-300">{domain.changedCount}</td>
                     <td className="max-w-xl px-3 py-2 font-mono text-[10px] text-gray-500">
-                      {[...domain.addedIds.map((id) => `+${id}`), ...domain.removedIds.map((id) => `-${id}`), ...domain.changedIds.map((id) => `~${id}`)].join(", ") || "—"}
+                      {[...domain.addedIds.map((id) => `+${id}`), ...domain.removedIds.map((id) => `retire:${id}`), ...domain.changedIds.map((id) => `~${id}`)].join(", ") || "—"}
                     </td>
                   </tr>
                 ))}
@@ -328,7 +326,7 @@ export default function ConfigurationDeploymentPage() {
                 <ShieldCheck size={14} className="mt-0.5 shrink-0" />
                 <div>
                   <div className="font-medium">Coordinated restart-bound activation is eligible</div>
-                  <div className="mt-1 text-emerald-200/75">No destructive removals are present. Database-backed configuration and runtime config.json changes are validated against the signed target together. Published SCADA changes are recreated as target-local Draft → Validated → Published revisions, preserving local rollback history. A transaction journal and rollback artifacts protect startup from partial commit or power-loss recovery.</div>
+                  <div className="mt-1 text-emerald-200/75">Database-backed configuration and runtime config.json changes are validated against the signed target together. Published SCADA changes become target-local Draft → Validated → Published revisions. Identities omitted from the signed active configuration are retired and deactivated instead of hard-deleted, preserving operational history and rollback traceability.</div>
                 </div>
               </div>
             </div>

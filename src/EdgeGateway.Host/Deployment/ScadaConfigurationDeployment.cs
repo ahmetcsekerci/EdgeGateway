@@ -49,8 +49,7 @@ internal static class ScadaConfigurationDeployment
             if (removedScreens.Count > 0) detail.Add("screens: " + string.Join(", ", removedScreens));
             if (removedTemplates.Count > 0) detail.Add("templates: " + string.Join(", ", removedTemplates));
             throw new InvalidOperationException(
-                "Signed SCADA deployment would remove Published engineering identities. " +
-                "R4 retire/archive lifecycle is required before destructive deployment (" +
+                "Signed SCADA deployment would remove Published engineering identities without retirement semantics (" +
                 string.Join("; ", detail) + ").");
         }
     }
@@ -67,8 +66,9 @@ internal static class ScadaConfigurationDeployment
         if (string.IsNullOrWhiteSpace(summary)) summary = "Signed configuration deployment";
 
         ValidatePackageShape(target);
-        EnsureNonDestructive(factory, target);
-
+        // R4 owns removals. At this stage target identities that remain active are
+        // recreated through the local revision lifecycle; omitted Published identities
+        // are retired after desired content is applied.
         var repository = new SqliteScadaEngineeringRepository(factory);
         var packageValidation = repository.ImportAsync(target, dryRun: true).GetAwaiter().GetResult();
         ThrowIfInvalid(packageValidation, "SCADA package preflight");

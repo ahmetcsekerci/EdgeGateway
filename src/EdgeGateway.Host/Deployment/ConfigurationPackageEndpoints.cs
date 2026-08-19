@@ -20,6 +20,8 @@ public static class ConfigurationPackageEndpoints
         group.MapPost("/preflight", Preflight);
         group.MapPost("/stage", Stage);
         group.MapGet("/staged", ListStaged);
+        group.MapGet("/retirements", (ConfigurationPackageService service) =>
+            Results.Ok(service.ListRetirements().ToList()));
         group.MapGet("/apply-plan", GetApplyPlan);
         group.MapPost("/apply-plan", CreateApplyPlan);
         group.MapGet("/activation-status", GetActivationStatus);

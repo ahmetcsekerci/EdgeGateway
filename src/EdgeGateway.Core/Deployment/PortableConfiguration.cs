@@ -186,6 +186,7 @@ public static class PortableConfigurationPolicy
         var assetIds = document.Assets.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
         var deviceIds = document.Devices.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
         var templateIds = document.AssetTemplates.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+        var devicesById = document.Devices.ToDictionary(x => x.Id, StringComparer.Ordinal);
 
         foreach (var tag in document.Tags)
         {
@@ -193,17 +194,28 @@ public static class PortableConfigurationPolicy
                 errors.Add($"Tag '{tag.TagId}' references missing connection '{tag.AdapterInstance}'.");
             if (!string.IsNullOrWhiteSpace(tag.DeviceId) && !deviceIds.Contains(tag.DeviceId))
                 errors.Add($"Tag '{tag.TagId}' references missing device '{tag.DeviceId}'.");
+            if (!string.IsNullOrWhiteSpace(tag.AssetId) && !assetIds.Contains(tag.AssetId))
+                errors.Add($"Tag '{tag.TagId}' references missing asset '{tag.AssetId}'.");
+            if (!string.IsNullOrWhiteSpace(tag.DeviceId)
+                && devicesById.TryGetValue(tag.DeviceId, out var device)
+                && !string.IsNullOrWhiteSpace(tag.AssetId)
+                && !string.IsNullOrWhiteSpace(device.AssetId)
+                && !string.Equals(tag.AssetId, device.AssetId, StringComparison.Ordinal))
+                errors.Add($"Tag '{tag.TagId}' asset '{tag.AssetId}' conflicts with device '{tag.DeviceId}' asset '{device.AssetId}'.");
         }
 
         foreach (var asset in document.Assets)
         {
             if (!siteIds.Contains(asset.SiteId))
                 errors.Add($"Asset '{asset.Id}' references missing site '{asset.SiteId}'.");
-            if (!string.IsNullOrWhiteSpace(asset.ParentId) && !assetIds.Contains(asset.ParentId))
+            if (string.Equals(asset.ParentId, asset.Id, StringComparison.Ordinal))
+                errors.Add($"Asset '{asset.Id}' cannot be its own parent.");
+            else if (!string.IsNullOrWhiteSpace(asset.ParentId) && !assetIds.Contains(asset.ParentId))
                 errors.Add($"Asset '{asset.Id}' references missing parent asset '{asset.ParentId}'.");
             if (!string.IsNullOrWhiteSpace(asset.TemplateId) && !templateIds.Contains(asset.TemplateId))
                 errors.Add($"Asset '{asset.Id}' references missing template '{asset.TemplateId}'.");
         }
+        ValidateAssetCycles(document.Assets, errors);
 
         foreach (var device in document.Devices)
         {
@@ -258,6 +270,27 @@ public static class PortableConfigurationPolicy
                 continue;
             }
             if (!seen.Add(value)) errors.Add($"Duplicate portable {kind} identifier '{value}'.");
+        }
+    }
+
+    private static void ValidateAssetCycles(IReadOnlyList<IndustrialAsset> assets, List<string> errors)
+    {
+        var parentById = assets.ToDictionary(x => x.Id, x => x.ParentId, StringComparer.Ordinal);
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var asset in assets)
+        {
+            var path = new HashSet<string>(StringComparer.Ordinal);
+            var current = asset.Id;
+            while (parentById.TryGetValue(current, out var parent) && !string.IsNullOrWhiteSpace(parent))
+            {
+                if (!path.Add(current))
+                {
+                    if (reported.Add(asset.Id))
+                        errors.Add($"Asset hierarchy contains a cycle involving '{asset.Id}'.");
+                    break;
+                }
+                current = parent;
+            }
         }
     }
 }

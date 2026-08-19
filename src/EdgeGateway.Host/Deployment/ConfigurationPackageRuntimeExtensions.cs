@@ -8,6 +8,7 @@ public static class ConfigurationPackageRuntimeExtensions
     public static IServiceCollection AddConfigurationPackageRuntime(this IServiceCollection services)
     {
         services.AddSingleton<ConfigurationPackageTrustStore>();
+        services.AddSingleton<ConfigurationRetirementStore>();
         services.AddSingleton<ConfigurationPackageService>();
         services.AddSingleton<ConfigurationApplyPlanner>();
         services.AddSingleton<ConfigurationActivationCoordinator>();
