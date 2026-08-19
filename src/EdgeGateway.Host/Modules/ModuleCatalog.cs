@@ -111,10 +111,11 @@ public sealed class ModuleCatalog
         services.AddOperationsAdvisorRuntime();
         services.AddMigrationRuntime();
         services.AddConfigurationPackageRuntime();
-        // P24 spans diagnostics plus read-only inventory across product modules. It is
-        // composed after all repositories and the ModuleCatalog itself can be resolved
-        // lazily when an admin requests a bundle. No database/process-value export is performed.
         services.AddSupportBundleRuntime();
+        // R1 wraps the existing verified, restart-bound restore bootstrap with an
+        // explicit preflight/stage/execute state machine. It does not replace the
+        // low-level database copy or HA publication logic.
+        services.AddRecoveryRuntime();
         services.AddHostedService<ReleaseStateCommitService>();
         services.AddSingleton(this);
     }
@@ -128,5 +129,6 @@ public sealed class ModuleCatalog
         app.MapMigrationRuntime();
         app.MapConfigurationPackageRuntime();
         app.MapSupportBundleRuntime();
+        app.MapRecoveryRuntime();
     }
 }

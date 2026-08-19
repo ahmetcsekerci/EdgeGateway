@@ -2,15 +2,14 @@ using EdgeGateway.Host.Deployment;
 using EdgeGateway.Infrastructure.Sqlite;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace EdgeGateway.Host.Api;
 
 /// <summary>
-/// Database Backup & Restore admin endpoints.
-/// Uses SQLite's VACUUM INTO command for consistent hot-backups, emits tamper-evident
-/// integrity metadata and only queues restores that pass checksum + SQLite validation.
+/// Database backup endpoints. Direct restore is intentionally retired: restore execution
+/// must go through /api/admin/recovery preflight -> stage -> execute so a selected
+/// backup is locked to its verified SHA-256 before restart is requested.
 /// </summary>
 public static class BackupEndpoints
 {
@@ -77,78 +76,12 @@ public static class BackupEndpoints
         }
     }
 
-    private static async Task<IResult> RestoreBackup(
-        HttpContext httpContext,
-        IHostApplicationLifetime lifetime,
-        ILoggerFactory loggerFactory,
-        RestoreRequest request,
-        CancellationToken ct)
+    private static IResult RestoreBackup()
     {
-        var logger = loggerFactory.CreateLogger("Backup");
-
-        if (string.IsNullOrWhiteSpace(request.FileName))
-            return Results.BadRequest(new ErrorResponse { Error = "FileName is required." });
-
-        var backupDir = GatewayPaths.BackupsDirectory;
-        var requestedName = request.FileName;
-        if (!IsSafeBackupFileName(requestedName))
+        return Results.Conflict(new ErrorResponse
         {
-            logger.LogWarning("Path traversal or invalid backup filename rejected: {File}", requestedName);
-            return Results.BadRequest(new ErrorResponse { Error = "Invalid backup file name." });
-        }
-
-        var backupFile = Path.GetFullPath(Path.Combine(backupDir, requestedName));
-        var fullBackupDir = Path.GetFullPath(backupDir + Path.DirectorySeparatorChar);
-        if (!backupFile.StartsWith(fullBackupDir, StringComparison.Ordinal))
-        {
-            logger.LogWarning("Backup path escaped backup directory: {File}", requestedName);
-            return Results.BadRequest(new ErrorResponse { Error = "Invalid backup file name." });
-        }
-
-        if (!File.Exists(backupFile)) return Results.NotFound();
-
-        var validation = await BackupArtifactIntegrity.ValidateAsync(backupFile, ct);
-        if (!validation.IsValid || validation.Metadata is null)
-        {
-            logger.LogWarning("Restore rejected for unverified backup {File}: {Reason}", requestedName, validation.Error);
-            return Results.BadRequest(new ErrorResponse
-            {
-                Error = $"Backup cannot be restored safely: {validation.Error}"
-            });
-        }
-
-        try
-        {
-            var pending = await PendingRestoreBootstrap.QueueAsync(backupFile, cancellationToken: ct);
-            logger.LogWarning(
-                "Verified restore queued for '{Backup}' (SHA256 {Sha256}). Gateway shutdown will begin after this response is flushed.",
-                requestedName, pending.Sha256);
-
-            // The Docker/systemd supervisor owns process restart. Stopping only after
-            // the HTTP response completes prevents the browser from seeing a false
-            // network error while guaranteeing that the queued restore is applied
-            // before SQLite opens on the replacement process.
-            httpContext.Response.OnCompleted(() =>
-            {
-                lifetime.StopApplication();
-                return Task.CompletedTask;
-            });
-
-            return Results.Ok(new RestoreResponse
-            {
-                Message = "Verified restore queued. Gateway restart has been requested; the restore will be applied before SQLite opens.",
-                BackupFile = requestedName,
-                RequiresRestart = true,
-                Sha256 = pending.Sha256
-            });
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to queue restore for {Backup}.", requestedName);
-            return Results.Problem(
-                detail: $"Restore could not be queued: {ex.Message}",
-                statusCode: 500);
-        }
+            Error = "Direct restore has been retired. Use the staged recovery workflow: POST /api/admin/recovery/preflight, then /stage, then /execute."
+        });
     }
 
     private static async Task<IResult> ListBackups(CancellationToken ct)
@@ -178,15 +111,6 @@ public static class BackupEndpoints
 
         return Results.Ok(result);
     }
-
-    private static bool IsSafeBackupFileName(string fileName) =>
-        !string.IsNullOrWhiteSpace(fileName)
-        && !fileName.Contains("..", StringComparison.Ordinal)
-        && !fileName.Contains('/', StringComparison.Ordinal)
-        && !fileName.Contains('\\', StringComparison.Ordinal)
-        && !Path.IsPathRooted(fileName)
-        && string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal)
-        && fileName.EndsWith(".db", StringComparison.OrdinalIgnoreCase);
 
     private static void TryDeleteBackupArtifacts(string backupFile)
     {

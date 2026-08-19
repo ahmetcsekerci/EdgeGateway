@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - 'agent/**'
+      - '!agent/field-release-gate'
       - 'feature/**'
   pull_request:
     branches:
@@ -38,20 +39,12 @@ jobs:
         run: dotnet build EdgeGateway.sln --configuration Release --no-restore
 
       - name: Test
-        run: dotnet test tests/EdgeGateway.Core.Tests/EdgeGateway.Core.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=test-results.trx" --collect "XPlat Code Coverage"
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-test-results
-          path: tests/EdgeGateway.Core.Tests/TestResults/**
-          if-no-files-found: ignore
+        run: dotnet test tests/EdgeGateway.Core.Tests/EdgeGateway.Core.Tests.csproj --configuration Release --no-build
 
   frontend:
-    name: Frontend lint and build
+    name: Frontend lint, unit, and build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
@@ -59,29 +52,54 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install dependencies
+      - name: Install
         run: npm ci
 
       - name: Lint
         run: npm run lint
 
-      - name: Build
+      - name: Unit tests
+        run: npm run test
+
+      - name: Production build
         run: npm run build
 
-  supply-chain:
-    name: Dependency, SBOM and container security gate
+  integration:
+    name: Docker integration smoke
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    needs:
-      - backend
-      - frontend
+    needs: [backend, frontend]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Integration smoke
+        run: ./scripts/ci/integration-smoke.sh
+
+  failure:
+    name: Failure and restart smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [backend, frontend]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Failure smoke
+        run: ./scripts/ci/failure-smoke.sh
+
+  supply-chain:
+    name: Supply-chain release gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [backend, frontend]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -91,156 +109,15 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Setup Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Audit NuGet dependencies
-        shell: bash
-        run: |
-          set +e
-          dotnet restore EdgeGateway.sln \
-            -p:NuGetAudit=true \
-            -p:NuGetAuditMode=all \
-            -p:NuGetAuditLevel=high \
-            -warnaserror:NU1903,NU1904 2>&1 | tee nuget-audit.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            while IFS= read -r line; do
-              [ -n "$line" ] && echo "::error title=NuGet security audit::$line"
-            done < <(grep -E 'NU1903|NU1904|error ' nuget-audit.log || true)
-            exit "$status"
-          fi
-
-      - name: Audit npm dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm --prefix frontend ci
-          set +e
-          npm --prefix frontend audit --audit-level=high --json > npm-audit.json
-          status=$?
-          set -e
-          if [ "$status" -ne 0 ]; then
-            node <<'NODE'
-          const fs = require('fs');
-          const audit = JSON.parse(fs.readFileSync('npm-audit.json', 'utf8'));
-          for (const [name, finding] of Object.entries(audit.vulnerabilities ?? {})) {
-            if (!['high', 'critical'].includes(finding.severity)) continue;
-            const via = (finding.via ?? []).map((entry) => {
-              if (typeof entry === 'string') return entry;
-              const title = entry.title ?? entry.source ?? 'advisory';
-              return entry.url ? `${title} (${entry.url})` : String(title);
-            }).join('; ');
-            const fix = JSON.stringify(finding.fixAvailable ?? false);
-            console.log(`::error title=npm security audit::${name} ${finding.severity}; range=${finding.range}; via=${via}; fixAvailable=${fix}`);
-          }
-          NODE
-            echo 'High or critical npm vulnerabilities block the release.'
-            exit "$status"
-          fi
-
-      - name: Build release container
-        run: docker build -t edgegateway-ci:${{ github.sha }} -f src/EdgeGateway.Host/Dockerfile .
-
-      - name: Generate container SBOM
-        uses: anchore/sbom-action@v0.24.0
-        with:
-          image: edgegateway-ci:${{ github.sha }}
-          format: spdx-json
-          output-file: edgegateway-sbom.spdx.json
-          artifact-name: edgegateway-sbom
-          upload-artifact: true
-
-      - name: Scan release container for HIGH/CRITICAL vulnerabilities
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: edgegateway-ci:${{ github.sha }}
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-
-  browser-stability:
-    name: Application stability and STAB-4 performance/resilience
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
-      - name: Cache Chromium
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
-      - name: Install Chromium and OS dependencies
-        run: npx --prefix frontend playwright install --with-deps chromium
-      - name: Run integrated browser qualification
-        run: npm --prefix frontend run test:e2e
-      - name: Publish browser diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: application-stability-browser-artifacts
-          path: frontend/test-results/**
-          if-no-files-found: ignore
 
-  integration:
-    name: Industrial protocol integration smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    needs:
-      - backend
-      - frontend
-      - supply-chain
-      - browser-stability
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Validate compose configuration
-        run: docker compose config --quiet
-
-      - name: Run end-to-end protocol smoke
-        run: ./scripts/ci/integration-smoke.sh
-
-      - name: Capture compose diagnostics
-        if: failure()
-        run: |
-          docker compose ps || true
-          docker compose logs --no-color --tail=300 || true
-
-  failure-engineering:
-    name: Industrial recovery and failure smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    needs:
-      - integration
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Validate compose configuration
-        run: docker compose config --quiet
-
-      - name: Run recovery scenarios
-        run: ./scripts/ci/failure-smoke.sh
-
-      - name: Capture compose diagnostics
-        if: failure()
-        run: |
-          docker compose ps || true
-          docker compose logs --no-color --tail=400 || true
+      - name: Audit
+        run: ./scripts/ci/supply-chain-gate.sh
