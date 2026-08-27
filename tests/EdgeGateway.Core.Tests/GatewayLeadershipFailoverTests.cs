@@ -12,6 +12,53 @@ namespace EdgeGateway.Core.Tests;
 public sealed class GatewayLeadershipFailoverTests
 {
     [Fact]
+    public async Task ReplicaRotation_DoesNotKeepDeletedSnapshotsOpen()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var directory = Path.Combine(Path.GetTempPath(), "edgegateway-ha", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var coordination = Path.Combine(directory, "shared", "coordination.db");
+        var replication = Path.Combine(directory, "shared", "replication");
+        var service = CreateService(
+            "gateway-rotation",
+            Path.Combine(directory, "gateway.db"),
+            coordination,
+            replication,
+            replicateDatabase: true);
+
+        try
+        {
+            await service.StartAsync(CancellationToken.None);
+            await service.WaitUntilReadyAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitUntilAsync(
+                () => ReadReplicaGeneration(replication) >= 6,
+                TimeSpan.FromSeconds(12));
+
+            var leakedSnapshots = Directory.EnumerateFileSystemEntries("/proc/self/fd")
+                .Select(path => new FileInfo(path).LinkTarget)
+                .Where(target => target is not null
+                    && target.Contains(replication, StringComparison.Ordinal)
+                    && target.EndsWith(" (deleted)", StringComparison.Ordinal))
+                .ToList();
+
+            Assert.Empty(leakedSnapshots);
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Takeover_FromPreviousSchemaReplica_RunsMigrationsBeforeLeadership()
     {
         var directory = Path.Combine(Path.GetTempPath(), "edgegateway-ha", Guid.NewGuid().ToString("N"));
@@ -230,6 +277,20 @@ public sealed class GatewayLeadershipFailoverTests
                 throw new TimeoutException("The expected HA role transition did not occur.");
             }
             await Task.Delay(100);
+        }
+    }
+
+    private static long ReadReplicaGeneration(string replicationPath)
+    {
+        try
+        {
+            var manifest = File.ReadAllText(Path.Combine(replicationPath, "replication.manifest"));
+            var parts = manifest.Split('|');
+            return parts.Length > 1 && long.TryParse(parts[1], out var generation) ? generation : 0;
+        }
+        catch (IOException)
+        {
+            return 0;
         }
     }
 }

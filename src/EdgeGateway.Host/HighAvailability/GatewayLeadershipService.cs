@@ -449,8 +449,12 @@ public sealed class GatewayLeadershipService : BackgroundService, IGatewayLeader
                     await checkpoint.ExecuteNonQueryAsync(ct);
                 }
 
+                // Replica files are short-lived and rotated immediately. Pooling a
+                // connection to one of these paths keeps the deleted inode open on
+                // Linux, so every replication tick silently consumes another full
+                // database image until the process restarts.
                 await using (var destination = new SqliteConnection(
-                    $"Data Source={temporarySnapshot};Mode=ReadWriteCreate"))
+                    $"Data Source={temporarySnapshot};Mode=ReadWriteCreate;Pooling=False"))
                 {
                     await destination.OpenAsync(ct);
                     source.BackupDatabase(destination);
@@ -561,7 +565,8 @@ public sealed class GatewayLeadershipService : BackgroundService, IGatewayLeader
                     throw new InvalidDataException("HA database replica is missing or failed SHA-256 validation.");
                 }
 
-                await using (var source = new SqliteConnection($"Data Source={snapshotPath};Mode=ReadOnly"))
+                await using (var source = new SqliteConnection(
+                    $"Data Source={snapshotPath};Mode=ReadOnly;Pooling=False"))
                 {
                     await source.OpenAsync(ct);
                     using var destination = _database.CreateConnection();
