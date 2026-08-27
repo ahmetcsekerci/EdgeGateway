@@ -37,6 +37,26 @@ public sealed class MqttTlsSecurityTests
         Assert.False(MqttTestAdapter.ValidateBrokerCertificate(leaf, SslPolicyErrors.RemoteCertificateNameMismatch, root, checkRevocation: false));
     }
 
+    [Fact]
+    public void Broker_validation_rejects_wrong_ca_and_hostname()
+    {
+        using var trustedKey = RSA.Create(2048);
+        var trustedRequest = new CertificateRequest("CN=Trusted Root", trustedKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        trustedRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var trusted = trustedRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
+        using var rogueKey = RSA.Create(2048);
+        var rogueRequest = new CertificateRequest("CN=Rogue Root", rogueKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        rogueRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var rogue = rogueRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
+        using var leafKey = RSA.Create(2048);
+        var leafRequest = new CertificateRequest("CN=broker.internal", leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        leafRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        using var leaf = leafRequest.Create(rogue, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(16));
+
+        Assert.False(MqttTestAdapter.ValidateBrokerCertificate(leaf, SslPolicyErrors.None, trusted, checkRevocation: false));
+        Assert.False(MqttTestAdapter.ValidateBrokerCertificate(leaf, SslPolicyErrors.RemoteCertificateNameMismatch, rogue, checkRevocation: false));
+    }
+
     private static RuntimeConfig ValidConfig() => new()
     {
         MqttHost = "broker.internal",

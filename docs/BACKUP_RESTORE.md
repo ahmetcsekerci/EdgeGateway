@@ -16,6 +16,14 @@ The database backup does not by itself protect external bind-mounted certificate
 
 Do not use a filesystem copy of the live `edgegateway.db`, `-wal` and `-shm` files as the primary backup method.
 
+Independently qualify the exported pair on storage outside the gateway:
+
+```bash
+python3 scripts/qualification/off-device-restore.py /export/edgegateway_YYYYMMDD_HHMMSS_mmm.db --destination /mounted/off-device-proof
+```
+
+The command rechecks SHA-256 after transfer, opens the copy read-only with an independent SQLite runtime, runs `PRAGMA quick_check`, inventories tables/tags, measures verification RTO and writes `off-device-restore-evidence.json`.
+
 ## Restore
 
 Restore is deliberately restart-bound and Admin-only:

@@ -13,9 +13,10 @@ This document is the source of truth for the `agent/field-release-gate` release-
 | Q4 Browser UAT | Real host/auth, route inventory, RBAC, mutations, lazy chunks, SignalR, brownfield workflow RBAC | **PENDING LOCAL** | `bash scripts/qualification/rc1-local.sh browser` |
 | Q5a STAB-4 performance | Browser/runtime latency, lifecycle ownership, heap/listener/request stability | **PENDING LOCAL** | `bash scripts/qualification/rc1-local.sh performance` |
 | Q5b Capacity profile | 5k/20k/50k production tag repository + historian batch writer + authenticated read profile | **PENDING LOCAL** | `bash scripts/qualification/rc1-local.sh capacity` |
-| Q6 Endurance | Passive diagnostics + telemetry/historian continuity on an already-running stack | **PENDING** | `python3 scripts/qualification/soak-monitor.py --hours 2` then 24h, then 72h |
+| Q6 Endurance | Telemetry/historian continuity plus scheduled simulator, broker, SIGKILL, disk-pressure and power-cycle recovery | **AUTOMATED / TARGET EXECUTION PENDING** | `scripts/qualification/endurance-faults.sh --hours 2 --interval 60` then 24h, then 72h |
 | Q7 Brownfield rehearsal | Shadow parity → commissioning evidence → controlled cutover → rollback/acceptance | **AUTOMATED PASS / MANUAL UAT PENDING** | Automated proof is included in Q2; final operator UAT follows Q3–Q6 |
 | Q8 Pilot | Real target hardware / plant pilot | **NOT STARTED** | Requires a selected pilot environment |
+| Q9 HA SAT | Leader loss, routed takeover, fencing epoch, write continuity, non-preemptive failback, reverse takeover | **AUTOMATED / COMMISSIONED EXECUTION PENDING** | `scripts/qualification/ha-sat.sh --plan` then authorized execution |
 
 ## Execution order
 
@@ -71,7 +72,7 @@ bash scripts/qualification/rc1-local.sh all
 
 ## Endurance usage
 
-The endurance monitor does not mutate Docker state. Start the intended stack normally, then provide its credentials:
+The passive endurance monitor does not mutate Docker state. Start the intended stack normally, then provide its credentials:
 
 ```bash
 export SOAK_USERNAME='<admin-or-supervisor-user>'
@@ -80,6 +81,8 @@ python3 scripts/qualification/soak-monitor.py --hours 2 --interval 60
 ```
 
 A run shorter than 24h is classified as `SHAKEDOWN`; 24–72h as `EXTENDED-24H`; only a run of at least 72h is `FINAL-72H` evidence.
+
+For the scheduled recovery matrix, use the safety-locked fault runner documented in `docs/operations/endurance-qualification.md`. Always preview it with `--plan` before authorizing execution.
 
 ## Capacity interpretation
 

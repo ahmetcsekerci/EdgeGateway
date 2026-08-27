@@ -1,5 +1,6 @@
 using System.Net.Security;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using MQTTnet.Client;
 
@@ -35,18 +36,25 @@ internal static class MqttTlsSecurity
     {
         if (certificate is null || policyErrors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch)
             || policyErrors.HasFlag(SslPolicyErrors.RemoteCertificateNotAvailable)) return false;
-        using var leaf = certificate as X509Certificate2 ?? new X509Certificate2(certificate);
-        using var chain = new X509Chain();
-        chain.ChainPolicy.RevocationMode = checkRevocation ? X509RevocationMode.Online : X509RevocationMode.NoCheck;
-        chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
-        chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
-        chain.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromSeconds(5);
-        if (customRoot is not null)
+        try
         {
-            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-            chain.ChainPolicy.CustomTrustStore.Add(customRoot);
+            using var leaf = new X509Certificate2(certificate);
+            using var chain = new X509Chain();
+            chain.ChainPolicy.RevocationMode = checkRevocation ? X509RevocationMode.Online : X509RevocationMode.NoCheck;
+            chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
+            chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
+            chain.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromSeconds(5);
+            if (customRoot is not null)
+            {
+                chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+                chain.ChainPolicy.CustomTrustStore.Add(customRoot);
+            }
+            return chain.Build(leaf);
         }
-        return chain.Build(leaf);
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static X509Certificate2? LoadCertificate(string? path, string? password, bool requirePrivateKey, string purpose)

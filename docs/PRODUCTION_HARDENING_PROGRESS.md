@@ -68,6 +68,28 @@
 - Frontend lint, unit tests, TypeScript compilation, and production bundling complete without warnings; Vite configuration is compatible with the native config loader.
 - CI rejects every backend compiler/analyzer warning and every frontend lint warning instead of allowing warning debt to accumulate.
 
+### Endurance fault qualification automation
+
+- The soak monitor now records readiness, disk utilization, database count-query health, resource bounds, telemetry/historian progress, and endpoint latency in machine-readable evidence.
+- A safety-locked runner schedules simulator restart, broker restart, abrupt gateway SIGKILL, bounded disk pressure, and full Compose power-cycle simulation while measuring recovery time.
+- The runner requires an explicit Compose project and fault-injection acknowledgement, caps temporary disk allocation, and cleans it on exit.
+- A short hermetic fake-gateway test exercises the monitor and evidence contract in CI; the 72-hour target-hardware run remains pending external execution.
+
+### Off-device restore verification
+
+- Exported backup/database metadata pairs can now be copied to independent storage and revalidated after transfer.
+- The qualification checks SHA-256 before and after transfer, opens the restored copy read-only with an independent SQLite runtime, runs `quick_check`, inventories schema/tag content, measures RTO, and emits machine-readable evidence.
+
+### HA failover/SAT automation
+
+- A safety-locked SAT runner now validates two-member election, abrupt leader loss, routed passive takeover RTO, fencing epoch advancement, leader-only write continuity, non-preemptive failback, and reverse takeover.
+- Both members are restarted on exit and machine-readable event/summary evidence is emitted; independent-host commissioned execution remains pending.
+
+### MQTT TLS negative trust regression
+
+- Private-CA validation now has explicit regression coverage for a valid configured root, an unrelated/rogue CA, and hostname mismatch; malformed chain inputs fail closed instead of escaping the connection callback as exceptions.
+- An isolated live Mosquitto matrix proves mutual TLS success, missing-client-certificate rejection, wrong-CA rejection, hostname mismatch rejection, and reconnect after server-certificate rotation.
+
 ## Verification evidence
 
 - Backend: **421/421 passed**.
@@ -80,9 +102,9 @@
 
 ## Still required before a defensible 75/75
 
-1. Qualify MQTT TLS against a real TLS/mTLS broker, including wrong hostname, wrong CA, expired/revoked certificates, and rotation/reconnect.
+1. Repeat the automated MQTT TLS matrix against the selected customer broker and site PKI, adding expired/revoked certificate and CRL/OCSP availability evidence.
 2. Execute the OPC UA real-device interoperability matrix, including secure endpoints, certificate rotation, reconnect, browsing, subscriptions, writes, and historical access.
-3. Complete target-hardware 72-hour soak, disk-pressure/power-cycle tests, performance sizing, off-device restore drill, and commissioned HA failover/SAT.
+3. Execute the automated endurance, off-device restore, and HA SAT gates on commissioned target hardware, then complete physical power-removal, performance sizing, independent failure-domain checks, and operator sign-off.
 4. Keep the warning-free backend/frontend CI release gate green as dependencies and platform targets evolve.
 5. Establish commercial license/EULA, third-party notices process, support tiers/SLA, vulnerability-response policy, supported-platform matrix, lifecycle/EOL policy, and customer release channel.
 

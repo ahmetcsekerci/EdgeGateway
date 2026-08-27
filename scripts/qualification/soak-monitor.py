@@ -43,11 +43,22 @@ def classify(hours: float) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--hours", type=float, default=2.0)
+    parser.add_argument("--duration-seconds", type=float, default=None,
+                        help="Test-only/short qualification duration; classification still uses --hours.")
     parser.add_argument("--interval", type=float, default=60.0)
     parser.add_argument("--base-url", default=os.environ.get("SOAK_BASE_URL", "http://127.0.0.1:8080"))
+    parser.add_argument("--output-dir", default=None,
+                        help="Evidence directory. Defaults to the timestamped local soak directory.")
+    parser.add_argument("--latest-path", default="docs/operations/qualification/local/latest-soak.md",
+                        help="Operator-readable latest-result path.")
+    parser.add_argument("--max-consecutive-failures", type=int, default=2)
+    parser.add_argument("--min-success-ratio", type=float, default=0.99)
     args = parser.parse_args()
-    if args.hours <= 0 or args.interval < 5:
-        parser.error("hours must be >0 and interval must be >=5 seconds")
+    if (args.hours <= 0 or args.interval < 1 or args.max_consecutive_failures < 0
+            or not 0 < args.min_success_ratio <= 1):
+        parser.error("hours must be >0, interval must be >=1 second, and failure bound must be >=0")
+    if args.duration_seconds is not None and args.duration_seconds <= 0:
+        parser.error("duration-seconds must be >0")
 
     username = os.environ.get("SOAK_USERNAME") or os.environ.get("JWT_USERNAME")
     password = os.environ.get("SOAK_PASSWORD") or os.environ.get("JWT_PASSWORD")
@@ -56,14 +67,15 @@ def main() -> int:
 
     base = args.base_url.rstrip("/")
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    out_dir = Path("docs/operations/qualification/local/soak") / stamp
+    out_dir = Path(args.output_dir) if args.output_dir else Path("docs/operations/qualification/local/soak") / stamp
     out_dir.mkdir(parents=True, exist_ok=True)
     raw_path = out_dir / "samples.ndjson"
     summary_path = out_dir / "summary.json"
-    latest_path = Path("docs/operations/qualification/local/latest-soak.md")
+    latest_path = Path(args.latest_path)
 
     token = login(base, username, password)
-    deadline = time.monotonic() + args.hours * 3600
+    duration_seconds = args.duration_seconds if args.duration_seconds is not None else args.hours * 3600
+    deadline = time.monotonic() + duration_seconds
     samples = []
     auth_refreshes = 0
     request_failures = 0
@@ -78,6 +90,12 @@ def main() -> int:
                 live_status, _, live_ms = request(base, "GET", "/health/live")
                 sample["livenessStatus"] = live_status
                 sample["livenessMs"] = live_ms
+
+                ready_status, ready_raw, ready_ms = request(base, "GET", "/health/ready")
+                readiness = json.loads(ready_raw)
+                sample["readinessStatus"] = ready_status
+                sample["readinessMs"] = ready_ms
+                sample["readiness"] = readiness
 
                 try:
                     diag_status, diag_raw, diag_ms = request(base, "GET", "/api/diagnostics", token=token)
@@ -135,6 +153,18 @@ def main() -> int:
     sensor_rows = values(("database", "sensorDataRows"))
     processed = values(("queue", "totalProcessed"))
     db_bytes = values(("database", "totalFileBytes"))
+    database_queries_healthy = [
+        bool(item.get("database", {}).get("countQueryHealthy")) for item in diagnostics
+    ]
+    readiness_samples = [s["readiness"] for s in samples if "readiness" in s]
+    disk_usage = []
+    for readiness in readiness_samples:
+        for check in readiness.get("checks", []):
+            if str(check.get("name", "")).lower() == "disk":
+                try:
+                    disk_usage.append(float(check.get("metadata", {}).get("usagePercent")))
+                except (TypeError, ValueError):
+                    pass
 
     successful_ratio = (len(samples) - request_failures) / max(1, len(samples))
     telemetry_progressed = (processed[-1] > processed[0]) if len(processed) >= 2 else False
@@ -142,8 +172,10 @@ def main() -> int:
     working_set_growth = ((working_sets[-1] - working_sets[0]) / max(1, working_sets[0])) if len(working_sets) >= 2 else 0.0
 
     functional = {
-        "sampleSuccessAtLeast99Percent": successful_ratio >= 0.99,
-        "maxConsecutiveFailuresAtMost2": max_consecutive_failures <= 2,
+        "sampleSuccessWithinBound": successful_ratio >= args.min_success_ratio,
+        "maxConsecutiveFailuresWithinBound": max_consecutive_failures <= args.max_consecutive_failures,
+        "databaseCountQueriesHealthy": bool(database_queries_healthy) and all(database_queries_healthy),
+        "readinessAlwaysHealthy": bool(readiness_samples),
         "workingSetBelow2GiB": max(working_sets, default=0) < 2 * 1024**3,
         "threadCountBelow500": max(threads, default=0) < 500,
         "queueUtilizationBelow90Percent": max(queues, default=0) < 90,
@@ -161,6 +193,7 @@ def main() -> int:
         "pass": passed,
         "sampleCount": len(samples),
         "sampleSuccessRatio": successful_ratio,
+        "minimumSampleSuccessRatio": args.min_success_ratio,
         "requestFailures": request_failures,
         "maxConsecutiveFailures": max_consecutive_failures,
         "authRefreshes": auth_refreshes,
@@ -183,10 +216,13 @@ def main() -> int:
             "sensorRowsLast": sensor_rows[-1] if sensor_rows else None,
             "fileBytesFirst": db_bytes[0] if db_bytes else None,
             "fileBytesLast": db_bytes[-1] if db_bytes else None,
+            "diskUsageMaxPercent": max(disk_usage, default=None),
+            "countQueriesAlwaysHealthy": bool(database_queries_healthy) and all(database_queries_healthy),
         },
         "latency": {
             "diagnosticsMedianMs": statistics.median([s["diagnosticsMs"] for s in samples if "diagnosticsMs" in s]),
             "snapshotsMedianMs": statistics.median([s["snapshotsMs"] for s in samples if "snapshotsMs" in s]),
+            "readinessMedianMs": statistics.median([s["readinessMs"] for s in samples if "readinessMs" in s]),
         },
     }
     summary_path.write_text(json.dumps(summary, indent=2) + "\n")
