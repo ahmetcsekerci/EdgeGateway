@@ -57,6 +57,7 @@ jobs:
             dotnet restore EdgeGateway.sln
             dotnet build EdgeGateway.sln --configuration Release --no-restore --warnaserror
             dotnet test tests/EdgeGateway.Core.Tests/EdgeGateway.Core.Tests.csproj --configuration Release --no-build
+            python3 scripts/ci/commercial-policy-gate.py
             python3 -m unittest discover -s tests/qualification -p 'test_*.py'
           } 2>&1 | tee "$RUNNER_TEMP/backend-gate.log"
       - name: Upload backend diagnostics
@@ -213,6 +214,15 @@ jobs:
           output-file: edgegateway-sbom.spdx.json
           artifact-name: edgegateway-sbom-${{ github.sha }}
           upload-artifact: true
+      - name: Generate exact-image third-party notices
+        shell: bash
+        run: |
+          image_digest="$(docker image inspect --format '{{.Id}}' edgegateway-ci:${{ github.sha }})"
+          python3 scripts/release/generate-third-party-notices.py \
+            --sbom edgegateway-sbom.spdx.json \
+            --image-digest "$image_digest" \
+            --release-version "ci-${{ github.sha }}" \
+            --output THIRD-PARTY-NOTICES.txt
       - name: Scan release container for HIGH/CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@0.36.0
         with:
@@ -231,6 +241,8 @@ jobs:
           path: |
             ${{ runner.temp }}/supply-audit.log
             ${{ runner.temp }}/supply-container-build.log
+            edgegateway-sbom.spdx.json
+            THIRD-PARTY-NOTICES.txt
             trivy-report.txt
           if-no-files-found: warn
           retention-days: 3

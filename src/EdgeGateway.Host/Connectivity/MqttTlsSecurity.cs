@@ -39,6 +39,9 @@ internal static class MqttTlsSecurity
         try
         {
             using var leaf = new X509Certificate2(certificate);
+            var now = DateTimeOffset.UtcNow;
+            if (now < leaf.NotBefore.ToUniversalTime() || now > leaf.NotAfter.ToUniversalTime())
+                return false;
             using var chain = new X509Chain();
             chain.ChainPolicy.RevocationMode = checkRevocation ? X509RevocationMode.Online : X509RevocationMode.NoCheck;
             chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
@@ -49,12 +52,26 @@ internal static class MqttTlsSecurity
                 chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
                 chain.ChainPolicy.CustomTrustStore.Add(customRoot);
             }
-            return chain.Build(leaf);
+            var built = chain.Build(leaf);
+            return IsAcceptableChainResult(built, chain.ChainStatus, checkRevocation);
         }
         catch (Exception ex) when (ex is CryptographicException or ArgumentException)
         {
             return false;
         }
+    }
+
+    internal static bool IsAcceptableChainResult(
+        bool built,
+        IReadOnlyCollection<X509ChainStatus> statuses,
+        bool checkRevocation)
+    {
+        if (!built) return false;
+        if (!checkRevocation) return true;
+        return statuses.All(status =>
+            !status.Status.HasFlag(X509ChainStatusFlags.Revoked)
+            && !status.Status.HasFlag(X509ChainStatusFlags.RevocationStatusUnknown)
+            && !status.Status.HasFlag(X509ChainStatusFlags.OfflineRevocation));
     }
 
     private static X509Certificate2? LoadCertificate(string? path, string? password, bool requirePrivateKey, string purpose)

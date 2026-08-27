@@ -240,6 +240,9 @@ if [[ "$telemetry_ready" != "1" ]]; then
   exit 1
 fi
 
+# Exercise anonymous/hostile HTTP behavior before authenticated lifecycle work.
+bash scripts/qualification/security-negative-smoke.sh
+
 echo "Base protocol/integration layer passed; entering RC brownfield lifecycle qualification..."
 
 # Shadow migration persists project/mapping/reference evidence across a real gateway

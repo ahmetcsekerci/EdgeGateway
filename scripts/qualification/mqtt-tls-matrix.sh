@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "${1:-}" == "--plan" ]]; then echo "MQTT TLS matrix: valid mTLS, missing client cert rejection, wrong CA rejection, hostname mismatch rejection, certificate rotation/reconnect."; exit 0; fi
+if [[ "${1:-}" == "--plan" ]]; then echo "MQTT TLS matrix: valid mTLS, missing client cert rejection, wrong CA rejection, hostname mismatch rejection, expired/not-yet-valid rejection, revoked/offline/unknown revocation fail-closed policy, certificate rotation/reconnect."; exit 0; fi
 command -v docker >/dev/null; command -v openssl >/dev/null
 repo="$(pwd)"
 run="edge-mqtt-tls-$$"; net="$run"; broker="$run-broker"; tmp="$(mktemp -d)"

@@ -32,13 +32,13 @@ Open `http://127.0.0.1:8080`. Before production use, supply a unique `Jwt__Secre
 
 - [Architecture](docs/ARCHITECTURE.md) · [deployment](docs/DEPLOYMENT.md) · [installation](docs/INSTALLATION.md)
 - [Commissioning](docs/COMMISSIONING.md) · [backup and restore](docs/BACKUP_RESTORE.md) · [upgrade and rollback](docs/UPGRADE_ROLLBACK.md)
-- [Security hardening](docs/SECURITY_HARDENING.md) · [troubleshooting/support](docs/SUPPORT.md) · [release policy](docs/RELEASE_SUPPORT_POLICY.md)
+- [Security hardening](docs/SECURITY_HARDENING.md) · [vulnerability reporting](SECURITY.md) · [troubleshooting/support](docs/SUPPORT.md) · [release/support policy](docs/RELEASE_SUPPORT_POLICY.md)
 
 ## Honest operational limits
 
 This is not a safety PLC, safety instrumented system, or deterministic real-time controller. Recovery and signed-configuration deployment are implemented as restart-bound workflows so the running process is never left on a partially applied database configuration; they still require site-specific commissioning and recovery-time evidence before a production claim.
 
-Signed configuration activation currently supports **add/update-only DB-backed domains**. It deliberately rejects destructive removals, external `config.json` runtime-setting changes and SCADA-engineering revision changes. Those need explicit retire/archive semantics, coordinated runtime-config rollback, and revision-aware SCADA activation rather than unsafe best-effort writes. Target-side passwords are never packaged; required credentials must already exist on the destination and are preserved during activation.
+Signed configuration activation supports coordinated DB-backed changes, runtime `config.json` settings, and Published SCADA engineering revisions. Removed active identities are deactivated and recorded as auditable retirements rather than physically deleted; SCADA content passes through the target's local Draft → Validated → Published lifecycle. A crash-recoverable journal and verified pre-activation database/runtime artefacts restore both persistence layers after an interrupted or failed commit. Target-side passwords are never packaged; required credentials must already exist on the destination and are preserved during activation.
 
 HA fencing is implemented, but only standalone Level 0 operation is currently claimed; higher availability levels still require field failure evidence. Fleet foundations and AI do not provide remote PLC control. Validate device behavior, retention sizing, certificate policy, rollback behavior and recovery time against the plant's risk assessment before production use.
 
@@ -53,4 +53,4 @@ npm --prefix frontend ci && npm --prefix frontend run lint && npm --prefix front
 ./scripts/ci/failure-smoke.sh
 ```
 
-Commercial license and support commitments are not yet defined in this repository; see the honest [release/support status](docs/RELEASE_SUPPORT_POLICY.md) before redistribution or field sale.
+Operational release, platform, lifecycle, vulnerability-response, and support baselines are defined in the [release/support policy](docs/RELEASE_SUPPORT_POLICY.md). Commercial licensing and contract approval remain explicit product-owner and legal decisions before redistribution or field sale.

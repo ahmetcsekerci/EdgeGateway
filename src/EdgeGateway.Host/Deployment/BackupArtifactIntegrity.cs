@@ -25,6 +25,7 @@ public sealed record BackupArtifactValidation(
 public static class BackupArtifactIntegrity
 {
     public const int CurrentFormatVersion = 2;
+    public const long MaximumMetadataBytes = 64 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true
@@ -66,6 +67,8 @@ public static class BackupArtifactIntegrity
             var metadataPath = MetadataPath(backupPath);
             if (!File.Exists(metadataPath))
                 return Invalid("Backup integrity metadata is missing. Legacy/unverified backups cannot be restored automatically.");
+            if (new FileInfo(metadataPath).Length > MaximumMetadataBytes)
+                return Invalid($"Backup integrity metadata exceeds {MaximumMetadataBytes} bytes.");
 
             BackupArtifactMetadata? metadata;
             await using (var metadataStream = File.OpenRead(metadataPath))

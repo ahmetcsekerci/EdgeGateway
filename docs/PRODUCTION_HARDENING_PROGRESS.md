@@ -58,6 +58,7 @@
 - Production OPC UA adapter/discovery code now builds without deprecated SDK API warnings.
 - Clean ARM/ReadyToRun startup now uses an evidence-based health polling budget instead of allowing a dependent Compose service to make a premature unhealthy decision.
 - Discovery/import/telemetry, restart persistence, migration/cutover, signed activation/rollback, backup/readiness, and retirement passed after the migration.
+- The software qualification simulator can now expose a Basic256Sha256/SignAndEncrypt-only endpoint with writable and historized qualification data. Its safety-locked matrix pins the server certificate, exercises browse/write/read/history, rejects a wrong certificate, rotates the server certificate, rejects the stale pin, and proves reconnect with the new pin.
 
 ### Clean release-build and AOT data integrity
 
@@ -89,10 +90,43 @@
 
 - Private-CA validation now has explicit regression coverage for a valid configured root, an unrelated/rogue CA, and hostname mismatch; malformed chain inputs fail closed instead of escaping the connection callback as exceptions.
 - An isolated live Mosquitto matrix proves mutual TLS success, missing-client-certificate rejection, wrong-CA rejection, hostname mismatch rejection, and reconnect after server-certificate rotation.
+- Locally issued expired and not-yet-valid broker certificates are rejected before chain acceptance; revoked, unknown, and offline revocation states are explicitly fail-closed whenever revocation checking is enabled.
+
+### Commercial and release governance baseline
+
+- Supported-platform, release-lifecycle/EOL, vulnerability-response, production-support, and third-party-notices policies are now explicit and cross-linked from the release policy.
+- Commercial release approval has an auditable checklist covering licensing, customer terms, privacy/export review, exact-release notices, support channels, qualification evidence, and signed supply-chain artefacts.
+- Repository policy remains deliberately separate from legal approval: no licence, warranty, SLA, or redistribution right is claimed until the responsible owner and qualified counsel approve it.
+
+### Full signed configuration lifecycle
+
+- Restart-bound signed activation coordinates database-backed configuration, portable runtime settings, and Published SCADA engineering revisions against one reviewed semantic target.
+- Removed identities are disabled/archived and recorded in the retirement ledger while history-bearing rows and SCADA revision evidence remain intact.
+- Runtime and database commits share a durable transaction journal and verified rollback artefacts; interrupted startup restores both layers before workers start.
+- Direct regressions prove tag/SCADA retirement, active-projection exclusion, replacement traceability, and explicit reactivation.
+
+### Exact-release third-party notices
+
+- SPDX 2.x package licence evidence is converted into a deterministic notices inventory bound to the exact image digest and SBOM SHA-256.
+- Missing, unknown, and custom `LicenseRef-*` licence conclusions fail closed unless an explicit package/SPDX-ID review decision records approval and rationale.
+- CI and signed-release workflows archive the SBOM and generated `THIRD-PARTY-NOTICES.txt` together; unresolved licence evidence blocks publication.
+
+### Verified RC evidence bundle
+
+- One release command validates and packages the immutable image reference, source commit, provenance reference, SBOM, digest-bound notices, release notes, rollback guide, platform matrix, lifecycle channel, and support-end date.
+- The manifest records SHA-256 and byte length for every artefact; mismatched notices/SBOM/image identities, invalid versions, missing files, or undersized Stable/LTS support windows fail closed.
+- ZIP metadata and ordering are normalized so identical inputs and release timestamps produce byte-identical RC bundles.
+
+### Abuse-case DAST and import fuzzing
+
+- The isolated integration stack now runs negative HTTP probes for anonymous admin access, invalid bearer tokens, forwarding-header spoofing, hostile CORS, TRACE, encoded traversal, and mandatory security headers.
+- Signed configuration envelopes have explicit identity/profile and 16 MiB payload bounds; deterministic malformed-envelope fuzzing proves rejection without parser/cryptography exceptions.
+- Backup metadata is bounded to 64 KiB; random malformed and oversized metadata is rejected without changing the backup database.
 
 ## Verification evidence
 
-- Backend: **421/421 passed**.
+- Backend: **431/431 passed**.
+- Qualification policy/automation tests: **15/15 passed**.
 - Frontend: **41/41 passed**, lint has zero errors, production bundle passed.
 - Real isolated protocol/lifecycle test: OPC UA, Modbus TCP, MQTT, discovery/import, telemetry, restart persistence, migration, cutover, signed package, activation/rollback, backup, final readiness, security, and retirement passed.
 - Failure test: simulator restart, broker restart, abrupt gateway SIGKILL, crash evidence, SQLite integrity, and telemetry recovery passed.
@@ -106,6 +140,6 @@
 2. Execute the OPC UA real-device interoperability matrix, including secure endpoints, certificate rotation, reconnect, browsing, subscriptions, writes, and historical access.
 3. Execute the automated endurance, off-device restore, and HA SAT gates on commissioned target hardware, then complete physical power-removal, performance sizing, independent failure-domain checks, and operator sign-off.
 4. Keep the warning-free backend/frontend CI release gate green as dependencies and platform targets evolve.
-5. Establish commercial license/EULA, third-party notices process, support tiers/SLA, vulnerability-response policy, supported-platform matrix, lifecycle/EOL policy, and customer release channel.
+5. Obtain owner/counsel approval for the commercial licence/EULA and contract-specific SLA, remedies, pricing and data terms; generate exact-release notices; and establish the staffed customer release, support, and private security channels.
 
 The initial 50/75 audit score is intentionally not overwritten yet. A new score and verdict require completion of the remaining engineering work plus external hardware, PKI, HA, operational, and commercial evidence.

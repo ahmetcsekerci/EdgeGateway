@@ -36,6 +36,9 @@ MODBUS_UNIT_ID = int(os.environ.get("MODBUS_UNIT_ID", "1"))
 MQTT_BROKER = os.environ.get("MQTT_BROKER", "mosquitto")
 MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
 TICK_SECONDS = float(os.environ.get("TICK_SECONDS", "1.0"))
+OPCUA_SECURITY_CERT = os.environ.get("OPCUA_SECURITY_CERT", "")
+OPCUA_SECURITY_KEY = os.environ.get("OPCUA_SECURITY_KEY", "")
+OPCUA_QUALIFICATION_MODE = os.environ.get("OPCUA_QUALIFICATION_MODE", "false").lower() == "true"
 
 
 # ══════════════════════════════════════ physics model ══════════════════════════════════════
@@ -311,9 +314,18 @@ async def run():
     # OPC UA server.
     server = Server()
     await server.init()
+    if OPCUA_QUALIFICATION_MODE:
+        # Isolated qualification-only write path. The normal simulator remains
+        # anonymous read-only and production never includes this service.
+        server.allow_remote_admin = True
     server.set_endpoint(f"opc.tcp://0.0.0.0:{OPCUA_PORT}/")
     server.set_server_name("EdgeGateway Plant Simulator")
-    server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
+    if OPCUA_SECURITY_CERT and OPCUA_SECURITY_KEY:
+        await server.load_certificate(OPCUA_SECURITY_CERT, format="PEM")
+        await server.load_private_key(OPCUA_SECURITY_KEY, format="PEM")
+        server.set_security_policy([ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt])
+    else:
+        server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
     idx = await server.register_namespace(OPCUA_NS)
 
     objects = server.nodes.objects
@@ -329,8 +341,16 @@ async def run():
         await var.set_writable(False)
         nodes[t["key"]] = var
 
+    qualification_node = None
+    if OPCUA_QUALIFICATION_MODE:
+        qualification_node = await objects.add_variable(
+            ua.NodeId("QualificationSetpoint", idx), "QualificationSetpoint", 1.0,
+            varianttype=ua.VariantType.Double)
+        await qualification_node.set_writable(True)
+        await server.historize_node_data_change(qualification_node)
+
     print(f"[opcua] endpoint opc.tcp://0.0.0.0:{OPCUA_PORT}/ ns={idx} "
-          f"({len(OPCUA_TAGS)} variables)", flush=True)
+          f"({len(OPCUA_TAGS)} process variables; secure={bool(OPCUA_SECURITY_CERT)})", flush=True)
 
     async with server:
         print(f"[plant] simulator online — 61 tags streaming "

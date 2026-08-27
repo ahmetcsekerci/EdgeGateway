@@ -4,6 +4,21 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Semantic release version
+        required: true
+        type: string
+      channel:
+        description: Release lifecycle channel
+        required: true
+        default: Stable
+        type: choice
+        options: [Stable, LTS]
+      support_end:
+        description: Support end date (YYYY-MM-DD); blank uses the channel minimum
+        required: false
+        type: string
 
 env:
   REGISTRY: ghcr.io
@@ -57,6 +72,59 @@ jobs:
         env:
           RELEASE_IMAGE: oci://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
         run: gh attestation verify "$RELEASE_IMAGE" --repo "$GITHUB_REPOSITORY"
+      - name: Generate exact-release SBOM
+        uses: anchore/sbom-action@v0.24.0
+        with:
+          image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+          format: spdx-json
+          output-file: edgegateway-sbom.spdx.json
+          upload-artifact: false
+      - name: Generate exact-release third-party notices
+        env:
+          REQUESTED_VERSION: ${{ github.event_name == 'release' && github.ref_name || inputs.version }}
+        run: |
+          version="${REQUESTED_VERSION#v}"
+          python3 scripts/release/generate-third-party-notices.py \
+            --sbom edgegateway-sbom.spdx.json \
+            --image-digest "${{ steps.push.outputs.digest }}" \
+            --release-version "$version" \
+            --output THIRD-PARTY-NOTICES.txt
+      - name: Capture release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ github.event_name == 'release' && github.ref_name || inputs.version }}
+        run: |
+          version="${REQUESTED_VERSION#v}"
+          printf '# EdgeGateway %s\n\n' "$version" > release-notes.md
+          if [[ "$GITHUB_EVENT_NAME" == "release" ]]; then
+            gh release view "$GITHUB_REF_NAME" --json body --jq .body >> release-notes.md
+          else
+            git log -1 --format='%s%n%n%b' >> release-notes.md
+          fi
+      - name: Build verified RC evidence bundle
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          REQUESTED_VERSION: ${{ github.event_name == 'release' && github.ref_name || inputs.version }}
+          REQUESTED_CHANNEL: ${{ github.event_name == 'release' && 'Stable' || inputs.channel }}
+          REQUESTED_SUPPORT_END: ${{ inputs.support_end }}
+        run: |
+          version="${REQUESTED_VERSION#v}"
+          release_date="$(date -u +%F)"
+          support_end="$REQUESTED_SUPPORT_END"
+          if [[ -z "$support_end" ]]; then
+            months=12; [[ "$REQUESTED_CHANNEL" == "LTS" ]] && months=24
+            support_end="$(date -u -d "+$months months" +%F)"
+          fi
+          python3 scripts/release/build-rc-bundle.py \
+            --version "$version" --channel "$REQUESTED_CHANNEL" \
+            --release-date "$release_date" --support-end "$support_end" \
+            --image-ref "$IMAGE@$DIGEST" --source-sha "$GITHUB_SHA" \
+            --provenance-ref "github-attestation:$GITHUB_REPOSITORY@$DIGEST" \
+            --sbom edgegateway-sbom.spdx.json --notices THIRD-PARTY-NOTICES.txt \
+            --release-notes release-notes.md --rollback docs/UPGRADE_ROLLBACK.md \
+            --platform docs/PLATFORM_SUPPORT.md --lifecycle docs/LIFECYCLE_POLICY.md \
+            --output-dir edgegateway-rc
       - name: Emit digest-only deployment reference
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -68,5 +136,16 @@ jobs:
         with:
           name: release-image-${{ github.sha }}
           path: release-image.txt
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload release compliance artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-compliance-${{ github.sha }}
+          path: |
+            edgegateway-sbom.spdx.json
+            THIRD-PARTY-NOTICES.txt
+            edgegateway-rc/release-manifest.json
+            edgegateway-rc.zip
           if-no-files-found: error
           retention-days: 90

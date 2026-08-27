@@ -103,6 +103,8 @@ public static class ConfigurationPackageFactory
 
 public static class ConfigurationPackagePolicy
 {
+    public const int MaximumConfigurationBytes = 16 * 1024 * 1024;
+
     public static ConfigurationPreflight Preflight(
         ConfigurationPackage package,
         IConfigurationSignatureVerifier verifier,
@@ -118,8 +120,13 @@ public static class ConfigurationPackagePolicy
         var errors = new List<string>();
 
         if (string.IsNullOrWhiteSpace(package.PackageId)) errors.Add("Package ID is required.");
+        else if (package.PackageId.Length > 128) errors.Add("Package ID exceeds the supported length.");
         if (string.IsNullOrWhiteSpace(package.Version)) errors.Add("Package version is required.");
+        else if (package.Version.Length > 64) errors.Add("Package version exceeds the supported length.");
         if (string.IsNullOrWhiteSpace(package.ConfigurationJson)) errors.Add("Configuration payload is required.");
+        else if (Encoding.UTF8.GetByteCount(package.ConfigurationJson) > MaximumConfigurationBytes)
+            errors.Add($"Configuration payload exceeds {MaximumConfigurationBytes} bytes.");
+        if (package.SiteProfile?.Length > 256) errors.Add("Site profile exceeds the supported length.");
         if (package.Target is null)
         {
             errors.Add("Configuration target is required.");
@@ -140,6 +147,8 @@ public static class ConfigurationPackagePolicy
         if (package.Target.GatewayId != "*" &&
             !string.Equals(package.Target.GatewayId, gatewayId, StringComparison.Ordinal))
             errors.Add("Gateway target mismatch.");
+        if (package.Target.GatewayId.Length > 256 || package.Target.SiteId.Length > 256)
+            errors.Add("Configuration target identity exceeds the supported length.");
 
         if (package.Target.SiteId != "*" &&
             !string.Equals(package.Target.SiteId, siteId, StringComparison.Ordinal))

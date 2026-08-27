@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using EdgeGateway.Host.Adapters;
 using EdgeGateway.Host.Config;
+using EdgeGateway.Host.Connectivity;
 
 namespace EdgeGateway.Core.Tests;
 
@@ -55,6 +56,42 @@ public sealed class MqttTlsSecurityTests
 
         Assert.False(MqttTestAdapter.ValidateBrokerCertificate(leaf, SslPolicyErrors.None, trusted, checkRevocation: false));
         Assert.False(MqttTestAdapter.ValidateBrokerCertificate(leaf, SslPolicyErrors.RemoteCertificateNameMismatch, rogue, checkRevocation: false));
+    }
+
+    [Fact]
+    public void Broker_validation_rejects_expired_and_not_yet_valid_certificates()
+    {
+        using var rootKey = RSA.Create(2048);
+        var rootRequest = new CertificateRequest("CN=Validity Root", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var root = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-10), DateTimeOffset.UtcNow.AddDays(10));
+
+        using var expired = IssueLeaf(root, DateTimeOffset.UtcNow.AddDays(-5), DateTimeOffset.UtcNow.AddDays(-1));
+        using var future = IssueLeaf(root, DateTimeOffset.UtcNow.AddDays(1), DateTimeOffset.UtcNow.AddDays(5));
+
+        Assert.False(MqttTestAdapter.ValidateBrokerCertificate(expired, SslPolicyErrors.None, root, checkRevocation: false));
+        Assert.False(MqttTestAdapter.ValidateBrokerCertificate(future, SslPolicyErrors.None, root, checkRevocation: false));
+    }
+
+    [Theory]
+    [InlineData(X509ChainStatusFlags.Revoked)]
+    [InlineData(X509ChainStatusFlags.RevocationStatusUnknown)]
+    [InlineData(X509ChainStatusFlags.OfflineRevocation)]
+    public void Revocation_failure_states_are_explicitly_fail_closed(X509ChainStatusFlags status)
+    {
+        var statuses = new[] { new X509ChainStatus { Status = status, StatusInformation = "qualification" } };
+
+        Assert.False(MqttTlsSecurity.IsAcceptableChainResult(true, statuses, checkRevocation: true));
+        Assert.True(MqttTlsSecurity.IsAcceptableChainResult(true, statuses, checkRevocation: false));
+    }
+
+    private static X509Certificate2 IssueLeaf(X509Certificate2 root, DateTimeOffset notBefore, DateTimeOffset notAfter)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=broker.internal", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        return request.Create(root, notBefore, notAfter, RandomNumberGenerator.GetBytes(16));
     }
 
     private static RuntimeConfig ValidConfig() => new()
