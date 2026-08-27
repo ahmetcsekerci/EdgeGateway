@@ -232,6 +232,11 @@ internal static class CoordinatedRuntimeConfigActivation
         candidate.MqttTopic = target.MqttTopic;
         candidate.MqttClientId = target.MqttClientId;
         candidate.MqttUsername = target.MqttUsername;
+        candidate.MqttUseTls = target.MqttUseTls;
+        candidate.MqttCaCertificatePath = target.MqttCaCertificatePath;
+        candidate.MqttClientCertificatePath = target.MqttClientCertificatePath;
+        candidate.MqttTlsTargetHost = target.MqttTlsTargetHost;
+        candidate.MqttCheckCertificateRevocation = target.MqttCheckCertificateRevocation;
         candidate.PurgeCheckInterval = target.PurgeCheckInterval;
         candidate.PurgeDiskPath = target.PurgeDiskPath;
         candidate.PurgeMaxAgeDays = target.PurgeMaxAgeDays;
@@ -250,40 +255,13 @@ internal static class CoordinatedRuntimeConfigActivation
         if (target.RequiresMqttPassword && string.IsNullOrEmpty(candidate.MqttPassword))
             throw new InvalidOperationException(
                 "Signed runtime configuration requires an MQTT password that is not provisioned on this target.");
+        if (target.RequiresMqttClientCertificatePassword && string.IsNullOrEmpty(candidate.MqttClientCertificatePassword))
+            throw new InvalidOperationException(
+                "Signed runtime configuration requires an MQTT client certificate password that is not provisioned on this target.");
     }
 
     private static void Validate(RuntimeConfig config)
-    {
-        if (!double.IsFinite(config.Deadband) || config.Deadband < 0)
-            throw new InvalidDataException("Runtime deadband must be a finite non-negative value.");
-        if (string.IsNullOrWhiteSpace(config.MqttHost))
-            throw new InvalidDataException("Runtime MQTT host is required.");
-        if (config.MqttPort is < 1 or > 65535)
-            throw new InvalidDataException("Runtime MQTT port must be between 1 and 65535.");
-        if (string.IsNullOrWhiteSpace(config.MqttTopic))
-            throw new InvalidDataException("Runtime MQTT topic is required.");
-        if (!TimeSpan.TryParse(config.PurgeCheckInterval, out var purgeInterval) || purgeInterval <= TimeSpan.Zero)
-            throw new InvalidDataException("Runtime purge interval must be a positive TimeSpan.");
-        if (string.IsNullOrWhiteSpace(config.PurgeDiskPath))
-            throw new InvalidDataException("Runtime purge disk path is required.");
-        if (config.PurgeMaxAgeDays < 1)
-            throw new InvalidDataException("Runtime purge max age must be at least one day.");
-        if (string.IsNullOrWhiteSpace(config.ModbusHost))
-            throw new InvalidDataException("Runtime Modbus host is required.");
-        if (config.ModbusPort is < 1 or > 65535)
-            throw new InvalidDataException("Runtime Modbus port must be between 1 and 65535.");
-        if (config.ModbusUnitId is < 0 or > 255)
-            throw new InvalidDataException("Runtime Modbus unit ID must be between 0 and 255.");
-        if (config.ModbusPollIntervalMs < 50)
-            throw new InvalidDataException("Runtime Modbus polling interval must be at least 50 ms.");
-        if (string.IsNullOrWhiteSpace(config.OpcUaEndpoint)
-            || !Uri.TryCreate(config.OpcUaEndpoint, UriKind.Absolute, out _))
-            throw new InvalidDataException("Runtime OPC UA endpoint must be an absolute URI.");
-        if (config.OpcUaAuthMode is not ("Anonymous" or "User" or "Certificate"))
-            throw new InvalidDataException("Runtime OPC UA auth mode is invalid.");
-        if (config.ApprovalStructure is not ("RoleBased" or "ManagerBased"))
-            throw new InvalidDataException("Runtime approval structure is invalid.");
-    }
+        => RuntimeConfigValidator.Validate(config);
 
     private static void EnsureTargetCompatible(RuntimeConfig effective, PortableRuntimeSettings target)
     {
@@ -314,6 +292,12 @@ internal static class CoordinatedRuntimeConfigActivation
         MqttClientId = config.MqttClientId,
         MqttUsername = config.MqttUsername,
         RequiresMqttPassword = !string.IsNullOrEmpty(config.MqttPassword),
+        MqttUseTls = config.MqttUseTls,
+        MqttCaCertificatePath = config.MqttCaCertificatePath,
+        MqttClientCertificatePath = config.MqttClientCertificatePath,
+        RequiresMqttClientCertificatePassword = !string.IsNullOrEmpty(config.MqttClientCertificatePassword),
+        MqttTlsTargetHost = config.MqttTlsTargetHost,
+        MqttCheckCertificateRevocation = config.MqttCheckCertificateRevocation,
         PurgeCheckInterval = config.PurgeCheckInterval,
         PurgeDiskPath = config.PurgeDiskPath,
         PurgeMaxAgeDays = config.PurgeMaxAgeDays,

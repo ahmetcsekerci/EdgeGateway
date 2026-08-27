@@ -18,6 +18,7 @@ namespace EdgeGateway.Host.Adapters;
 public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
 {
     private readonly ILogger<OpcUaAdapter> _logger;
+    private readonly ITelemetryContext _opcTelemetry = DefaultTelemetry.Create(_ => { });
 
     // Bağlantı parametreleri (AdapterConfiguration.Parameters içinden çözülür)
     private string _endpointUrl = "opc.tcp://127.0.0.1:4840";
@@ -36,7 +37,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
     private int _keepAliveCount = 10;
 
     // Bağlantı durumu
-    private Session? _session;
+    private Opc.Ua.Client.ISession? _session;
     private Subscription? _subscription;
     private ApplicationInstance? _application;
     private ChannelWriter<TagValue>? _output;
@@ -124,20 +125,20 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
         await _sessionLock.WaitAsync();
         try
         {
-            await RemoveSubscriptionAsync();
+            await RemoveSubscriptionAsync(CancellationToken.None);
 
             if (_session is not null)
             {
                 _session.KeepAlive -= OnSessionKeepAlive;
                 _session.SessionClosing -= OnSessionClosing;
-                _session.Close();
+                await _session.CloseAsync(CancellationToken.None).ConfigureAwait(false);
                 _session.Dispose();
                 _session = null;
             }
 
             if (_application is not null)
             {
-                _application.Stop();
+                await _application.StopAsync().ConfigureAwait(false);
                 _application = null;
             }
         }
@@ -181,7 +182,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
         await _sessionLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await RemoveSubscriptionAsync().ConfigureAwait(false);
+            await RemoveSubscriptionAsync(ct).ConfigureAwait(false);
 
             if (_session is not null)
             {
@@ -189,7 +190,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
                 {
                     _session.KeepAlive -= OnSessionKeepAlive;
                     _session.SessionClosing -= OnSessionClosing;
-                    _session.Close();
+                    await _session.CloseAsync(ct).ConfigureAwait(false);
                     _session.Dispose();
                 }
                 catch (Exception ex)
@@ -324,7 +325,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
                 ClientConfiguration = new ClientConfiguration { DefaultSessionTimeout = _sessionTimeoutMs }
             };
 
-            await appConfig.Validate(ApplicationType.Client).ConfigureAwait(false);
+            await appConfig.ValidateAsync(ApplicationType.Client, ct).ConfigureAwait(false);
 
             // Güvenli bağlantıda trust-store zorunludur. Development modunda ve
             // yalnızca UseSecurity=false iken explicit AcceptUntrustedCertificates
@@ -356,7 +357,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
                 e.Accept = false;
             };
 
-            var application = new ApplicationInstance(appConfig);
+            var application = new ApplicationInstance(appConfig, _opcTelemetry);
 
             // İstemci sertifikasını otomatik oluştur (2048-bit RSA, güvenli endpoint için zorunlu).
             bool hasAppCertificate;
@@ -406,7 +407,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
 
             _application = application;
 
-            var configuredEndpoint = SelectBestEndpoint(appConfig);
+            var configuredEndpoint = await SelectBestEndpointAsync(appConfig, ct).ConfigureAwait(false);
             if (configuredEndpoint is null)
             {
                 var securityRequirement = _useSecurity ? "secure" : "compatible";
@@ -418,7 +419,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
                 ? new UserIdentity(_username, Encoding.UTF8.GetBytes(_password ?? string.Empty))
                 : new UserIdentity(new AnonymousIdentityToken());
 
-            _session = await Session.Create(
+            _session = await new DefaultSessionFactory(_opcTelemetry).CreateAsync(
                 appConfig,
                 configuredEndpoint,
                 false,
@@ -426,7 +427,8 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
                 appConfig.ApplicationName,
                 (uint)_sessionTimeoutMs,
                 userIdentity,
-                null).ConfigureAwait(false);
+                null,
+                ct).ConfigureAwait(false);
 
             _session.KeepAlive += OnSessionKeepAlive;
             _session.SessionClosing += OnSessionClosing;
@@ -450,7 +452,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
     {
         if (_session is null) return;
 
-        await RemoveSubscriptionAsync().ConfigureAwait(false);
+        await RemoveSubscriptionAsync(ct).ConfigureAwait(false);
 
         _subscription = new Subscription(_session.DefaultSubscription)
         {
@@ -488,19 +490,19 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
                 continue;
             }
 
-            var item = new MonitoredItem
+            var item = new MonitoredItem(_opcTelemetry, new MonitoredItemOptions
             {
                 DisplayName = string.IsNullOrWhiteSpace(tag.Name) ? tag.TagId : tag.Name,
                 StartNodeId = nodeId,
                 AttributeId = Attributes.Value,
                 SamplingInterval = tag.ScanRateMs > 0 ? tag.ScanRateMs : _publishingIntervalMs,
                 QueueSize = 1,
-                DiscardOldest = true,
+                DiscardOldest = true
                 // Bildirim geri çağrısında etiketi bulmak için TagId'yi doğrudan
                 // öğeye iliştir. (Önceki sürüm Handle'ı hiç atamıyordu; bu yüzden
                 // tüm bildirimler eşleşmeyip sessizce düşüyordu.)
-                Handle = tag.TagId
-            };
+            });
+            item.Handle = tag.TagId;
 
             item.Notification += OnMonitoredItemNotification;
             monitoredItems.Add(item);
@@ -516,7 +518,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
 
         _subscription.AddItems(monitoredItems);
         _session.AddSubscription(_subscription);
-        _subscription.Create();
+        await _subscription.CreateAsync(ct).ConfigureAwait(false);
 
         // Sunucunun her öğeyi gerçekten kabul ettiğini doğrula.
         var rejected = _subscription.MonitoredItems
@@ -535,14 +537,14 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
             InstanceName, monitoredItems.Count - rejected.Count, monitoredItems.Count, _publishingIntervalMs);
     }
 
-    private async Task RemoveSubscriptionAsync()
+    private async Task RemoveSubscriptionAsync(CancellationToken ct)
     {
         if (_subscription is not null && _session is not null)
         {
             try
             {
-                _subscription.Delete(true);
-                _session.RemoveSubscription(_subscription);
+                await _subscription.DeleteAsync(true, ct).ConfigureAwait(false);
+                await _session.RemoveSubscriptionAsync(_subscription, ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -555,7 +557,6 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
             }
         }
 
-        await Task.CompletedTask;
     }
 
     // -------- Yazma (kontrol komutu) --------
@@ -598,7 +599,7 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
             // Sunucunun beklediği veri tipini öğren: yanlış tiple yazmak
             // BadTypeMismatch üretir. DataType attribute'u yerine mevcut
             // değerin CLR tipini kullanmak pratikte en güvenilir yöntemdir.
-            var current = session.ReadValue(parsedNode);
+            var current = await session.ReadValueAsync(parsedNode, ct).ConfigureAwait(false);
             var converted = ConvertToServerType(value, current?.Value);
 
             var writeValue = new WriteValue
@@ -898,10 +899,12 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
     /// Sunucudan keşfedilen uç noktalar arasından konfigürasyona uygun olanı seçer.
     /// UseSecurity=true olduğunda SecurityPolicy=None hiçbir koşulda fallback değildir.
     /// </summary>
-    private ConfiguredEndpoint? SelectBestEndpoint(ApplicationConfiguration appConfig)
+    private async Task<ConfiguredEndpoint?> SelectBestEndpointAsync(
+        ApplicationConfiguration appConfig,
+        CancellationToken cancellationToken)
     {
         var endpointConfig = EndpointConfiguration.Create(appConfig);
-        var endpointDescription = DiscoverBestEndpointDescription();
+        var endpointDescription = await DiscoverBestEndpointDescriptionAsync(cancellationToken).ConfigureAwait(false);
 
         if (endpointDescription is null)
         {
@@ -928,13 +931,17 @@ public sealed class OpcUaAdapter : IProtocolAdapter, IAdapterOutageDiagnostics
     /// Sunucudaki uç noktaları keşfeder. Güvenli mod fail-closed çalışır: yalnızca
     /// Sign/SignAndEncrypt + SecurityPolicy!=None uç noktaları seçilebilir.
     /// </summary>
-    private EndpointDescription? DiscoverBestEndpointDescription()
+    private async Task<EndpointDescription?> DiscoverBestEndpointDescriptionAsync(
+        CancellationToken cancellationToken)
     {
-        EndpointDescriptionCollection? discoveredEndpoints;
-        using (var discoveryClient = DiscoveryClient.Create(new Uri(_endpointUrl)))
-        {
-            discoveredEndpoints = discoveryClient.GetEndpoints(null);
-        }
+        using var discoveryClient = await DiscoveryClient.CreateAsync(
+            new Uri(_endpointUrl),
+            _opcTelemetry,
+            DiagnosticsMasks.None,
+            cancellationToken).ConfigureAwait(false);
+        var discoveredEndpoints = await discoveryClient
+            .GetEndpointsAsync(null, cancellationToken)
+            .ConfigureAwait(false);
 
         if (discoveredEndpoints is null || discoveredEndpoints.Count == 0)
             return null;

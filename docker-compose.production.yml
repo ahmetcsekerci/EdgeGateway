@@ -2,15 +2,17 @@
 # docker-compose.override.yml loading, so Dockerfile.dev can never leak into a
 # production deployment.
 #
-# Core production command (internal ingress only; fails during Compose
+# Standalone production command (internal ingress only; fails during Compose
 # interpolation when required credentials are absent):
 #   docker compose -f docker-compose.yml -f docker-compose.production.yml \
-#     --profile production up -d --build
+#     up -d --build
 #
 # For an intentional host-published endpoint, add
 # docker-compose.production.direct.yml. For ZTNA-only ingress, instead add
 # --profile tunnel; cloudflared reaches HAProxy over edge-tunnel-net and no host
 # socket is published.
+# Active/passive remains opt-in because only standalone Level 0 operation is
+# currently claimed: add --profile ha only after the site's HA SAT is complete.
 #
 # Set JWT_SECRET (at least 32 random characters), JWT_USERNAME, and JWT_PASSWORD
 # through the deployment secret manager. MQTT_HOST, MQTT_TOPIC, MODBUS_HOST, and
@@ -43,8 +45,14 @@ services:
       Jwt__Username: "${JWT_USERNAME:?JWT_USERNAME must identify the production bootstrap administrator}"
       Jwt__Password: "${JWT_PASSWORD:?JWT_PASSWORD must be set for production}"
       MQTT__Host: "${MQTT_HOST:?MQTT_HOST must identify the production broker}"
-      MQTT__Port: "${MQTT_PORT:-1883}"
       MQTT__Topic: "${MQTT_TOPIC:?MQTT_TOPIC must identify the production topic filter}"
+      MQTT__UseTls: "true"
+      MQTT__Port: "${MQTT_PORT:-8883}"
+      MQTT__CaCertificatePath: "${MQTT_CA_CERTIFICATE_PATH:-}"
+      MQTT__ClientCertificatePath: "${MQTT_CLIENT_CERTIFICATE_PATH:-}"
+      MQTT__ClientCertificatePassword: "${MQTT_CLIENT_CERTIFICATE_PASSWORD:-}"
+      MQTT__TlsTargetHost: "${MQTT_TLS_TARGET_HOST:-}"
+      MQTT__CheckCertificateRevocation: "true"
       Modbus__Host: "${MODBUS_HOST:?MODBUS_HOST must identify the production device}"
       Modbus__Port: "${MODBUS_PORT:-502}"
       Modbus__UnitId: "${MODBUS_UNIT_ID:-1}"
@@ -53,12 +61,11 @@ services:
       OpcUa__UseSecurity: "${OPCUA_USE_SECURITY:-true}"
       OpcUa__AcceptUntrustedCertificates: "${OPCUA_ACCEPT_UNTRUSTED_CERTIFICATES:-false}"
       Cors__AllowedOrigins: "${CORS_ALLOWED_ORIGINS:-}"
+      Ingress__RequireHttps: "true"
 
   edge-gateway-passive:
-    # Merges with the base `ha` profile. Enabling `production` therefore starts
-    # the active/passive pair without also enabling optional tunnel services.
-    profiles:
-      - production
+    # Preserve the base `ha` profile: production starts standalone unless an
+    # operator explicitly opts into the commissioned active/passive topology.
     depends_on: !override
       edge-storage-init:
         condition: service_completed_successfully
@@ -71,8 +78,14 @@ services:
       Jwt__Username: "${JWT_USERNAME:?JWT_USERNAME must identify the production bootstrap administrator}"
       Jwt__Password: "${JWT_PASSWORD:?JWT_PASSWORD must be set for production}"
       MQTT__Host: "${MQTT_HOST:?MQTT_HOST must identify the production broker}"
-      MQTT__Port: "${MQTT_PORT:-1883}"
       MQTT__Topic: "${MQTT_TOPIC:?MQTT_TOPIC must identify the production topic filter}"
+      MQTT__UseTls: "true"
+      MQTT__Port: "${MQTT_PORT:-8883}"
+      MQTT__CaCertificatePath: "${MQTT_CA_CERTIFICATE_PATH:-}"
+      MQTT__ClientCertificatePath: "${MQTT_CLIENT_CERTIFICATE_PATH:-}"
+      MQTT__ClientCertificatePassword: "${MQTT_CLIENT_CERTIFICATE_PASSWORD:-}"
+      MQTT__TlsTargetHost: "${MQTT_TLS_TARGET_HOST:-}"
+      MQTT__CheckCertificateRevocation: "true"
       Modbus__Host: "${MODBUS_HOST:?MODBUS_HOST must identify the production device}"
       Modbus__Port: "${MODBUS_PORT:-502}"
       Modbus__UnitId: "${MODBUS_UNIT_ID:-1}"
@@ -81,3 +94,4 @@ services:
       OpcUa__UseSecurity: "${OPCUA_USE_SECURITY:-true}"
       OpcUa__AcceptUntrustedCertificates: "${OPCUA_ACCEPT_UNTRUSTED_CERTIFICATES:-false}"
       Cors__AllowedOrigins: "${CORS_ALLOWED_ORIGINS:-}"
+      Ingress__RequireHttps: "true"

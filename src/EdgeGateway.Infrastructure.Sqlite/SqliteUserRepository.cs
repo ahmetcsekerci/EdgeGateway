@@ -13,7 +13,7 @@ namespace EdgeGateway.Infrastructure.Sqlite;
 public sealed class SqliteUserRepository : IUserRepository
 {
     private const string Columns =
-        "id, username, password_hash, full_name, role, enabled, " +
+        "id, username, password_hash, full_name, role, enabled, security_version, " +
         "email, phone, manager_id, receive_alarm_emails, last_login, created_at";
 
     private readonly ISqliteConnectionFactory _db;
@@ -132,12 +132,41 @@ public sealed class SqliteUserRepository : IUserRepository
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
     }
 
+    public async Task<bool> UpdateWithAdminInvariantAsync(
+        long id, string fullName, string role, bool enabled,
+        string email, string? phone, long? managerId, bool receiveAlarmEmails,
+        CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var transaction = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+            UPDATE users SET
+                full_name = @full, role = @role, enabled = @enabled,
+                email = @email, phone = @phone, manager_id = @manager,
+                receive_alarm_emails = @recv,
+                security_version = security_version + 1
+            WHERE id = @id
+              AND (
+                NOT (role = 'admin' AND enabled = 1 AND NOT (@role = 'admin' AND @enabled = 1))
+                OR EXISTS (SELECT 1 FROM users other
+                           WHERE other.id <> @id AND other.role = 'admin' AND other.enabled = 1)
+              )
+            """;
+        AddProfileParameters(cmd, id, fullName, role, enabled, email, phone, managerId, receiveAlarmEmails);
+        var changed = await cmd.ExecuteNonQueryAsync(ct) > 0;
+        transaction.Commit();
+        return changed;
+    }
+
     public async Task<bool> SetPasswordHashAsync(long id, string passwordHash, CancellationToken ct = default)
     {
         using var conn = _db.CreateConnection();
         conn.Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE users SET password_hash = @hash WHERE id = @id";
+        cmd.CommandText = "UPDATE users SET password_hash = @hash, security_version = security_version + 1 WHERE id = @id";
         cmd.Parameters.AddWithValue("@hash", passwordHash);
         cmd.Parameters.AddWithValue("@id", id);
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
@@ -151,6 +180,28 @@ public sealed class SqliteUserRepository : IUserRepository
         cmd.CommandText = "DELETE FROM users WHERE id = @id";
         cmd.Parameters.AddWithValue("@id", id);
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    public async Task<bool> DeleteWithAdminInvariantAsync(long id, CancellationToken ct = default)
+    {
+        using var conn = _db.CreateConnection();
+        conn.Open();
+        using var transaction = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+            DELETE FROM users
+            WHERE id = @id
+              AND (
+                NOT (role = 'admin' AND enabled = 1)
+                OR EXISTS (SELECT 1 FROM users other
+                           WHERE other.id <> @id AND other.role = 'admin' AND other.enabled = 1)
+              )
+            """;
+        cmd.Parameters.AddWithValue("@id", id);
+        var changed = await cmd.ExecuteNonQueryAsync(ct) > 0;
+        transaction.Commit();
+        return changed;
     }
 
     public async Task TouchLastLoginAsync(long id, DateTimeOffset when, CancellationToken ct = default)
@@ -172,15 +223,30 @@ public sealed class SqliteUserRepository : IUserRepository
         FullName = r.IsDBNull(3) ? string.Empty : r.GetString(3),
         Role = r.GetString(4),
         Enabled = r.GetInt64(5) != 0,
-        Email = r.IsDBNull(6) ? string.Empty : r.GetString(6),
-        Phone = r.IsDBNull(7) ? null : r.GetString(7),
-        ManagerId = r.IsDBNull(8) ? null : r.GetInt64(8),
-        ReceiveAlarmEmails = r.IsDBNull(9) || r.GetInt64(9) != 0,
-        LastLogin = r.IsDBNull(10)
+        SecurityVersion = r.GetInt64(6),
+        Email = r.IsDBNull(7) ? string.Empty : r.GetString(7),
+        Phone = r.IsDBNull(8) ? null : r.GetString(8),
+        ManagerId = r.IsDBNull(9) ? null : r.GetInt64(9),
+        ReceiveAlarmEmails = r.IsDBNull(10) || r.GetInt64(10) != 0,
+        LastLogin = r.IsDBNull(11)
             ? null
-            : DateTimeOffset.Parse(r.GetString(10), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-        CreatedAt = DateTimeOffset.Parse(r.GetString(11), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            : DateTimeOffset.Parse(r.GetString(11), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+        CreatedAt = DateTimeOffset.Parse(r.GetString(12), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
     };
+
+    private static void AddProfileParameters(
+        SqliteCommand cmd, long id, string fullName, string role, bool enabled,
+        string email, string? phone, long? managerId, bool receiveAlarmEmails)
+    {
+        cmd.Parameters.AddWithValue("@full", fullName ?? string.Empty);
+        cmd.Parameters.AddWithValue("@role", role);
+        cmd.Parameters.AddWithValue("@enabled", enabled ? 1 : 0);
+        cmd.Parameters.AddWithValue("@email", email ?? string.Empty);
+        cmd.Parameters.AddWithValue("@phone", (object?)phone ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@manager", (object?)managerId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@recv", receiveAlarmEmails ? 1 : 0);
+        cmd.Parameters.AddWithValue("@id", id);
+    }
 
     /// <inheritdoc />
     public async Task<List<string>> GetNotificationRecipientsAsync(CancellationToken ct = default)

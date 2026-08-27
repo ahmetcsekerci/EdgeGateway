@@ -20,8 +20,26 @@ public sealed class RuntimeConfig
     /// <summary>MQTT broker kullanıcı adı (kimlik doğrulama gerektiren broker'lar için).</summary>
     public string MqttUsername { get; set; } = string.Empty;
 
-    /// <summary>MQTT broker parolası. /data/config.json'a düz metin yazılır — üretimde broker ACL kullanın.</summary>
+    /// <summary>MQTT broker parolası. Diskte AES-GCM ile korunur ve API'de write-only kalır.</summary>
     public string MqttPassword { get; set; } = string.Empty;
+
+    /// <summary>MQTT transport encryption. Production deployments must enable this.</summary>
+    public bool MqttUseTls { get; set; }
+
+    /// <summary>Optional PEM/DER CA certificate used to validate a private broker PKI.</summary>
+    public string MqttCaCertificatePath { get; set; } = string.Empty;
+
+    /// <summary>Optional PKCS#12 client certificate for mutual TLS.</summary>
+    public string MqttClientCertificatePath { get; set; } = string.Empty;
+
+    /// <summary>Write-only password for the PKCS#12 client certificate.</summary>
+    public string MqttClientCertificatePassword { get; set; } = string.Empty;
+
+    /// <summary>Expected broker DNS identity. Empty means <see cref="MqttHost"/>.</summary>
+    public string MqttTlsTargetHost { get; set; } = string.Empty;
+
+    /// <summary>Require online/offline certificate revocation checks during TLS validation.</summary>
+    public bool MqttCheckCertificateRevocation { get; set; } = true;
 
     public string PurgeCheckInterval { get; set; } = "00:10:00";
     public string PurgeDiskPath { get; set; } = "/data";
@@ -66,4 +84,3 @@ public sealed class RuntimeConfig
     /// </summary>
     public string ApprovalRoles { get; set; } = "supervisor,admin";
 }
-

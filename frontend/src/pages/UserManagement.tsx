@@ -20,6 +20,8 @@ import {
 import { useAuth, roleBadge, type RbacRole } from "@/auth/AuthContext";
 
 const ROLES: RbacRole[] = ["admin", "supervisor", "operator", "viewer"];
+const PASSWORD_MIN_LENGTH = 12;
+const PASSWORD_MAX_LENGTH = 128;
 
 function fmtDate(iso: string | null): string {
   if (!iso) return "—";
@@ -125,12 +127,12 @@ export default function UserManagement() {
       )}
 
       {error && (
-        <div className="px-3 py-2 rounded bg-red-900/30 border border-red-800 text-red-300 text-sm">
+        <div role="alert" className="px-3 py-2 rounded bg-red-900/30 border border-red-800 text-red-300 text-sm">
           {error}
         </div>
       )}
       {notice && (
-        <div className="px-3 py-2 rounded bg-emerald-900/30 border border-emerald-800 text-emerald-300 text-sm">
+        <div role="status" className="px-3 py-2 rounded bg-emerald-900/30 border border-emerald-800 text-emerald-300 text-sm">
           {notice}
         </div>
       )}
@@ -262,9 +264,14 @@ export default function UserManagement() {
 
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-sm mx-4 p-6 text-center">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-user-dialog-title"
+            className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-sm mx-4 p-6 text-center"
+          >
             <Trash2 size={32} className="mx-auto text-red-400 mb-3" />
-            <p className="text-gray-200 text-sm mb-1">Delete user?</p>
+            <p id="delete-user-dialog-title" className="text-gray-200 text-sm mb-1">Delete user?</p>
             <p className="text-gray-500 text-xs font-mono mb-4">{deleteTarget.username}</p>
             <div className="flex justify-center gap-3">
               <button
@@ -345,7 +352,12 @@ function CreateUserModal({
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoComplete="new-password"
+          minLength={PASSWORD_MIN_LENGTH}
+          maxLength={PASSWORD_MAX_LENGTH}
+          aria-describedby="create-user-password-help"
+          aria-invalid={password.length > 0 && password.length < PASSWORD_MIN_LENGTH}
         />
+        <PasswordHelp id="create-user-password-help" value={password} />
       </Field>
       <Field label="Full Name">
         <input className={inputCls} value={fullName} onChange={(e) => setFullName(e.target.value)} />
@@ -366,7 +378,12 @@ function CreateUserModal({
         onClose={onClose}
         onSave={save}
         saving={saving}
-        disabled={!username.trim() || password.length < 4 || !isValidEmail(email)}
+        disabled={
+          !username.trim() ||
+          password.length < PASSWORD_MIN_LENGTH ||
+          password.length > PASSWORD_MAX_LENGTH ||
+          !isValidEmail(email)
+        }
       />
     </ModalShell>
   );
@@ -453,13 +470,22 @@ function EditUserModal({
           onChange={(e) => setNewPassword(e.target.value)}
           autoComplete="new-password"
           placeholder="••••••"
+          minLength={PASSWORD_MIN_LENGTH}
+          maxLength={PASSWORD_MAX_LENGTH}
+          aria-describedby="reset-user-password-help"
+          aria-invalid={newPassword.length > 0 && newPassword.length < PASSWORD_MIN_LENGTH}
         />
+        <PasswordHelp id="reset-user-password-help" value={newPassword} optional />
       </Field>
       <ModalActions
         onClose={onClose}
         onSave={save}
         saving={saving}
-        disabled={!isValidEmail(email) || (newPassword.length > 0 && newPassword.length < 4)}
+        disabled={
+          !isValidEmail(email) ||
+          (newPassword.length > 0 &&
+            (newPassword.length < PASSWORD_MIN_LENGTH || newPassword.length > PASSWORD_MAX_LENGTH))
+        }
       />
     </ModalShell>
   );
@@ -473,6 +499,19 @@ const inputCls =
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function isValidEmail(v: string): boolean {
   return EMAIL_RE.test(v.trim());
+}
+
+function PasswordHelp({ id, value, optional = false }: { id: string; value: string; optional?: boolean }) {
+  const invalid = value.length > 0 && value.length < PASSWORD_MIN_LENGTH;
+  return (
+    <p id={id} className={`mt-1 text-[10px] ${invalid ? "text-red-400" : "text-gray-500"}`}>
+      {optional && value.length === 0
+        ? `Leave blank to keep the current password; otherwise use ${PASSWORD_MIN_LENGTH}–${PASSWORD_MAX_LENGTH} characters.`
+        : invalid
+          ? `Password must contain ${PASSWORD_MIN_LENGTH}–${PASSWORD_MAX_LENGTH} characters.`
+          : `${PASSWORD_MIN_LENGTH}–${PASSWORD_MAX_LENGTH} characters.`}
+    </p>
+  );
 }
 
 function EmailField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
@@ -566,10 +605,15 @@ function ModalShell({
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-      <div className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-md mx-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="user-management-dialog-title"
+        className="bg-gray-900 border border-gray-700 rounded-lg w-full max-w-md mx-4"
+      >
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
-          <h3 className="text-sm font-semibold text-white">{title}</h3>
-          <button onClick={onClose} className="text-gray-500 hover:text-white">
+          <h3 id="user-management-dialog-title" className="text-sm font-semibold text-white">{title}</h3>
+          <button type="button" onClick={onClose} aria-label="Close dialog" className="text-gray-500 hover:text-white">
             <X size={16} />
           </button>
         </div>

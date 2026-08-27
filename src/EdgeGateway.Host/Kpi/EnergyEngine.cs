@@ -19,6 +19,8 @@ public sealed class EnergyEngine : IEnergyEngine
     public EnergySnapshot? LastSnapshot => _lastSnapshot;
 
     /// <inheritdoc />
+    [DapperAot]
+    [BindTupleByName]
     public async Task<EnergySnapshot> CalculateAsync(double windowHours = 24, CancellationToken ct = default)
     {
         using var connection = _connectionFactory.CreateConnection();

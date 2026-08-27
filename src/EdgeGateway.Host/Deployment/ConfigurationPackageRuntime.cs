@@ -262,12 +262,32 @@ public sealed class ConfigurationPackageService(
             else warnings.Add(message + " The route is disabled.");
         }
 
+        foreach (var route in document.DataRoutes.Where(x => x.RequiresClientCertificatePassword))
+        {
+            var existing = await routes.GetAsync(route.Id, cancellationToken);
+            if (!string.IsNullOrEmpty(existing?.ClientCertificatePassword))
+            {
+                warnings.Add($"Data route '{route.Id}' will preserve its target-side client certificate password during apply.");
+                continue;
+            }
+            var message = $"Data route '{route.Id}' requires a client certificate password that is intentionally absent from the package.";
+            if (route.Enabled) errors.Add(message + " Provision the target credential before apply.");
+            else warnings.Add(message + " The route is disabled.");
+        }
+
         if (document.Runtime.RequiresMqttPassword)
         {
             if (string.IsNullOrEmpty(runtimeConfig.MqttPassword))
                 errors.Add("Portable runtime configuration requires an MQTT password that is not provisioned on this target.");
             else
                 warnings.Add("Runtime MQTT password is intentionally excluded and must be preserved from target-side secret state.");
+        }
+        if (document.Runtime.RequiresMqttClientCertificatePassword)
+        {
+            if (string.IsNullOrEmpty(runtimeConfig.MqttClientCertificatePassword))
+                errors.Add("Portable runtime configuration requires an MQTT client certificate password that is not provisioned on this target.");
+            else
+                warnings.Add("MQTT client certificate password is intentionally excluded and must be preserved from target-side secret state.");
         }
     }
 
@@ -354,6 +374,12 @@ public sealed class ConfigurationPackageService(
         MqttClientId = config.MqttClientId,
         MqttUsername = config.MqttUsername,
         RequiresMqttPassword = !string.IsNullOrEmpty(config.MqttPassword),
+        MqttUseTls = config.MqttUseTls,
+        MqttCaCertificatePath = config.MqttCaCertificatePath,
+        MqttClientCertificatePath = config.MqttClientCertificatePath,
+        RequiresMqttClientCertificatePassword = !string.IsNullOrEmpty(config.MqttClientCertificatePassword),
+        MqttTlsTargetHost = config.MqttTlsTargetHost,
+        MqttCheckCertificateRevocation = config.MqttCheckCertificateRevocation,
         PurgeCheckInterval = config.PurgeCheckInterval,
         PurgeDiskPath = config.PurgeDiskPath,
         PurgeMaxAgeDays = config.PurgeMaxAgeDays,

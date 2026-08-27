@@ -77,6 +77,44 @@ public sealed class TagEngineeringService(ISqliteConnectionFactory factory, ITag
     public async Task<TagChangePlan> InstantiateAsync(TemplateInstantiationRequest request,CancellationToken ct=default){using var c=factory.CreateConnection();using var q=c.CreateCommand();q.CommandText="SELECT r.SemanticRole,r.Required,r.Description,r.Direction,r.EngineeringUnit,r.DataType,a.Name FROM AssetTemplateRoles r JOIN Assets a ON a.TemplateId=r.TemplateId WHERE r.TemplateId=@t AND a.Id=@a ORDER BY r.SemanticRole";q.Parameters.AddWithValue("@t",request.TemplateId);q.Parameters.AddWithValue("@a",request.AssetId);using var r=await q.ExecuteReaderAsync(ct);var list=new List<TagDefinition>();while(await r.ReadAsync(ct)){var role=r.GetString(0);request.AddressBindings.TryGetValue(role,out var address);if(r.GetBoolean(1)&&string.IsNullOrWhiteSpace(address))address="";var stable=Fingerprint($"{request.AssetId}|{request.TemplateId}|{role}")[..16];list.Add(new(){TagId=$"tpl.{stable}",Name=role,Description=r.GetString(2),AssetId=request.AssetId,DeviceId=request.DeviceId,SemanticRole=role,Protocol=request.Protocol,AdapterInstance=request.ConnectionId??"",Address=address??"",DataType=string.IsNullOrWhiteSpace(r.GetString(5))?"float":r.GetString(5),Unit=r.GetString(4),Writable=r.GetString(3).Contains("Write",StringComparison.OrdinalIgnoreCase),ScanClassId=request.Protocol.Contains("opc",StringComparison.OrdinalIgnoreCase)?"event-driven":"normal",HistorianPolicyId="always",Enabled=true});}return await PlanAsync(list,"template instantiation",ct);}
     public async Task<TagImpactAnalysis> ImpactAsync(long id,CancellationToken ct=default){var t=await tags.GetByIdAsync(id,ct)??throw new KeyNotFoundException();var x=new TagImpactAnalysis{TagId=t.TagId};using var c=factory.CreateConnection();async Task Add(string type,string table,string col,string idcol,string desc,bool blocking=true){try{using var q=c.CreateCommand();q.CommandText=$"SELECT {idcol} FROM {table} WHERE {col}=@tag LIMIT 100";q.Parameters.AddWithValue("@tag",t.TagId);using var r=await q.ExecuteReaderAsync(ct);while(await r.ReadAsync(ct))x.Dependencies.Add(new(type,r.GetValue(0).ToString()??"",desc,blocking));}catch(SqliteException){}}await Add("Alarm","AlarmRules","TagId","Id","Alarm rule references Tag");await Add("Alarm","alarm_rules","tag_id","id","Alarm rule references Tag");await Add("CalculatedTag","Tags","Expression","TagId","Expression reference requires review");try{using var q=c.CreateCommand();q.CommandText="SELECT id,selection_json FROM data_routes WHERE selection_json LIKE @tag";q.Parameters.AddWithValue("@tag",$"%{t.TagId.Replace("%","[%]")}%");using var r=await q.ExecuteReaderAsync(ct);while(await r.ReadAsync(ct))x.Dependencies.Add(new("DataRoute",r.GetString(0),"Northbound Route selects Tag",true));}catch(SqliteException){}try{using var q=c.CreateCommand();q.CommandText="SELECT id FROM scada_layouts WHERE layout_json LIKE @tag";q.Parameters.AddWithValue("@tag",$"%{t.TagId}%");using var r=await q.ExecuteReaderAsync(ct);while(await r.ReadAsync(ct))x.Dependencies.Add(new("SCADA",r.GetString(0),"SCADA layout references Tag",true));}catch(SqliteException){}return x;}
     public async Task DeleteAsync(long id,CancellationToken ct=default){var impact=await ImpactAsync(id,ct);if(impact.Dependencies.Any(x=>x.Blocking))throw new TagDependencyException(impact);if(!await tags.DeleteAsync(id,ct))throw new KeyNotFoundException();}
+    public async Task<int> BulkDeleteAsync(IEnumerable<long> ids,CancellationToken ct=default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var existing=new List<long>();
+        foreach(var id in ids.Distinct())
+        {
+            ct.ThrowIfCancellationRequested();
+            if(await tags.GetByIdAsync(id,ct) is null)continue;
+            var impact=await ImpactAsync(id,ct);
+            if(impact.Dependencies.Any(x=>x.Blocking))throw new TagDependencyException(impact);
+            existing.Add(id);
+        }
+
+        // All dependency checks complete before the first mutation. The deletes
+        // share one SQLite transaction so a failure cannot leave a partial batch.
+        using var c=factory.CreateConnection();
+        c.Open();
+        using var tx=c.BeginTransaction();
+        var deleted=0;
+        try
+        {
+            foreach(var id in existing)
+            {
+                using var q=c.CreateCommand();
+                q.Transaction=tx;
+                q.CommandText="DELETE FROM Tags WHERE Id=@id";
+                q.Parameters.AddWithValue("@id",id);
+                deleted+=await q.ExecuteNonQueryAsync(ct);
+            }
+            tx.Commit();
+            return deleted;
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+    }
     public async Task<List<ScanClass>> ScanClassesAsync(CancellationToken ct=default){using var c=factory.CreateConnection();using var q=c.CreateCommand();q.CommandText="SELECT Id,Name,IntervalMs,TimeoutMs,Priority,Enabled,EventDriven,Description FROM ScanClasses ORDER BY Priority";using var r=await q.ExecuteReaderAsync(ct);var x=new List<ScanClass>();while(await r.ReadAsync(ct))x.Add(new(){Id=r.GetString(0),Name=r.GetString(1),IntervalMs=r.IsDBNull(2)?null:r.GetInt32(2),TimeoutMs=r.GetInt32(3),Priority=r.GetInt32(4),Enabled=r.GetBoolean(5),EventDriven=r.GetBoolean(6),Description=r.GetString(7)});return x;}
     public async Task<List<HistorianPolicy>> HistorianPoliciesAsync(CancellationToken ct=default){using var c=factory.CreateConnection();using var q=c.CreateCommand();q.CommandText="SELECT Id,Name,Mode,Enabled,DeadbandOverride,MinimumIntervalMs,QualityAcceptance,Description FROM HistorianPolicies ORDER BY Name";using var r=await q.ExecuteReaderAsync(ct);var x=new List<HistorianPolicy>();while(await r.ReadAsync(ct))x.Add(new(){Id=r.GetString(0),Name=r.GetString(1),Mode=r.GetString(2),Enabled=r.GetBoolean(3),DeadbandOverride=r.IsDBNull(4)?null:r.GetDouble(4),MinimumIntervalMs=r.IsDBNull(5)?null:r.GetInt32(5),QualityAcceptance=r.GetString(6),Description=r.GetString(7)});return x;}
 

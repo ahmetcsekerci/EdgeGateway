@@ -465,7 +465,9 @@ public static class PendingConfigurationActivationBootstrap
             var existing = routes.GetAsync(portableRoute.Id).GetAwaiter().GetResult();
             if (portableRoute.RequiresPassword && string.IsNullOrEmpty(existing?.Password) && portableRoute.Enabled)
                 throw new InvalidOperationException($"Data route '{portableRoute.Id}' requires a target-side password before activation.");
-            routes.UpsertAsync(portableRoute.ToRuntime(existing?.Password)).GetAwaiter().GetResult();
+            if (portableRoute.RequiresClientCertificatePassword && string.IsNullOrEmpty(existing?.ClientCertificatePassword) && portableRoute.Enabled)
+                throw new InvalidOperationException($"Data route '{portableRoute.Id}' requires a target-side client certificate password before activation.");
+            routes.UpsertAsync(portableRoute.ToRuntime(existing?.Password, existing?.ClientCertificatePassword)).GetAwaiter().GetResult();
         }
 
         // R3D: source revisions are never copied. Desired Published content becomes a
@@ -645,6 +647,12 @@ public static class PendingConfigurationActivationBootstrap
         MqttClientId = config.MqttClientId,
         MqttUsername = config.MqttUsername,
         RequiresMqttPassword = !string.IsNullOrEmpty(config.MqttPassword),
+        MqttUseTls = config.MqttUseTls,
+        MqttCaCertificatePath = config.MqttCaCertificatePath,
+        MqttClientCertificatePath = config.MqttClientCertificatePath,
+        RequiresMqttClientCertificatePassword = !string.IsNullOrEmpty(config.MqttClientCertificatePassword),
+        MqttTlsTargetHost = config.MqttTlsTargetHost,
+        MqttCheckCertificateRevocation = config.MqttCheckCertificateRevocation,
         PurgeCheckInterval = config.PurgeCheckInterval,
         PurgeDiskPath = config.PurgeDiskPath,
         PurgeMaxAgeDays = config.PurgeMaxAgeDays,

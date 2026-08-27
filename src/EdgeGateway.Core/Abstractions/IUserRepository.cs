@@ -25,6 +25,12 @@ public interface IUserRepository
         string email, string? phone, long? managerId, bool receiveAlarmEmails,
         CancellationToken ct = default);
 
+    /// <summary>Updates an account, revokes its sessions, and atomically preserves one enabled administrator.</summary>
+    Task<bool> UpdateWithAdminInvariantAsync(
+        long id, string fullName, string role, bool enabled,
+        string email, string? phone, long? managerId, bool receiveAlarmEmails,
+        CancellationToken ct = default);
+
     /// <summary>
     /// Otomatik alarm/iş emri e-postalarının gönderileceği adresleri döndürür:
     /// etkin (enabled) VE bildirim tercihi açık (receive_alarm_emails) VE e-postası
@@ -36,6 +42,9 @@ public interface IUserRepository
     Task<bool> SetPasswordHashAsync(long id, string passwordHash, CancellationToken ct = default);
 
     Task<bool> DeleteAsync(long id, CancellationToken ct = default);
+
+    /// <summary>Deletes an account only when doing so cannot remove the final enabled administrator.</summary>
+    Task<bool> DeleteWithAdminInvariantAsync(long id, CancellationToken ct = default);
 
     /// <summary>Son giriş zaman damgasını günceller.</summary>
     Task TouchLastLoginAsync(long id, DateTimeOffset when, CancellationToken ct = default);

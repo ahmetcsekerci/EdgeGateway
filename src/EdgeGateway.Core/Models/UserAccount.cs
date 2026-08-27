@@ -16,6 +16,9 @@ public sealed class UserAccount
 
     public bool Enabled { get; set; } = true;
 
+    /// <summary>Incremented on security-sensitive account changes to revoke issued JWTs.</summary>
+    public long SecurityVersion { get; set; }
+
     /// <summary>İletişim e-posta adresi (alarm/iş emri bildirimleri için).</summary>
     public string Email { get; set; } = string.Empty;
 

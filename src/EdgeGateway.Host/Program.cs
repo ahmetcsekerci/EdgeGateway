@@ -16,6 +16,7 @@ using EdgeGateway.Host.Assets;
 using EdgeGateway.Host.Notifications;
 using EdgeGateway.Host.Api;
 using EdgeGateway.Host.Config;
+using EdgeGateway.Host.Deployment;
 using EdgeGateway.Host.HighAvailability;
 using EdgeGateway.Host.Reporting;
 using EdgeGateway.Host.Workers;
@@ -229,6 +230,32 @@ try
                     }
 
                     return Task.CompletedTask;
+                },
+                OnTokenValidated = async context =>
+                {
+                    var principal = context.Principal;
+                    var userIdText = principal?.FindFirst("uid")?.Value;
+                    var versionText = principal?.FindFirst("sv")?.Value;
+                    var username = principal?.FindFirst("sub")?.Value;
+                    if (!long.TryParse(userIdText, NumberStyles.None, CultureInfo.InvariantCulture, out var userId)
+                        || !long.TryParse(versionText, NumberStyles.None, CultureInfo.InvariantCulture, out var securityVersion)
+                        || string.IsNullOrWhiteSpace(username))
+                    {
+                        context.Fail("Token does not contain a current account security version.");
+                        return;
+                    }
+
+                    var users = context.HttpContext.RequestServices.GetRequiredService<IUserRepository>();
+                    var account = await users.GetByIdAsync(userId, context.HttpContext.RequestAborted);
+                    if (account is null
+                        || !account.Enabled
+                        || account.SecurityVersion != securityVersion
+                        || !string.Equals(account.Username, username, StringComparison.OrdinalIgnoreCase)
+                        || !RbacRoles.All.Contains(account.Role)
+                        || !string.Equals(account.Role, principal!.FindFirst("role")?.Value, StringComparison.Ordinal))
+                    {
+                        context.Fail("Token has been revoked or the account is no longer authorized.");
+                    }
                 }
             };
         });
@@ -272,59 +299,8 @@ try
         });
 
     // --- Çalışma zamanı yapılandırması (UI üzerinden güncellenebilir, /data/config.json) ---
-    var runtimeConfig = RuntimeConfigStore.Load();
-
-    // Ortam değişkenleri (docker-compose: MQTT__Host, MQTT__Port, MQTT__Topic)
-    // kayıtlı config.json değerlerinin ÜZERİNE yazar. Aksi halde konteyner
-    // ortam ayarları sessizce yok sayılırdı.
-    var mqttHost = builder.Configuration["MQTT:Host"];
-    if (!string.IsNullOrWhiteSpace(mqttHost))
-    {
-        runtimeConfig.MqttHost = mqttHost;
-    }
-
-    if (int.TryParse(builder.Configuration["MQTT:Port"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var mqttPort)
-        && mqttPort is > 0 and <= 65535)
-    {
-        runtimeConfig.MqttPort = mqttPort;
-    }
-
-    var mqttTopic = builder.Configuration["MQTT:Topic"];
-    if (!string.IsNullOrWhiteSpace(mqttTopic))
-    {
-        runtimeConfig.MqttTopic = mqttTopic;
-    }
-
-    // Modbus ortam değişkeni geçersiz kılmaları (docker-compose: Modbus__Host/Port).
-    var modbusHost = builder.Configuration["Modbus:Host"];
-    if (!string.IsNullOrWhiteSpace(modbusHost))
-    {
-        runtimeConfig.ModbusHost = modbusHost;
-    }
-
-    if (int.TryParse(builder.Configuration["Modbus:Port"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var modbusPort)
-        && modbusPort is > 0 and <= 65535)
-    {
-        runtimeConfig.ModbusPort = modbusPort;
-    }
-
-    if (int.TryParse(builder.Configuration["Modbus:UnitId"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var modbusUnit)
-        && modbusUnit is >= 0 and <= 255)
-    {
-        runtimeConfig.ModbusUnitId = modbusUnit;
-    }
-
-    if (bool.TryParse(builder.Configuration["Modbus:Enabled"], out var modbusEnabled))
-    {
-        runtimeConfig.ModbusEnabled = modbusEnabled;
-    }
-
-    // OPC UA uç noktası ortam/appsettings geçersiz kılması (OpcUa__DefaultEndpoint).
-    var opcUaEndpointOverride = builder.Configuration["OpcUa:DefaultEndpoint"];
-    if (!string.IsNullOrWhiteSpace(opcUaEndpointOverride))
-    {
-        runtimeConfig.OpcUaEndpoint = opcUaEndpointOverride;
-    }
+    var runtimeConfig = RuntimeConfigStore.LoadEffective(builder.Configuration);
+    ProductionSecurityHardening.ValidateRuntime(runtimeConfig, builder.Environment);
 
     builder.Services.AddSingleton(runtimeConfig);
 
@@ -375,6 +351,12 @@ try
     // This must be first: the login limiter and downstream audit/logging must see
     // the verified client address, not the shared HAProxy container address.
     app.UseForwardedHeaders();
+    app.UseProductionHttpsEnforcement();
+    // Wrap every downstream response, including static files and authorization
+    // short-circuits. Rate limiting must also run before authentication so invalid
+    // bearer traffic cannot bypass the bounded protected-route buckets.
+    app.UseSecurityHeaders();
+    app.UseRateLimiting();
     app.UseCors();
     app.UseDefaultFiles();
     app.UseStaticFiles();
@@ -394,8 +376,6 @@ try
     app.UseAuthorization();
 
     // --- Güvenlik ara katmanları ---
-    app.UseSecurityHeaders();    // HSTS, CSP, X-Frame-Options, X-Content-Type-Options
-    app.UseRateLimiting();       // IP tabanlı rate limiting (429)
     app.UseHaWriteFence();       // Passive instances reject all state-changing API calls
 
     // Product endpoints (including health, metrics, and the authenticated live hub)
@@ -516,6 +496,10 @@ try
 catch (Exception ex)
 {
     Log.Fatal(ex, "EdgeGateway beklenmeyen bir hata nedeniyle başlatılamadı.");
+    // Preserve startup failure semantics for systemd, Docker/Kubernetes and CI.
+    // Swallowing the exception here makes a failed Production security check look
+    // like a clean exit (code 0), preventing reliable restart/alert behavior.
+    throw;
 }
 finally
 {

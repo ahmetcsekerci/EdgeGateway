@@ -7,6 +7,7 @@ namespace EdgeGateway.Host.Api;
 
 public enum RbacRoleLevel : int
 {
+    Invalid = -1,
     Viewer = 0,
     Operator = 100,
     Supervisor = 200,
@@ -26,7 +27,7 @@ public static class RbacRoles
         Supervisor => RbacRoleLevel.Supervisor,
         Operator => RbacRoleLevel.Operator,
         Viewer => RbacRoleLevel.Viewer,
-        _ => RbacRoleLevel.Viewer
+        _ => RbacRoleLevel.Invalid
     };
 
     public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)

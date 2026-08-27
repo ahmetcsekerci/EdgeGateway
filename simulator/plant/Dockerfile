@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Unified Industrial Boiler & Water Treatment Plant simulator.
 # One process serving OPC UA (asyncua) + Modbus TCP (stdlib) + MQTT (paho).
 FROM python:3.12-slim

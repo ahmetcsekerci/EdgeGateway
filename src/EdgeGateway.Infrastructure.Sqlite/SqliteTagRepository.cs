@@ -252,9 +252,17 @@ public sealed class SqliteTagRepository : ITagRepository
 
         try
         {
-            const string sql = $"""
-                INSERT INTO Tags ({InsertColumns})
-                VALUES ({InsertValues})
+            const string sql = """
+                INSERT INTO Tags (
+                    TagId, Name, Description, Unit, Enabled, AssetId, DeviceId, SemanticRole,
+                    Address, DataType, Protocol, AdapterInstance, ScanRateMs, Deadband,
+                    IsCalculated, Expression, Writable, RawMin, RawMax, ScaledMin, ScaledMax,
+                    CreatedAt, UpdatedAt)
+                VALUES (
+                    @TagId, @Name, @Description, @Unit, @Enabled, @AssetId, @DeviceId, @SemanticRole,
+                    @Address, @DataType, @Protocol, @AdapterInstance, @ScanRateMs, @Deadband,
+                    @IsCalculated, @Expression, @Writable, @RawMin, @RawMax, @ScaledMin, @ScaledMax,
+                    @CreatedAt, @UpdatedAt)
                 ON CONFLICT(TagId) DO UPDATE SET
                     Name = excluded.Name,
                     Description = excluded.Description,
@@ -281,7 +289,32 @@ public sealed class SqliteTagRepository : ITagRepository
 
                 tag.CreatedAt = now;
                 tag.UpdatedAt = now;
-                count += await connection.ExecuteAsync(sql, ToParameters(tag), transaction);
+                count += await connection.ExecuteAsync(sql, new
+                {
+                    tag.TagId,
+                    tag.Name,
+                    tag.Description,
+                    tag.Unit,
+                    tag.Enabled,
+                    tag.AssetId,
+                    tag.DeviceId,
+                    tag.SemanticRole,
+                    tag.Address,
+                    tag.DataType,
+                    tag.Protocol,
+                    tag.AdapterInstance,
+                    tag.ScanRateMs,
+                    tag.Deadband,
+                    tag.IsCalculated,
+                    tag.Expression,
+                    tag.Writable,
+                    tag.RawMin,
+                    tag.RawMax,
+                    tag.ScaledMin,
+                    tag.ScaledMax,
+                    CreatedAt = tag.CreatedAt.ToString("O", CultureInfo.InvariantCulture),
+                    UpdatedAt = tag.UpdatedAt.ToString("O", CultureInfo.InvariantCulture),
+                }, transaction);
             }
 
             transaction.Commit();
@@ -302,68 +335,4 @@ public sealed class SqliteTagRepository : ITagRepository
         }
     }
 
-    /// <summary>
-    /// Zaman damgalarını ISO-8601 ("O") metne çevirerek parametre nesnesi üretir.
-    /// Yazma tarafında da DateTimeOffset doğrudan geçilmez; okuma tarafıyla
-    /// aynı biçimin korunması garanti edilir.
-    /// </summary>
-    private static object ToParameters(TagDefinition tag, bool includeId = false)
-    {
-        var createdAt = tag.CreatedAt.ToString("O", CultureInfo.InvariantCulture);
-        var updatedAt = tag.UpdatedAt.ToString("O", CultureInfo.InvariantCulture);
-
-        if (includeId)
-        {
-            return new
-            {
-                Id = tag.Id ?? 0,
-                tag.TagId,
-                tag.Name,
-                tag.Description,
-                tag.Unit,
-                tag.Enabled,
-                tag.AssetId,
-                tag.DeviceId,
-                tag.SemanticRole,
-                tag.Address,
-                tag.DataType,
-                tag.Protocol,
-                tag.AdapterInstance,
-                tag.ScanRateMs,
-                tag.Deadband,
-                tag.IsCalculated,
-                tag.Expression,
-                tag.Writable,
-                tag.RawMin,
-                tag.RawMax,
-                tag.ScaledMin,
-                tag.ScaledMax,
-                CreatedAt = createdAt,
-                UpdatedAt = updatedAt,
-            };
-        }
-
-        return new
-        {
-            tag.TagId,
-            tag.Name,
-            tag.Description,
-            tag.Unit,
-            tag.Enabled,
-            tag.AssetId,
-            tag.DeviceId,
-            tag.SemanticRole,
-            tag.Address,
-            tag.DataType,
-            tag.Protocol,
-            tag.AdapterInstance,
-            tag.ScanRateMs,
-            tag.Deadband,
-            tag.IsCalculated,
-            tag.Expression,
-            tag.Writable,
-            CreatedAt = createdAt,
-            UpdatedAt = updatedAt,
-        };
-    }
 }

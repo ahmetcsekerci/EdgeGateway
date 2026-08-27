@@ -156,6 +156,12 @@ export interface RuntimeConfig {
   mqttClientId?: string;
   mqttUsername?: string;
   mqttPassword?: string;
+  mqttUseTls?: boolean;
+  mqttCaCertificatePath?: string;
+  mqttClientCertificatePath?: string;
+  mqttClientCertificatePassword?: string;
+  mqttTlsTargetHost?: string;
+  mqttCheckCertificateRevocation?: boolean;
   // Modbus TCP adaptörü (Phase 2 — düzenlenebilir sağlama).
   modbusHost?: string;
   modbusPort?: number;

@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+
+#pragma warning disable CS0618 // These tests intentionally exercise the quarantined legacy middleware contract.
 using Microsoft.IdentityModel.Tokens;
 using Xunit;
 
@@ -347,6 +349,14 @@ public sealed class RbacAuthorizationTests
     }
 
     [Fact]
+    public async Task GetConfig_ViewerRole_Returns403()
+    {
+        var (status, nextCalled) = await RunAsync("GET", "/api/config", RbacRoles.Viewer);
+        Assert.Equal(StatusCodes.Status403Forbidden, status);
+        Assert.False(nextCalled);
+    }
+
+    [Fact]
     public async Task GetConfig_SupervisorRole_PassesThrough()
     {
         var (status, nextCalled) = await RunAsync("GET", "/api/config", RbacRoles.Supervisor);
@@ -433,8 +443,8 @@ public sealed class RbacAuthorizationTests
     [InlineData("operator", RbacRoleLevel.Operator)]
     [InlineData("viewer", RbacRoleLevel.Viewer)]
     [InlineData("ADMIN", RbacRoleLevel.Admin)]     // büyük/küçük harf duyarsız
-    [InlineData("unknown-role", RbacRoleLevel.Viewer)] // bilinmeyen → en düşük
-    [InlineData(null, RbacRoleLevel.Viewer)]
+    [InlineData("unknown-role", RbacRoleLevel.Invalid)]
+    [InlineData(null, RbacRoleLevel.Invalid)]
     public void ToLevel_MapsRoleToExpectedLevel(string? role, RbacRoleLevel expected)
     {
         Assert.Equal(expected, RbacRoles.ToLevel(role));
@@ -464,6 +474,20 @@ public sealed class RbacAuthorizationTests
             new[] { requirement },
             new ClaimsPrincipal(new ClaimsIdentity()),
             resource: null);
+
+        await new RbacAuthorizationHandler().HandleAsync(context);
+
+        Assert.False(context.HasSucceeded);
+    }
+
+    [Fact]
+    public async Task ViewerPolicy_DoesNotAuthorizeAuthenticatedUnknownRole()
+    {
+        var requirement = new RbacRequirement(RbacRoleLevel.Viewer);
+        var principal = new ClaimsPrincipal(
+            new ClaimsIdentity(new[] { new Claim("role", "unknown-role") }, "test"));
+        var context = new AuthorizationHandlerContext(
+            new[] { requirement }, principal, resource: null);
 
         await new RbacAuthorizationHandler().HandleAsync(context);
 
@@ -518,3 +542,5 @@ public sealed class RbacAuthorizationTests
         }
     }
 }
+
+#pragma warning restore CS0618

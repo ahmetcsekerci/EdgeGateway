@@ -258,7 +258,10 @@ export default function ScadaDesigner({ fixedType }: DesignerProps = {}) {
   }, [designMode, canEditLayouts, undo, redo,selectedIds]);
 
   const { canUndo, canRedo } = useMemo(
-    () => ({ canUndo: pastRef.current.length > 0, canRedo: futureRef.current.length > 0 }),
+    () => {
+      void histVersion;
+      return { canUndo: pastRef.current.length > 0, canRedo: futureRef.current.length > 0 };
+    },
     // histVersion her geçmiş değişiminde artar → düğme durumları tazelenir.
     [histVersion],
   );

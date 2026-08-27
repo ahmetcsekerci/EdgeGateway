@@ -5,7 +5,6 @@ services:
   # so normalize ownership before either HA member starts.
   edge-storage-init:
     image: busybox:1.37
-    container_name: edge-storage-init
     restart: "no"
     command:
       - sh
@@ -30,13 +29,12 @@ services:
       context: ./simulator/plant
       dockerfile: Dockerfile
     image: plant-simulator:latest
-    container_name: plant-simulator
     restart: unless-stopped
     depends_on:
       edge-storage-init:
         condition: service_completed_successfully
       mosquitto:
-        condition: service_started
+        condition: service_healthy
     environment:
       - OPCUA_PORT=50000
       - MODBUS_PORT=5020
@@ -47,6 +45,12 @@ services:
     expose:
       - "50000"
       - "5020"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket,sys; s=socket.socket(); s.settimeout(3); sys.exit(0) if s.connect_ex(('127.0.0.1',50000)) == 0 else sys.exit(1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
     networks:
       - edge-net
 
@@ -56,10 +60,15 @@ services:
       context: .
       dockerfile: src/EdgeGateway.Host/Dockerfile
     image: edgegateway:latest
-    container_name: edge-gateway
     restart: unless-stopped
     expose:
       - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error --max-time 3 http://127.0.0.1:8080/health/live >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
     # Log rotation: json-file driver ile 10MB x 3 dosya (toplam ~30MB).
     logging:
       driver: "json-file"
@@ -70,9 +79,9 @@ services:
       edge-storage-init:
         condition: service_completed_successfully
       mosquitto:
-        condition: service_started
+        condition: service_healthy
       plant-simulator:
-        condition: service_started
+        condition: service_healthy
     # Kalıcı veri (SQLite veritabanı ve yapılandırma) birimi.
     volumes:
       - edge-data:/data
@@ -85,7 +94,9 @@ services:
     #   - /dev/ttyAMA0:/dev/ttyAMA0
     environment:
       - ASPNETCORE_URLS=http://0.0.0.0:8080
-      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
+      # Base-file-only deployments must fail closed. The automatically loaded
+      # development override explicitly changes this to Development.
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
       - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
       - EDGE_DATA_PATH=/data
       - Sqlite__ConnectionString=Data Source=/data/edgegateway.db
@@ -134,7 +145,7 @@ services:
       # Accept X-Forwarded-For only from the HAProxy container's exact address.
       # ForwardLimit=1 in the host prevents client-supplied left-hand values from
       # influencing the rate-limit identity.
-      - ForwardedHeaders__KnownProxies=172.31.237.10
+      - ForwardedHeaders__KnownProxies=${EDGE_PROXY_ROUTER_IP:-172.31.237.10}
       # ---- AI DÜZEN ÜRETİMİ (İsteğe bağlı) ----
       # DeepSeek API anahtarı. Tanımlanmazsa kural tabanlı düzen motoru kullanılır.
       # https://platform.deepseek.com → API Keys → Create new key
@@ -144,7 +155,8 @@ services:
       edge-proxy-net:
         aliases:
           - edge-gateway-proxy
-    # docker-compose.override.yml geliştirme görüntüsüne curl healthcheck ekler.
+    # Both runtime images include curl so the same liveness contract is used in
+    # development, production Compose and direct `docker run` deployments.
 
   # ---------- Stable gateway entry point / leader-aware traffic failover ----------
   # HAProxy routes only to the member whose /health/ready endpoint reports leader
@@ -153,13 +165,14 @@ services:
   # `ha` profile makes it discoverable without changing the client-facing address.
   edge-ha-router:
     image: haproxy:3.2-alpine
-    container_name: edge-ha-router
     restart: unless-stopped
     depends_on:
       edge-gateway:
-        condition: service_started
+        condition: service_healthy
     expose:
       - "8080"
+    environment:
+      - EDGE_TUNNEL_CONNECTOR_IP=${EDGE_TUNNEL_CONNECTOR_IP:-172.31.238.11}
     volumes:
       - ./deploy/haproxy/edge-ha.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     healthcheck:
@@ -170,9 +183,9 @@ services:
       start_period: 15s
     networks:
       edge-proxy-net:
-        ipv4_address: 172.31.237.10
+        ipv4_address: ${EDGE_PROXY_ROUTER_IP:-172.31.237.10}
       edge-tunnel-net:
-        ipv4_address: 172.31.238.10
+        ipv4_address: ${EDGE_TUNNEL_ROUTER_IP:-172.31.238.10}
         aliases:
           - edge-ha-router-tunnel
 
@@ -184,12 +197,17 @@ services:
   # yanlışlıkla ayrışmasını ve aynı tag'e eşzamanlı iki build yarışını önler.
   edge-gateway-passive:
     image: edgegateway:latest
-    container_name: edge-gateway-passive
     restart: unless-stopped
     profiles:
       - ha
     expose:
       - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error --max-time 3 http://127.0.0.1:8080/health/live >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
     logging:
       driver: "json-file"
       options:
@@ -197,9 +215,9 @@ services:
         max-file: "3"
     depends_on:
       mosquitto:
-        condition: service_started
+        condition: service_healthy
       plant-simulator:
-        condition: service_started
+        condition: service_healthy
       edge-gateway:
         condition: service_started
     volumes:
@@ -208,7 +226,7 @@ services:
       - edge-reports:/reports
     environment:
       - ASPNETCORE_URLS=http://0.0.0.0:8080
-      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
       - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
       - EDGE_DATA_PATH=/data
       - Sqlite__ConnectionString=Data Source=/data/edgegateway.db
@@ -241,7 +259,7 @@ services:
       - Jwt__Secret=${JWT_SECRET:-}
       - Jwt__Username=${JWT_USERNAME:-admin}
       - Jwt__Password=${JWT_PASSWORD:-}
-      - ForwardedHeaders__KnownProxies=172.31.237.10
+      - ForwardedHeaders__KnownProxies=${EDGE_PROXY_ROUTER_IP:-172.31.237.10}
     networks:
       edge-net:
       edge-proxy-net:
@@ -251,11 +269,16 @@ services:
   # ---------- MQTT Broker (Eclipse Mosquitto) ----------
   mosquitto:
     image: eclipse-mosquitto:2
-    container_name: mosquitto
     restart: unless-stopped
     expose:
       - "1883"
       - "9001"
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     volumes:
       - mosquitto-config:/mosquitto/config
       - mosquitto-data:/mosquitto/data
@@ -272,7 +295,6 @@ services:
   #   4. docker compose up -d cloudflared
   cloudflared:
     image: cloudflare/cloudflared:latest
-    container_name: cloudflared
     restart: unless-stopped
     # NOT: macOS Docker Desktop'ta network_mode: "service:..." desteklenmez.
     # Üretim (ARM Linux / x86 IPC) cihazda network_mode: "service:edge-gateway"
@@ -282,7 +304,7 @@ services:
     # CF-Connecting-IP only when the request actually came from cloudflared.
     networks:
       edge-tunnel-net:
-        ipv4_address: 172.31.238.11
+        ipv4_address: ${EDGE_TUNNEL_CONNECTOR_IP:-172.31.238.11}
     depends_on:
       - edge-ha-router
     volumes:
@@ -316,12 +338,13 @@ networks:
   # Simulator/broker containers cannot impersonate the trusted proxy hop.
   edge-proxy-net:
     driver: bridge
+    internal: true
     ipam:
       config:
         # Stable HAProxy address permits exact KnownProxies validation in ASP.NET.
-        - subnet: 172.31.237.0/24
+        - subnet: ${EDGE_PROXY_SUBNET:-172.31.237.0/24}
   edge-tunnel-net:
     driver: bridge
     ipam:
       config:
-        - subnet: 172.31.238.0/24
+        - subnet: ${EDGE_TUNNEL_SUBNET:-172.31.238.0/24}

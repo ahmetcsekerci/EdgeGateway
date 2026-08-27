@@ -25,6 +25,8 @@ public sealed record SecretPosture(
     bool MqttCredentialProvisioned,
     int DataRoutesRequiringPasswords,
     int DataRoutesMissingPasswords,
+    int InsecureEnabledMqttRoutes,
+    int DataRoutesMissingClientCertificatePasswords,
     bool ConfigurationSigningPrivateKeyExternallyManaged);
 
 public sealed record FieldSecuritySnapshot(
@@ -68,7 +70,10 @@ public sealed class FieldSecurityService(
 
         var routes = await dataRoutes.ListAsync(ct);
         var requiringPassword = routes.Count(x => !string.IsNullOrWhiteSpace(x.Username));
-        var missingPassword = routes.Count(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Username) && string.IsNullOrWhiteSpace(x.Password));
+        var missingPassword = routes.Count(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Username) && !x.HasPassword);
+        var insecureMqttRoutes = routes.Count(x => x.Enabled && x.Type != EdgeGateway.Core.Models.DataRouteType.HttpStoreAndForward && !x.UseTls);
+        var missingClientCertificatePassword = routes.Count(x => x.Enabled && !string.IsNullOrWhiteSpace(x.ClientCertificatePath)
+            && !x.HasClientCertificatePassword);
         var blockers = new List<string>();
         var warnings = new List<string>();
         var trusted = certificates.Where(x => x.Store == "trusted").ToList();
@@ -90,6 +95,10 @@ public sealed class FieldSecurityService(
         }
         if (missingPassword > 0)
             blockers.Add($"{missingPassword} enabled northbound data route(s) require a credential that is not provisioned.");
+        if (insecureMqttRoutes > 0)
+            blockers.Add($"{insecureMqttRoutes} enabled northbound MQTT/Sparkplug route(s) do not use TLS.");
+        if (missingClientCertificatePassword > 0)
+            blockers.Add($"{missingClientCertificatePassword} enabled northbound route(s) require a client certificate password that is not provisioned.");
 
         var secretPosture = new SecretPosture(
             !string.IsNullOrWhiteSpace(configuration["Jwt:Secret"]),
@@ -97,6 +106,8 @@ public sealed class FieldSecurityService(
             string.IsNullOrWhiteSpace(runtime.MqttUsername) || !string.IsNullOrWhiteSpace(runtime.MqttPassword),
             requiringPassword,
             missingPassword,
+            insecureMqttRoutes,
+            missingClientCertificatePassword,
             !string.IsNullOrWhiteSpace(configuration["Deployment:ConfigurationPackages:SigningPrivateKeyPemPath"]));
         if (!secretPosture.MqttCredentialProvisioned)
             warnings.Add("MQTT username is configured without a provisioned MQTT password.");

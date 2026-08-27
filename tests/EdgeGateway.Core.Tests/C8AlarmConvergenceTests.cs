@@ -99,6 +99,8 @@ public sealed class C8AlarmConvergenceTests
         builder.Configuration["Jwt:Secret"] = "0123456789abcdef0123456789abcdef0123456789abcdef";
         builder.Configuration["Jwt:Username"] = "field-admin";
         builder.Configuration["Jwt:Password"] = "A-Strong-Field-Password-2026!";
+        builder.Configuration["Ingress:RequireHttps"] = "true";
+        builder.Configuration["ForwardedHeaders:KnownProxies"] = "172.31.237.10";
         builder.Configuration["OpcUa:AcceptUntrustedCertificates"] = "false";
     }
 }

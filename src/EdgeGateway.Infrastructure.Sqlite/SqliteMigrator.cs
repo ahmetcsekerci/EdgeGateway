@@ -71,6 +71,7 @@ public sealed class SqliteMigrator
             slave_id INTEGER NOT NULL DEFAULT 1,
             polling_interval_ms INTEGER NOT NULL DEFAULT 1000,
             enabled INTEGER NOT NULL DEFAULT 1,
+            security_version INTEGER NOT NULL DEFAULT 0,
             security_policy TEXT NOT NULL DEFAULT 'None',
             auth_mode TEXT NOT NULL DEFAULT 'Anonymous',
             topic_filter TEXT NOT NULL DEFAULT '',
@@ -337,6 +338,8 @@ public sealed class SqliteMigrator
         CREATE TABLE IF NOT EXISTS data_routes (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
             destination TEXT NOT NULL, username TEXT NULL, password TEXT NULL, use_tls INTEGER NOT NULL DEFAULT 0,
+            ca_certificate_path TEXT NULL, client_certificate_path TEXT NULL, client_certificate_password TEXT NULL,
+            tls_target_host TEXT NULL, check_certificate_revocation INTEGER NOT NULL DEFAULT 1,
             qos INTEGER NOT NULL DEFAULT 1, retain INTEGER NOT NULL DEFAULT 0, topic_template TEXT NOT NULL,
             selection_json TEXT NOT NULL DEFAULT '{}', mapping_json TEXT NOT NULL DEFAULT '{}',
             max_batch_size INTEGER NOT NULL DEFAULT 100, max_backlog INTEGER NOT NULL DEFAULT 10000,
@@ -431,6 +434,12 @@ public sealed class SqliteMigrator
         ("users", "phone", "TEXT NULL"),
         ("users", "manager_id", "INTEGER NULL"),
         ("users", "receive_alarm_emails", "INTEGER NOT NULL DEFAULT 1"),
+        ("users", "security_version", "INTEGER NOT NULL DEFAULT 0"),
+        ("data_routes", "ca_certificate_path", "TEXT NULL"),
+        ("data_routes", "client_certificate_path", "TEXT NULL"),
+        ("data_routes", "client_certificate_password", "TEXT NULL"),
+        ("data_routes", "tls_target_host", "TEXT NULL"),
+        ("data_routes", "check_certificate_revocation", "INTEGER NOT NULL DEFAULT 1"),
         ("work_orders", "asset_id", "TEXT NULL"),
 
         // --- C8: canonical alarm metadata and deterministic legacy provenance ---

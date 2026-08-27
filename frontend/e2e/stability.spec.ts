@@ -236,6 +236,40 @@ test("successful real login reaches the authenticated application", async ({ bro
   await context.close();
 });
 
+test("invalid credentials show login-specific feedback without claiming the session expired", async ({ browser }) => {
+  const context = await browser.newContext({
+    baseURL: process.env.E2E_BASE_URL,
+    storageState: { cookies: [], origins: [] },
+  });
+  const page = await context.newPage();
+  await page.goto("/login");
+  await page.getByLabel(/username/i).fill("not-a-user");
+  await page.getByLabel(/password/i).fill("not-the-password");
+  await page.getByRole("button", { name: /login|sign in/i }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("alert")).toHaveText("Invalid username or password.");
+  await expect(page.getByText(/session expired/i)).toHaveCount(0);
+  await context.close();
+});
+
+test("user editor enforces the production password length policy", async ({ page }) => {
+  await page.goto("/app/system/gateway");
+  await page.getByRole("button", { name: "Users", exact: true }).click();
+  await page.getByRole("button", { name: "New User" }).click();
+  const dialog = page.getByRole("dialog", { name: "New User" });
+  const save = dialog.getByRole("button", { name: "Save" });
+  const passwordField = dialog.locator('input[type="password"]');
+  await dialog.getByLabel("Username", { exact: true }).fill("password-policy-proof");
+  await dialog.getByRole("textbox", { name: /^Email/ }).fill("password-policy@stability.invalid");
+  await passwordField.fill("12345678901");
+  await expect(save).toBeDisabled();
+  await expect(dialog.getByText("Password must contain 12–128 characters.")).toBeVisible();
+  await expect(passwordField).toHaveAttribute("minlength", "12");
+  await expect(passwordField).toHaveAttribute("maxlength", "128");
+  await passwordField.fill("123456789012");
+  await expect(save).toBeEnabled();
+});
+
 test("logout returns to login", async ({ page }) => {
   await page.goto("/app");
   await page.getByRole("button", { name: "Log out" }).click();

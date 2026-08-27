@@ -52,4 +52,42 @@ public sealed class LoginAuthenticationTests
         await users.DidNotReceiveWithAnyArgs()
             .TouchLastLoginAsync(default, default, default);
     }
+
+    [Fact]
+    public async Task InvalidPersistentRole_FailsClosedInsteadOfIssuingViewerToken()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:Secret"] = Secret,
+            })
+            .Build();
+        var users = Substitute.For<IUserRepository>();
+        users.GetByUsernameAsync("legacy-user", Arg.Any<CancellationToken>())
+            .Returns(new UserAccount
+            {
+                Id = 42,
+                Username = "legacy-user",
+                PasswordHash = EdgeGateway.Core.Security.PasswordHasher.Hash("correct-password"),
+                Role = "legacy-unknown-role",
+                Enabled = true,
+            });
+
+        var result = await ApiEndpoints.Login(
+            configuration,
+            users,
+            new LoginRequest { Username = "legacy-user", Password = "correct-password" },
+            CancellationToken.None);
+        var context = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider(),
+        };
+        context.Response.Body = new MemoryStream();
+
+        await result.ExecuteAsync(context);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+        await users.DidNotReceiveWithAnyArgs()
+            .TouchLastLoginAsync(default, default, default);
+    }
 }

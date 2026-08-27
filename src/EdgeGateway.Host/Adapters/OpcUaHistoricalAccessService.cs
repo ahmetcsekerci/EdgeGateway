@@ -22,7 +22,7 @@ public sealed class OpcUaHistoricalAccessService
     /// <summary>
     /// Reads raw historical values for a single NodeId from an active OPC UA session.
     /// </summary>
-    public Task<OpcHaSeries> ReadRawHistoryAsync(
+    public async Task<OpcHaSeries> ReadRawHistoryAsync(
         Session session,
         string tagId,
         NodeId nodeId,
@@ -64,14 +64,15 @@ public sealed class OpcUaHistoricalAccessService
                 }
             };
 
-            var responseHeader = session.HistoryRead(
+            var response = await session.HistoryReadAsync(
                 requestHeader: null,
                 historyReadDetails: new ExtensionObject(details),
                 TimestampsToReturn.Both,
                 releaseContinuationPoints: false,
                 nodesToRead: nodesToRead,
-                out var results,
-                out var diagnosticInfos);
+                ct).ConfigureAwait(false);
+            var responseHeader = response.ResponseHeader;
+            var results = response.Results;
 
             if (!StatusCode.IsGood(responseHeader.ServiceResult))
             {
@@ -79,7 +80,7 @@ public sealed class OpcUaHistoricalAccessService
                     "OPC UA HistoryRead failed for {NodeId}: {Status}",
                     nodeId, responseHeader.ServiceResult);
                 series.StatusCode = responseHeader.ServiceResult.ToString();
-                return Task.FromResult(series);
+                return series;
             }
 
             if (results is { Count: > 0 })
@@ -124,14 +125,14 @@ public sealed class OpcUaHistoricalAccessService
             series.StatusCode = ex.Message;
         }
 
-        return Task.FromResult(series);
+        return series;
     }
 
     /// <summary>
     /// Reads processed (aggregated) historical values for a single NodeId.
     /// Uses OPC UA aggregate functions per Part 11 §5.4.3.
     /// </summary>
-    public OpcHaSeries ReadProcessedHistory(
+    public async Task<OpcHaSeries> ReadProcessedHistoryAsync(
         Session session,
         string tagId,
         NodeId nodeId,
@@ -175,14 +176,15 @@ public sealed class OpcUaHistoricalAccessService
                 }
             };
 
-            var responseHeader = session.HistoryRead(
+            var response = await session.HistoryReadAsync(
                 requestHeader: null,
                 historyReadDetails: new ExtensionObject(details),
                 TimestampsToReturn.Both,
                 releaseContinuationPoints: false,
                 nodesToRead: nodesToRead,
-                out var results,
-                out var diagnosticInfos);
+                ct).ConfigureAwait(false);
+            var responseHeader = response.ResponseHeader;
+            var results = response.Results;
 
             if (!StatusCode.IsGood(responseHeader.ServiceResult))
             {
@@ -280,7 +282,9 @@ public sealed class OpcUaHistoricalAccessService
     /// Checks whether the server supports Historical Access by browsing the
     /// ServerCapabilities node for HistoryServerCapabilities.
     /// </summary>
-    public OpcHaCapabilities? GetHistoricalCapabilities(Session session)
+    public async Task<OpcHaCapabilities?> GetHistoricalCapabilitiesAsync(
+        Session session,
+        CancellationToken cancellationToken = default)
     {
         if (session is null) return null;
 
@@ -296,7 +300,7 @@ public sealed class OpcUaHistoricalAccessService
                 NodeClassMask = (int)NodeClass.Object,
             };
 
-            var refs = browser.Browse(capabilitiesNode);
+            var refs = await browser.BrowseAsync(capabilitiesNode, cancellationToken).ConfigureAwait(false);
             var haCapNode = refs?.FirstOrDefault(r =>
                 r.DisplayName?.Text == "HistoryServerCapabilities");
 
@@ -330,13 +334,14 @@ public sealed class OpcUaHistoricalAccessService
                 },
             };
 
-            var responseHeader = session.Read(
+            var response = await session.ReadAsync(
                 requestHeader: null,
                 maxAge: 0,
                 TimestampsToReturn.Neither,
                 readIds,
-                out var results,
-                out var diagnosticInfos);
+                cancellationToken).ConfigureAwait(false);
+            var responseHeader = response.ResponseHeader;
+            var results = response.Results;
 
             var accessHistoryData = false;
             var accessHistoryEvents = false;

@@ -126,7 +126,13 @@ public sealed class AdapterProvisioningService
                 ["Topic"] = _config.MqttTopic,
                 ["ClientId"] = _config.MqttClientId,
                 ["Username"] = _config.MqttUsername,
-                ["Password"] = _config.MqttPassword
+                ["Password"] = _config.MqttPassword,
+                ["UseTls"] = _config.MqttUseTls,
+                ["CaCertificatePath"] = _config.MqttCaCertificatePath,
+                ["ClientCertificatePath"] = _config.MqttClientCertificatePath,
+                ["ClientCertificatePassword"] = _config.MqttClientCertificatePassword,
+                ["TlsTargetHost"] = _config.MqttTlsTargetHost,
+                ["CheckCertificateRevocation"] = _config.MqttCheckCertificateRevocation
             };
             await ReapplyAsync(mqtt, ct).ConfigureAwait(false);
             applied.Add(mqtt.Configuration.InstanceName);

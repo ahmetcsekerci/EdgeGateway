@@ -179,6 +179,7 @@ export default function LivePage() {
 
   // ---- per-series point arrays (live buffer or historical query) ----
   const seriesData = useMemo(() => {
+    void liveTick;
     const liveCutoff = Date.now() - LIVE_WINDOW_MS;
     return selected.map((t) => {
       let points: Point[];

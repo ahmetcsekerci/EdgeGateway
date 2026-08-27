@@ -23,6 +23,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     private readonly IAdapterInstanceRepository _instances;
     private readonly bool _allowDevelopmentTrust;
     private readonly ILogger<DiscoveryScanner> _logger;
+    private readonly ITelemetryContext _opcTelemetry = DefaultTelemetry.Create(_ => { });
     /// <summary>MQTT keşfinde canlı konuların dinleneceği süre (saniye).</summary>
     private const int MqttListenSeconds = 5;
 
@@ -509,7 +510,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
         try
         {
             var appConfig = CreateDiscoveryAppConfig(_allowDevelopmentTrust);
-            await appConfig.Validate(ApplicationType.Client).ConfigureAwait(false);
+            await appConfig.ValidateAsync(ApplicationType.Client, ct).ConfigureAwait(false);
 
             appConfig.CertificateValidator.CertificateValidation += (validator, e) =>
             {
@@ -518,7 +519,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                 e.Accept = _allowDevelopmentTrust;
             };
 
-            app = new ApplicationInstance(appConfig);
+            app = new ApplicationInstance(appConfig, _opcTelemetry);
             bool hasCert;
             try
             {
@@ -541,14 +542,14 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
             }
 
             // Robust endpoint seçimi: None → Basic256Sha256 → Basic128Rsa15
-            var configuredEndpoint = SelectBestEndpoint(appConfig, endpointUrl);
+            var configuredEndpoint = await SelectBestEndpointAsync(appConfig, endpointUrl, ct).ConfigureAwait(false);
             if (configuredEndpoint is null)
             {
                 throw new InvalidOperationException(
                     $"OPC UA kesif: Uygun uç nokta bulunamadı ({endpointUrl})");
             }
 
-            session = await Session.Create(
+            session = (Session)await new DefaultSessionFactory(_opcTelemetry).CreateAsync(
                 appConfig,
                 configuredEndpoint,
                 false,
@@ -571,7 +572,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
             }
 
             // Keşfedilen düğümlerin gerçek veri tiplerini tek toplu okuma ile doldur.
-            ResolveDataTypes(session, result);
+            await ResolveDataTypesAsync(session, result, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -588,7 +589,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
             {
                 try
                 {
-                    session.Close();
+                    await session.CloseAsync(ct).ConfigureAwait(false);
                     session.Dispose();
                 }
                 catch { /* ignore */ }
@@ -596,7 +597,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
 
             if (app is not null)
             {
-                try { app.Stop(); }
+                try { await app.StopAsync().ConfigureAwait(false); }
                 catch { /* ignore */ }
             }
         }
@@ -699,7 +700,7 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
             ReferenceDescriptionCollection? references;
             try
             {
-                session.Browse(
+                var browseResponse = await session.BrowseAsync(
                     null,
                     null,
                     currentNode,
@@ -708,8 +709,8 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                     ReferenceTypeIds.HierarchicalReferences,
                     true,
                     (uint)NodeClass.Variable | (uint)NodeClass.Object,
-                    out var continuationPoint,
-                    out references);
+                    ct).ConfigureAwait(false);
+                references = browseResponse.Item3;
 
                 if (references is null || references.Count == 0)
                     continue;
@@ -769,7 +770,10 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     /// her etiketin <see cref="TagDefinition.DataType"/> alanını gerçek CLR tipine göre
     /// doldurur. Okuma başarısız olursa etiketler varsayılan tiple kalır.
     /// </summary>
-    private void ResolveDataTypes(Session session, List<TagDefinition> tags)
+    private async Task ResolveDataTypesAsync(
+        Session session,
+        List<TagDefinition> tags,
+        CancellationToken cancellationToken)
     {
         if (tags.Count == 0) return;
 
@@ -793,13 +797,13 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
                     AttributeId = Attributes.Value
                 }));
 
-                session.Read(
+                var readResponse = await session.ReadAsync(
                     null,
                     0,
                     TimestampsToReturn.Neither,
                     readIds,
-                    out var values,
-                    out _);
+                    cancellationToken).ConfigureAwait(false);
+                var values = readResponse.Results;
 
                 if (values is null) continue;
 
@@ -854,10 +858,14 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     /// <summary>
     /// Sağlam uç nokta seçimi: None → Basic256Sha256 → Basic128Rsa15 → ilk bulunan.
     /// </summary>
-    private ConfiguredEndpoint? SelectBestEndpoint(ApplicationConfiguration appConfig, string endpointUrl)
+    private async Task<ConfiguredEndpoint?> SelectBestEndpointAsync(
+        ApplicationConfiguration appConfig,
+        string endpointUrl,
+        CancellationToken cancellationToken)
     {
         var endpointConfig = EndpointConfiguration.Create(appConfig);
-        var endpointDescription = DiscoverBestEndpointDescription(endpointUrl);
+        var endpointDescription = await DiscoverBestEndpointDescriptionAsync(endpointUrl, cancellationToken)
+            .ConfigureAwait(false);
 
         if (endpointDescription is null)
         {
@@ -877,7 +885,9 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
     /// Sunucudaki uç noktaları keşfeder ve tercih sırasına göre en uygun olanı seçer:
     /// None → Basic256Sha256 → Basic128Rsa15 → ilk bulunan.
     /// </summary>
-    private EndpointDescription? DiscoverBestEndpointDescription(string endpointUrl)
+    private async Task<EndpointDescription?> DiscoverBestEndpointDescriptionAsync(
+        string endpointUrl,
+        CancellationToken cancellationToken)
     {
         var preferredSecurityPolicies = new[]
         {
@@ -886,11 +896,14 @@ public sealed class DiscoveryScanner : IDiscoveryScanner
             SecurityPolicies.Basic128Rsa15,
         };
 
-        EndpointDescriptionCollection? discoveredEndpoints;
-        using (var discoveryClient = DiscoveryClient.Create(new Uri(endpointUrl)))
-        {
-            discoveredEndpoints = discoveryClient.GetEndpoints(null);
-        }
+        using var discoveryClient = await DiscoveryClient.CreateAsync(
+            new Uri(endpointUrl),
+            _opcTelemetry,
+            DiagnosticsMasks.None,
+            cancellationToken).ConfigureAwait(false);
+        var discoveredEndpoints = await discoveryClient
+            .GetEndpointsAsync(null, cancellationToken)
+            .ConfigureAwait(false);
 
         if (discoveredEndpoints is null || discoveredEndpoints.Count == 0)
             return null;

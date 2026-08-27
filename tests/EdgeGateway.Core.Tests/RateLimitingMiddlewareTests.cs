@@ -113,7 +113,7 @@ public sealed class RateLimitingMiddlewareTests
 
         TrustedProxyForwarding.Configure(options, configuration);
 
-        Assert.Equal(ForwardedHeaders.XForwardedFor, options.ForwardedHeaders);
+        Assert.Equal(ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto, options.ForwardedHeaders);
         Assert.Equal(1, options.ForwardLimit);
         Assert.Empty(options.KnownNetworks);
         Assert.Equal(IPAddress.Parse("172.31.237.10"), Assert.Single(options.KnownProxies));

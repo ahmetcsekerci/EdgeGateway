@@ -46,6 +46,11 @@ public sealed class PortableDataRoute
     public string? Username { get; set; }
     public bool RequiresPassword { get; set; }
     public bool UseTls { get; set; }
+    public string? CaCertificatePath { get; set; }
+    public string? ClientCertificatePath { get; set; }
+    public bool RequiresClientCertificatePassword { get; set; }
+    public string? TlsTargetHost { get; set; }
+    public bool CheckCertificateRevocation { get; set; } = true;
     public int Qos { get; set; } = 1;
     public bool Retain { get; set; }
     public string TopicTemplate { get; set; } = "edgegateway/{tagId}";
@@ -70,8 +75,13 @@ public sealed class PortableDataRoute
             Enabled = route.Enabled,
             Destination = route.Destination,
             Username = route.Username,
-            RequiresPassword = !string.IsNullOrEmpty(route.Password),
+            RequiresPassword = route.HasPassword || !string.IsNullOrEmpty(route.Password),
             UseTls = route.UseTls,
+            CaCertificatePath = route.CaCertificatePath,
+            ClientCertificatePath = route.ClientCertificatePath,
+            RequiresClientCertificatePassword = route.HasClientCertificatePassword || !string.IsNullOrEmpty(route.ClientCertificatePassword),
+            TlsTargetHost = route.TlsTargetHost,
+            CheckCertificateRevocation = route.CheckCertificateRevocation,
             Qos = route.Qos,
             Retain = route.Retain,
             TopicTemplate = route.TopicTemplate,
@@ -87,7 +97,7 @@ public sealed class PortableDataRoute
         };
     }
 
-    public DataRoute ToRuntime(string? targetPassword)
+    public DataRoute ToRuntime(string? targetPassword, string? targetClientCertificatePassword = null)
     {
         return new DataRoute
         {
@@ -99,6 +109,11 @@ public sealed class PortableDataRoute
             Username = Username,
             Password = targetPassword,
             UseTls = UseTls,
+            CaCertificatePath = CaCertificatePath,
+            ClientCertificatePath = ClientCertificatePath,
+            ClientCertificatePassword = targetClientCertificatePassword,
+            TlsTargetHost = TlsTargetHost,
+            CheckCertificateRevocation = CheckCertificateRevocation,
             Qos = Qos,
             Retain = Retain,
             TopicTemplate = TopicTemplate,
@@ -129,6 +144,12 @@ public sealed class PortableRuntimeSettings
     public string MqttClientId { get; set; } = string.Empty;
     public string MqttUsername { get; set; } = string.Empty;
     public bool RequiresMqttPassword { get; set; }
+    public bool MqttUseTls { get; set; }
+    public string MqttCaCertificatePath { get; set; } = string.Empty;
+    public string MqttClientCertificatePath { get; set; } = string.Empty;
+    public bool RequiresMqttClientCertificatePassword { get; set; }
+    public string MqttTlsTargetHost { get; set; } = string.Empty;
+    public bool MqttCheckCertificateRevocation { get; set; } = true;
     public string PurgeCheckInterval { get; set; } = "00:10:00";
     public string PurgeDiskPath { get; set; } = "/data";
     public int PurgeMaxAgeDays { get; set; } = 30;

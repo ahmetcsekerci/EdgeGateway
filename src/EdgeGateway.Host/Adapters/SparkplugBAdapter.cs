@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Connectivity;
 using MQTTnet;
 using MQTTnet.Client;
 using MQTTnet.Formatter;
@@ -41,6 +42,11 @@ public sealed class SparkplugBAdapter : IProtocolAdapter
     private string? _username;
     private string? _password;
     private bool _useTls;
+    private string _caCertificatePath = string.Empty;
+    private string _clientCertificatePath = string.Empty;
+    private string _clientCertificatePassword = string.Empty;
+    private string _tlsTargetHost = string.Empty;
+    private bool _checkCertificateRevocation = true;
     private int _keepAliveSeconds = 30;
     private int _publishIntervalMs = 1000;
     private bool _cleanSession = true;
@@ -202,14 +208,9 @@ public sealed class SparkplugBAdapter : IProtocolAdapter
         }
 
         if (_useTls)
-        {
-            optionsBuilder.WithTlsOptions(o =>
-            {
-                o.UseTls();
-                // Self-signed certs are accepted for dev/testing via
-                // CertificateValidationHandler (set below if needed)
-            });
-        }
+            MqttTlsSecurity.Configure(optionsBuilder, _brokerHost, _caCertificatePath,
+                _clientCertificatePath, _clientCertificatePassword, _tlsTargetHost,
+                _checkCertificateRevocation);
 
         _mqttOptions = optionsBuilder.Build();
 
@@ -661,6 +662,16 @@ public sealed class SparkplugBAdapter : IProtocolAdapter
             _password = pw.GetValue<string>();
         if (parameters.TryGetPropertyValue("UseTls", out var ut) && ut is not null)
             _useTls = ut.GetValue<bool>();
+        if (parameters.TryGetPropertyValue("CaCertificatePath", out var ca) && ca is not null)
+            _caCertificatePath = ca.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("ClientCertificatePath", out var cc) && cc is not null)
+            _clientCertificatePath = cc.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("ClientCertificatePassword", out var cp) && cp is not null)
+            _clientCertificatePassword = cp.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("TlsTargetHost", out var th) && th is not null)
+            _tlsTargetHost = th.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("CheckCertificateRevocation", out var cr) && cr is not null)
+            _checkCertificateRevocation = cr.GetValue<bool>();
         if (parameters.TryGetPropertyValue("KeepAliveSeconds", out var ka) && ka is not null)
             _keepAliveSeconds = ka.GetValue<int>();
         if (parameters.TryGetPropertyValue("PublishIntervalMs", out var pi) && pi is not null)

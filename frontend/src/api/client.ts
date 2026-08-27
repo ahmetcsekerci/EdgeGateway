@@ -68,7 +68,15 @@ export function isAuthenticated(): boolean {
 
 // ---- Core Request ----
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+interface RequestBehavior {
+  unauthorized?: "expire-session" | "reject";
+}
+
+export async function request<T>(
+  path: string,
+  init?: RequestInit,
+  behavior: RequestBehavior = {},
+): Promise<T> {
   const url = `${BASE}${path}`;
   const token = getToken();
 
@@ -86,7 +94,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers,
   });
 
-  if (res.status === 401) {
+  if (res.status === 401 && behavior.unauthorized !== "reject") {
     clearToken();
     if (logoutCallback) logoutCallback();
     throw new Error("Session expired. Please login again.");
@@ -94,10 +102,13 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const text = await res.text().catch(() => "Unknown error");
-    const message = `API ${res.status} (${path}): ${text}`;
+    const rejectedCredentials = res.status === 401 && behavior.unauthorized === "reject";
+    const message = rejectedCredentials
+      ? "Invalid username or password."
+      : `API ${res.status} (${path}): ${text}`;
     // Ağ/sunucu hatalarını her zaman konsola yaz — sessiz başarısızlık
     // hata ayıklamayı imkânsız kılıyordu.
-    console.error(message);
+    if (!rejectedCredentials) console.error(message);
     throw new Error(message);
   }
 
@@ -328,7 +339,7 @@ export async function login(body: LoginRequest): Promise<LoginResponse> {
   const response = await request<LoginResponse>("/auth/login", {
     method: "POST",
     body: JSON.stringify(body),
-  });
+  }, { unauthorized: "reject" });
   saveToken(response.token);
   return response;
 }

@@ -4,7 +4,7 @@ test.use({ storageState: "test-results/auth/viewer.json" });
 
 test("viewer can open reliability analytics and API does not fabricate empty MTTR", async ({ page }) => {
   await page.goto("/app/analytics/reliability");
-  await expect(page.getByRole("heading", { name: "Reliability" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Reliability", exact: true })).toBeVisible();
   await expect(page.getByText(/Incident-derived MTTR/i)).toBeVisible();
 
   const response = await page.evaluate(async () => {

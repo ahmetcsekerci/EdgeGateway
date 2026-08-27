@@ -6,13 +6,13 @@ The modular monolith is designed to keep collecting locally when upstream servic
 
 ## Quick start
 
-Requirements: Docker Engine with Compose, or .NET 8 and Node.js 24 for source builds.
+Requirements: Docker Engine with Compose, or .NET 8 and Node.js 22 for source builds.
 
 ```bash
 docker compose up --build
 ```
 
-Open `http://localhost:8080`. Before production use, supply a unique `Jwt__Secret` (at least 32 random characters), configure users/certificates, commission each adapter, and validate backup/recovery procedures. See the [installation guide](docs/INSTALLATION.md) and [security guide](docs/SECURITY_HARDENING.md).
+Open `http://127.0.0.1:8080`. Before production use, supply a unique `Jwt__Secret` (at least 32 random characters), configure users/certificates, commission each adapter, and validate backup/recovery procedures. See the [installation guide](docs/INSTALLATION.md) and [security guide](docs/SECURITY_HARDENING.md).
 
 ## Capabilities
 
@@ -53,4 +53,4 @@ npm --prefix frontend ci && npm --prefix frontend run lint && npm --prefix front
 ./scripts/ci/failure-smoke.sh
 ```
 
-Licensed and supported according to the repository license and [release/support policy](docs/RELEASE_SUPPORT_POLICY.md).
+Commercial license and support commitments are not yet defined in this repository; see the honest [release/support status](docs/RELEASE_SUPPORT_POLICY.md) before redistribution or field sale.

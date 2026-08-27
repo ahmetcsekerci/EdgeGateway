@@ -1,8 +1,11 @@
 using System.Globalization;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Channels;
 using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
+using EdgeGateway.Host.Connectivity;
 using Microsoft.Extensions.Logging;
 using MQTTnet;
 using MQTTnet.Client;
@@ -34,6 +37,12 @@ public sealed class MqttTestAdapter : IProtocolAdapter, IAdapterOutageDiagnostic
     private string _clientId = string.Empty;
     private string _username = string.Empty;
     private string _password = string.Empty;
+    private bool _useTls;
+    private string _caCertificatePath = string.Empty;
+    private string _clientCertificatePath = string.Empty;
+    private string _clientCertificatePassword = string.Empty;
+    private string _tlsTargetHost = string.Empty;
+    private bool _checkCertificateRevocation = true;
 
     public MqttTestAdapter(AdapterConfiguration configuration, ILogger<MqttTestAdapter> logger)
     {
@@ -145,7 +154,49 @@ public sealed class MqttTestAdapter : IProtocolAdapter, IAdapterOutageDiagnostic
             builder = builder.WithCredentials(_username, _password);
         }
 
+        if (_useTls)
+        {
+            MqttTlsSecurity.Configure(builder, _brokerHost, _caCertificatePath,
+                _clientCertificatePath, _clientCertificatePassword, _tlsTargetHost,
+                _checkCertificateRevocation);
+        }
+
         return builder.Build();
+    }
+
+    internal static bool ValidateBrokerCertificate(
+        X509Certificate? certificate,
+        System.Net.Security.SslPolicyErrors policyErrors,
+        X509Certificate2? customRoot,
+        bool checkRevocation)
+        => MqttTlsSecurity.ValidateBrokerCertificate(certificate, policyErrors, customRoot, checkRevocation);
+
+    private static X509Certificate2? LoadCertificate(
+        string path,
+        bool requirePrivateKey,
+        string purpose) => LoadCertificate(path, null, requirePrivateKey, purpose);
+
+    private static X509Certificate2? LoadCertificate(
+        string path,
+        string? password,
+        bool requirePrivateKey,
+        string purpose)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var fullPath = Path.GetFullPath(path);
+        if (!File.Exists(fullPath))
+            throw new InvalidDataException($"MQTT TLS {purpose} certificate does not exist: {fullPath}");
+
+        var certificate = new X509Certificate2(
+            fullPath,
+            password,
+            X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable);
+        if (DateTimeOffset.UtcNow < certificate.NotBefore.ToUniversalTime()
+            || DateTimeOffset.UtcNow > certificate.NotAfter.ToUniversalTime())
+            throw new InvalidDataException($"MQTT TLS {purpose} certificate is not currently valid.");
+        if (requirePrivateKey && !certificate.HasPrivateKey)
+            throw new InvalidDataException("MQTT TLS client certificate must include a private key.");
+        return certificate;
     }
 
     public Task UpdateTagMappingsAsync(IReadOnlyList<TagDefinition> tags, CancellationToken cancellationToken = default)
@@ -173,6 +224,14 @@ public sealed class MqttTestAdapter : IProtocolAdapter, IAdapterOutageDiagnostic
         _brokerHost = Environment.GetEnvironmentVariable("MQTT__Host") ?? "mosquitto";
         _brokerPort = int.TryParse(Environment.GetEnvironmentVariable("MQTT__Port"), out var p) ? p : 1883;
         _subscribeTopic = Environment.GetEnvironmentVariable("MQTT__Topic") ?? "sensors/#";
+        _useTls = bool.TryParse(Environment.GetEnvironmentVariable("MQTT__UseTls"), out var useTls) && useTls;
+        _caCertificatePath = Environment.GetEnvironmentVariable("MQTT__CaCertificatePath") ?? string.Empty;
+        _clientCertificatePath = Environment.GetEnvironmentVariable("MQTT__ClientCertificatePath") ?? string.Empty;
+        _clientCertificatePassword = Environment.GetEnvironmentVariable("MQTT__ClientCertificatePassword") ?? string.Empty;
+        _tlsTargetHost = Environment.GetEnvironmentVariable("MQTT__TlsTargetHost") ?? string.Empty;
+        _checkCertificateRevocation = !bool.TryParse(
+            Environment.GetEnvironmentVariable("MQTT__CheckCertificateRevocation"), out var checkRevocation)
+            || checkRevocation;
 
         if (parameters is null) return;
 
@@ -188,6 +247,18 @@ public sealed class MqttTestAdapter : IProtocolAdapter, IAdapterOutageDiagnostic
             _username = userNode.GetValue<string>() ?? string.Empty;
         if (parameters.TryGetPropertyValue("Password", out var pwNode) && pwNode is not null)
             _password = pwNode.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("UseTls", out var tlsNode) && tlsNode is not null)
+            _useTls = tlsNode.GetValue<bool>();
+        if (parameters.TryGetPropertyValue("CaCertificatePath", out var caNode) && caNode is not null)
+            _caCertificatePath = caNode.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("ClientCertificatePath", out var certNode) && certNode is not null)
+            _clientCertificatePath = certNode.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("ClientCertificatePassword", out var certPasswordNode) && certPasswordNode is not null)
+            _clientCertificatePassword = certPasswordNode.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("TlsTargetHost", out var targetNode) && targetNode is not null)
+            _tlsTargetHost = targetNode.GetValue<string>() ?? string.Empty;
+        if (parameters.TryGetPropertyValue("CheckCertificateRevocation", out var revocationNode) && revocationNode is not null)
+            _checkCertificateRevocation = revocationNode.GetValue<bool>();
     }
 
     private async Task ConnectAndSubscribeAsync(MqttClientOptions options, CancellationToken cancellationToken)

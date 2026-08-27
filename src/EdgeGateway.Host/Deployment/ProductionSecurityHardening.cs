@@ -3,6 +3,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using EdgeGateway.Core.Security;
+using EdgeGateway.Host.Config;
 
 namespace EdgeGateway.Host.Deployment;
 
@@ -67,13 +69,13 @@ public static class ProductionSecurityHardening
         if (string.IsNullOrWhiteSpace(jwtUsername))
             errors.Add("Jwt:Username must be explicitly configured in Production.");
 
-        if (string.IsNullOrWhiteSpace(jwtPassword) || jwtPassword.Length < 12)
+        if (!PasswordPolicy.IsValidNewPassword(jwtPassword))
         {
-            errors.Add("Jwt:Password must contain at least 12 characters in Production.");
+            errors.Add($"Jwt:Password must contain between {PasswordPolicy.MinimumLength} and {PasswordPolicy.MaximumLength} characters in Production.");
         }
         else
         {
-            if (CommonPasswords.Contains(jwtPassword.Trim()))
+            if (CommonPasswords.Contains(jwtPassword!.Trim()))
                 errors.Add("Jwt:Password is a known default/common password and is not allowed in Production.");
             if (!string.IsNullOrWhiteSpace(jwtUsername)
                 && string.Equals(jwtPassword, jwtUsername, StringComparison.OrdinalIgnoreCase))
@@ -85,6 +87,14 @@ public static class ProductionSecurityHardening
 
         if (configuration.GetValue<bool>("OpcUa:AcceptUntrustedCertificates"))
             errors.Add("OpcUa:AcceptUntrustedCertificates must be false in Production.");
+
+        if (!configuration.GetValue<bool>("Ingress:RequireHttps"))
+            errors.Add("Ingress:RequireHttps must be true in Production.");
+
+        var knownProxies = (configuration["ForwardedHeaders:KnownProxies"] ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (knownProxies.Length == 0)
+            errors.Add("ForwardedHeaders:KnownProxies must contain the exact production ingress proxy address.");
 
         var origins = ReadAllowedOrigins(configuration);
         foreach (var origin in origins)
@@ -113,6 +123,23 @@ public static class ProductionSecurityHardening
             throw new InvalidOperationException(
                 "Production security validation failed:\n - " + string.Join("\n - ", errors));
         }
+    }
+
+    public static void ValidateRuntime(RuntimeConfig runtime, IHostEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(environment);
+        if (!environment.IsProduction()) return;
+
+        var errors = new List<string>();
+        if (!runtime.MqttUseTls) errors.Add("MQTT:UseTls must be true in Production.");
+        if (!runtime.MqttCheckCertificateRevocation)
+            errors.Add("MQTT:CheckCertificateRevocation must be true in Production.");
+        var runtimeError = RuntimeConfigValidator.GetValidationError(runtime);
+        if (runtimeError is not null) errors.Add(runtimeError);
+        if (errors.Count > 0)
+            throw new InvalidOperationException(
+                "Production runtime security validation failed:\n - " + string.Join("\n - ", errors));
     }
 
     public static string[] ReadAllowedOrigins(IConfiguration configuration)

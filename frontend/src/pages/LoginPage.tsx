@@ -67,7 +67,10 @@ export default function LoginPage() {
           <h2 className="text-sm font-semibold text-gray-200">Sign in</h2>
 
           {error && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded bg-red-900/30 border border-red-800 text-red-300 text-xs">
+            <div
+              role="alert"
+              className="flex items-center gap-2 px-3 py-2 rounded bg-red-900/30 border border-red-800 text-red-300 text-xs"
+            >
               <AlertTriangle size={13} className="shrink-0" />
               {error}
             </div>

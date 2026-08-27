@@ -49,7 +49,18 @@ def main():
     if not backup_name or backup.get("verified") is not True or not backup.get("sha256"):
         raise RuntimeError(f"Backup endpoint returned no verified artifact identity: {backup}")
 
-    _, readiness = request("GET", "/api/system/field-readiness", token=token)
+    # Application liveness precedes asynchronous protocol reconnection. Wait for the
+    # actual field gate so a transient Stopped/Degraded adapter cannot be reported as
+    # the final release result after restart-bound activation.
+    deadline = time.time() + 120
+    readiness = None
+    while time.time() < deadline:
+        _, readiness = request("GET", "/api/system/field-readiness", token=token)
+        if readiness.get("ready") is True:
+            break
+        time.sleep(2)
+    if readiness is None or readiness.get("ready") is not True:
+        raise RuntimeError(f"Field readiness did not converge after activation: {readiness}")
     if readiness.get("databaseHealthy") is not True:
         raise RuntimeError(f"Field readiness reports an unhealthy live database: {readiness}")
     if not readiness.get("latestVerifiedBackup"):

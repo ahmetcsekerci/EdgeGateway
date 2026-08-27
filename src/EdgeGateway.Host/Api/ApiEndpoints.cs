@@ -212,7 +212,7 @@ public static class ApiEndpoints
     /// adaptör eşlemeleri, tüm silmeler bittikten SONRA yalnızca bir kez tazelenir.
     /// </summary>
     private static async Task<IResult> BulkDeleteTags(
-        ITagRepository repo,
+        EdgeGateway.Host.Tags.TagEngineeringService engineering,
         EdgeGateway.Host.Scada.CalculatedTagEvaluator calculated,
         AdapterTagSynchronizer synchronizer,
         BulkDeleteTagsRequest request,
@@ -223,13 +223,14 @@ public static class ApiEndpoints
             return Results.BadRequest(new ErrorResponse { Error = "En az bir etiket kimliği gönderilmelidir." });
         }
 
-        var deleted = 0;
-        foreach (var id in request.Ids.Distinct())
+        int deleted;
+        try
         {
-            if (await repo.DeleteAsync(id, ct))
-            {
-                deleted++;
-            }
+            deleted = await engineering.BulkDeleteAsync(request.Ids, ct);
+        }
+        catch (EdgeGateway.Host.Tags.TagDependencyException ex)
+        {
+            return Results.Conflict(ex.Impact);
         }
 
         // Toplu silme sonrası önbellek/eşlemeleri tek seferde tazele.
@@ -801,57 +802,73 @@ public static class ApiEndpoints
     private static IResult UpdateConfig(
         RuntimeConfig config, ITagFilter tagFilter, [FromBody] RuntimeConfig incoming)
     {
-        // Deadband canlı uygulanır (singleton filtre örneği güncellenir).
-        if (tagFilter is DeadbandFilter deadbandFilter && incoming.Deadband >= 0)
+        if (!TryCreateRuntimeConfigUpdate(config, incoming, out var candidate, out var error))
         {
-            deadbandFilter.Deadband = incoming.Deadband;
+            return Results.BadRequest(new ErrorResponse { Error = error! });
         }
 
-        config.Deadband = incoming.Deadband;
-        config.MqttHost = incoming.MqttHost;
-        if (incoming.MqttPort is > 0 and <= 65535) config.MqttPort = incoming.MqttPort;
-        config.MqttTopic = incoming.MqttTopic;
-        config.MqttClientId = incoming.MqttClientId ?? string.Empty;
-        config.MqttUsername = incoming.MqttUsername ?? string.Empty;
-        // An empty password means "keep the stored secret". GET responses never
-        // expose the secret, so a read-modify-write UI would otherwise erase it.
-        if (!string.IsNullOrEmpty(incoming.MqttPassword))
-        {
-            config.MqttPassword = incoming.MqttPassword;
-        }
+        // Persist the validated detached candidate first. A failed write must not
+        // partially mutate either the live config singleton or the live filter.
+        RuntimeConfigStore.Save(candidate);
+        RuntimeConfigStore.CopyFrom(config, candidate);
+        if (tagFilter is DeadbandFilter deadbandFilter)
+            deadbandFilter.Deadband = candidate.Deadband;
 
-        // Modbus TCP canlı yayın adaptörü ayarları.
-        if (!string.IsNullOrWhiteSpace(incoming.ModbusHost)) config.ModbusHost = incoming.ModbusHost;
-        if (incoming.ModbusPort is > 0 and <= 65535) config.ModbusPort = incoming.ModbusPort;
-        if (incoming.ModbusUnitId is >= 0 and <= 255) config.ModbusUnitId = incoming.ModbusUnitId;
-        if (incoming.ModbusPollIntervalMs is >= 50 and <= 3_600_000) config.ModbusPollIntervalMs = incoming.ModbusPollIntervalMs;
-        config.ModbusEnabled = incoming.ModbusEnabled;
-
-        // OPC UA adaptörü ayarları.
-        if (!string.IsNullOrWhiteSpace(incoming.OpcUaEndpoint)) config.OpcUaEndpoint = incoming.OpcUaEndpoint;
-        if (!string.IsNullOrWhiteSpace(incoming.OpcUaSecurityPolicy)) config.OpcUaSecurityPolicy = incoming.OpcUaSecurityPolicy;
-        if (!string.IsNullOrWhiteSpace(incoming.OpcUaAuthMode)) config.OpcUaAuthMode = incoming.OpcUaAuthMode;
-
-        config.PurgeCheckInterval = incoming.PurgeCheckInterval;
-        config.PurgeDiskPath = incoming.PurgeDiskPath;
-        config.PurgeMaxAgeDays = incoming.PurgeMaxAgeDays;
-
-        // İş emri onay motoru ayarları.
-        config.EnableWorkOrderApproval = incoming.EnableWorkOrderApproval;
-        if (!string.IsNullOrWhiteSpace(incoming.ApprovalStructure))
-            config.ApprovalStructure = incoming.ApprovalStructure;
-        if (!string.IsNullOrWhiteSpace(incoming.ApprovalRoles))
-            config.ApprovalRoles = incoming.ApprovalRoles;
-
-        RuntimeConfigStore.Save(config);
         return Results.Ok(ToSafeConfig(config));
+    }
+
+    internal static bool TryCreateRuntimeConfigUpdate(
+        RuntimeConfig current,
+        RuntimeConfig incoming,
+        out RuntimeConfig candidate,
+        out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(incoming);
+
+        candidate = RuntimeConfigStore.Clone(current);
+        candidate.Deadband = incoming.Deadband;
+        candidate.MqttHost = incoming.MqttHost;
+        candidate.MqttPort = incoming.MqttPort;
+        candidate.MqttTopic = incoming.MqttTopic;
+        candidate.MqttClientId = incoming.MqttClientId ?? string.Empty;
+        candidate.MqttUsername = incoming.MqttUsername ?? string.Empty;
+        // An empty password means "keep the stored secret". GET responses never
+        // expose it, so a read-modify-write UI would otherwise erase the credential.
+        if (!string.IsNullOrEmpty(incoming.MqttPassword))
+            candidate.MqttPassword = incoming.MqttPassword;
+        candidate.MqttUseTls = incoming.MqttUseTls;
+        candidate.MqttCaCertificatePath = incoming.MqttCaCertificatePath ?? string.Empty;
+        candidate.MqttClientCertificatePath = incoming.MqttClientCertificatePath ?? string.Empty;
+        if (!string.IsNullOrEmpty(incoming.MqttClientCertificatePassword))
+            candidate.MqttClientCertificatePassword = incoming.MqttClientCertificatePassword;
+        candidate.MqttTlsTargetHost = incoming.MqttTlsTargetHost ?? string.Empty;
+        candidate.MqttCheckCertificateRevocation = incoming.MqttCheckCertificateRevocation;
+
+        candidate.ModbusHost = incoming.ModbusHost;
+        candidate.ModbusPort = incoming.ModbusPort;
+        candidate.ModbusUnitId = incoming.ModbusUnitId;
+        candidate.ModbusPollIntervalMs = incoming.ModbusPollIntervalMs;
+        candidate.ModbusEnabled = incoming.ModbusEnabled;
+        candidate.OpcUaEndpoint = incoming.OpcUaEndpoint;
+        candidate.OpcUaSecurityPolicy = incoming.OpcUaSecurityPolicy;
+        candidate.OpcUaAuthMode = incoming.OpcUaAuthMode;
+        candidate.PurgeCheckInterval = incoming.PurgeCheckInterval;
+        candidate.PurgeDiskPath = incoming.PurgeDiskPath;
+        candidate.PurgeMaxAgeDays = incoming.PurgeMaxAgeDays;
+        candidate.EnableWorkOrderApproval = incoming.EnableWorkOrderApproval;
+        candidate.ApprovalStructure = incoming.ApprovalStructure;
+        candidate.ApprovalRoles = incoming.ApprovalRoles;
+
+        error = RuntimeConfigValidator.GetValidationError(candidate);
+        return error is null;
     }
 
     /// <summary>
     /// Returns a detached configuration view with write-only credentials removed.
     /// The concrete type is retained so source-generated JSON metadata remains valid.
     /// </summary>
-    private static RuntimeConfig ToSafeConfig(RuntimeConfig source) => new()
+    internal static RuntimeConfig ToSafeConfig(RuntimeConfig source) => new()
     {
         Deadband = source.Deadband,
         MqttHost = source.MqttHost,
@@ -860,6 +877,12 @@ public static class ApiEndpoints
         MqttClientId = source.MqttClientId,
         MqttUsername = source.MqttUsername,
         MqttPassword = string.Empty,
+        MqttUseTls = source.MqttUseTls,
+        MqttCaCertificatePath = source.MqttCaCertificatePath,
+        MqttClientCertificatePath = source.MqttClientCertificatePath,
+        MqttClientCertificatePassword = string.Empty,
+        MqttTlsTargetHost = source.MqttTlsTargetHost,
+        MqttCheckCertificateRevocation = source.MqttCheckCertificateRevocation,
         PurgeCheckInterval = source.PurgeCheckInterval,
         PurgeDiskPath = source.PurgeDiskPath,
         PurgeMaxAgeDays = source.PurgeMaxAgeDays,
@@ -966,6 +989,10 @@ public static class ApiEndpoints
         {
             return Results.BadRequest(new ErrorResponse { Error = "Username and password are required." });
         }
+        if (request.Password.Length > EdgeGateway.Core.Security.PasswordPolicy.MaximumLength)
+        {
+            return Results.BadRequest(new ErrorResponse { Error = "Password is too long." });
+        }
 
         static string Or(string? value, string fallback)
             => string.IsNullOrWhiteSpace(value) ? fallback : value;
@@ -1003,10 +1030,21 @@ public static class ApiEndpoints
         var authenticatedDisplayName =
             string.IsNullOrWhiteSpace(dbUser.FullName) ? dbUser.Username : dbUser.FullName;
 
-        // Validate that the role is a known RBAC role
+        // Fail closed if persistent identity data is invalid. Silently coercing an
+        // unknown role to Viewer would still grant access to process data.
         if (!RbacRoles.All.Contains(authenticatedRole))
         {
-            authenticatedRole = RbacRoles.Viewer;
+            return Results.Json(
+                new ErrorResponse { Error = "Hesap rolü geçersiz; yönetici müdahalesi gereklidir." },
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        if (EdgeGateway.Core.Security.PasswordHasher.NeedsRehash(dbUser.PasswordHash))
+        {
+            await users.SetPasswordHashAsync(
+                dbUser.Id,
+                EdgeGateway.Core.Security.PasswordHasher.Hash(request.Password),
+                ct);
         }
 
         // --- Build JWT with the user's actual role ---
@@ -1017,6 +1055,8 @@ public static class ApiEndpoints
         {
             new Claim(JwtRegisteredClaimNames.Sub, request.Username),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new Claim("uid", dbUser.Id.ToString(CultureInfo.InvariantCulture)),
+            new Claim("sv", dbUser.SecurityVersion.ToString(CultureInfo.InvariantCulture)),
             new Claim("role", authenticatedRole)
         };
 

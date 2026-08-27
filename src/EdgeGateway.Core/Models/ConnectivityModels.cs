@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace EdgeGateway.Core.Models;
 
 public enum ConnectivityHealthState { Unknown, Healthy, Degraded, Faulted, Disabled }
@@ -19,7 +21,21 @@ public sealed class DataRoute
     public string Destination { get; set; } = string.Empty;
     public string? Username { get; set; }
     public string? Password { get; set; }
+    /// <summary>
+    /// Internal credential-presence marker used by redacted repository projections.
+    /// The password itself remains unavailable to API, support-bundle, and portable
+    /// configuration callers.
+    /// </summary>
+    [JsonIgnore]
+    public bool HasPassword { get; set; }
     public bool UseTls { get; set; }
+    public string? CaCertificatePath { get; set; }
+    public string? ClientCertificatePath { get; set; }
+    public string? ClientCertificatePassword { get; set; }
+    [JsonIgnore]
+    public bool HasClientCertificatePassword { get; set; }
+    public string? TlsTargetHost { get; set; }
+    public bool CheckCertificateRevocation { get; set; } = true;
     public int Qos { get; set; } = 1;
     public bool Retain { get; set; }
     public string TopicTemplate { get; set; } = "edgegateway/{tagId}";

@@ -21,6 +21,7 @@ public sealed class AdapterDiscoveryService
     private const int MaxConcurrency = 64; // eşzamanlı probe sayısı
 
     private readonly ILogger<AdapterDiscoveryService> _logger;
+    private static readonly ITelemetryContext OpcTelemetry = DefaultTelemetry.Create(_ => { });
 
     public AdapterDiscoveryService(ILogger<AdapterDiscoveryService> logger) => _logger = logger;
 
@@ -130,13 +131,14 @@ public sealed class AdapterDiscoveryService
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
             linked.CancelAfter(timeout);
-            return await Task.Run(() =>
-            {
-                using var client = DiscoveryClient.Create(
-                    new Uri($"opc.tcp://{ip}:{port}"),
-                    new EndpointConfiguration { OperationTimeout = timeout });
-                return client.GetEndpoints(null).Count > 0;
-            }, linked.Token).ConfigureAwait(false);
+            using var client = await DiscoveryClient.CreateAsync(
+                new Uri($"opc.tcp://{ip}:{port}"),
+                new EndpointConfiguration { OperationTimeout = timeout },
+                OpcTelemetry,
+                DiagnosticsMasks.None,
+                linked.Token).ConfigureAwait(false);
+            var endpoints = await client.GetEndpointsAsync(null, linked.Token).ConfigureAwait(false);
+            return endpoints.Count > 0;
         }
         catch { return false; }
     }

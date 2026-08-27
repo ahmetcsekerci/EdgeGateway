@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # ---------- Geliştirme / Hızlı Derleme (Non-AOT, Non-Chiseled) ----------
 # Native AOT ve chiseled görüntü kullanmaz; derleme çok daha hızlıdır ve
 # konteynerde shell bulunduğu için healthcheck/hata ayıklama mümkündür.
@@ -46,7 +45,11 @@ WORKDIR /app
 
 ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
     ASPNETCORE_URLS=http://0.0.0.0:8080 \
-    EDGE_DATA_PATH=/data
+    EDGE_DATA_PATH=/data \
+    Sqlite__ConnectionString="Data Source=/data/edgegateway.db" \
+    DataProtection__KeysPath=/data/dataprotection \
+    Reporting__ReportsDirectory=/data/reports \
+    Purge__DiskPath=/data
 
 # Healthcheck için curl; veri dizinini non-root kullanıcıya devret.
 RUN apt-get update \
@@ -64,7 +67,7 @@ USER $APP_UID
 
 EXPOSE 8080
 
-HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=20s \
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=60s \
     CMD curl -f http://localhost:8080/health || exit 1
 
 ENTRYPOINT ["dotnet", "EdgeGateway.Host.dll"]

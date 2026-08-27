@@ -1,8 +1,12 @@
-# Optional direct-ingress production overlay. Use only when the host firewall,
-# TLS termination, and site access controls intentionally expose this socket.
+# Optional direct-ingress production overlay with mandatory TLS termination.
+# EDGE_TLS_PEM must point to a PEM bundle containing the server certificate,
+# intermediates and private key. HAProxy refuses startup if it is absent/invalid.
 # ZTNA deployments must omit this file and enable `--profile tunnel` instead.
 
 services:
   edge-ha-router:
+    volumes: !override
+      - ./deploy/haproxy/edge-ha-tls.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - "${EDGE_TLS_PEM:?EDGE_TLS_PEM must point to the production TLS PEM bundle}:/etc/haproxy/tls/edgegateway.pem:ro"
     ports:
-      - "${EDGE_PUBLIC_BIND:-0.0.0.0}:${EDGE_PUBLIC_PORT:-8080}:8080"
+      - "${EDGE_PUBLIC_BIND:-0.0.0.0}:${EDGE_PUBLIC_TLS_PORT:-8443}:8443"

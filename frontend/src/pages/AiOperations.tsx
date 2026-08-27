@@ -674,7 +674,7 @@ function RationalizationTab() {
     }
   }, [windowMinutes]);
 
-  const clusters = result?.clusters ?? [];
+  const clusters = useMemo(() => result?.clusters ?? [], [result]);
   const primary = clusters[0];
   // Secondary (cascading) alarms to suppress = related tags across clusters minus the primary root.
   const suppression = useMemo(() => {

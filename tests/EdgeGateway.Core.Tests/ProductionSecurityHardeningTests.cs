@@ -19,10 +19,19 @@ public sealed class ProductionSecurityHardeningTests
             ["Jwt:Username"] = "field-admin",
             ["Jwt:Password"] = "A-Strong-Field-Password-2026!",
             ["OpcUa:AcceptUntrustedCertificates"] = "false",
+            ["MQTT:UseTls"] = "true",
+            ["MQTT:CheckCertificateRevocation"] = "true",
+            ["Ingress:RequireHttps"] = "true",
+            ["ForwardedHeaders:KnownProxies"] = "172.31.237.10",
             ["Cors:AllowedOrigins:0"] = "https://ops.example.test"
         });
 
         ProductionSecurityHardening.Validate(configuration, Environment(Environments.Production));
+        ProductionSecurityHardening.ValidateRuntime(new EdgeGateway.Host.Config.RuntimeConfig
+        {
+            MqttUseTls = true,
+            MqttCheckCertificateRevocation = true
+        }, Environment(Environments.Production));
     }
 
     [Fact]
@@ -58,6 +67,34 @@ public sealed class ProductionSecurityHardeningTests
         Assert.Contains("AcceptUntrustedCertificates", error.Message, StringComparison.Ordinal);
         Assert.Contains("HTTPS", error.Message, StringComparison.Ordinal);
         Assert.Contains("loopback", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Production_rejects_plaintext_mqtt_or_disabled_revocation_checks()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ProductionSecurityHardening.ValidateRuntime(new EdgeGateway.Host.Config.RuntimeConfig
+            {
+                MqttUseTls = false,
+                MqttCheckCertificateRevocation = false
+            }, Environment(Environments.Production)));
+
+        Assert.Contains("MQTT:UseTls", error.Message, StringComparison.Ordinal);
+        Assert.Contains("MQTT:CheckCertificateRevocation", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Production_rejects_plaintext_ingress_or_missing_exact_proxy()
+    {
+        var configuration = ValidProductionConfiguration(new Dictionary<string, string?>
+        {
+            ["Ingress:RequireHttps"] = "false",
+            ["ForwardedHeaders:KnownProxies"] = ""
+        });
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ProductionSecurityHardening.Validate(configuration, Environment(Environments.Production)));
+        Assert.Contains("Ingress:RequireHttps", error.Message, StringComparison.Ordinal);
+        Assert.Contains("KnownProxies", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -105,6 +142,10 @@ public sealed class ProductionSecurityHardeningTests
             ["Jwt:Username"] = "field-admin",
             ["Jwt:Password"] = "A-Strong-Field-Password-2026!",
             ["OpcUa:AcceptUntrustedCertificates"] = "false"
+            , ["MQTT:UseTls"] = "true"
+            , ["MQTT:CheckCertificateRevocation"] = "true"
+            , ["Ingress:RequireHttps"] = "true"
+            , ["ForwardedHeaders:KnownProxies"] = "172.31.237.10"
         };
         foreach (var item in overrides) values[item.Key] = item.Value;
         return Configuration(values);

@@ -314,10 +314,11 @@ public sealed class CommissioningOrchestrator(
         project.State = CommissioningProjectState.Cancelled;
         project.CancelledBy = Required(actor, "Actor", 1, 200);
         project.CancelledAtUtc = now;
-        project.CancellationReason = Required(reason, "Cancellation reason", 5, 1000);
+        var cancellationReason = Required(reason, "Cancellation reason", 5, 1000);
+        project.CancellationReason = cancellationReason;
         project.UpdatedAtUtc = now;
         project = await repository.SaveAsync(project, ct);
-        await EventAsync(project.Id, actor, "Cancelled", project.CancellationReason, ct);
+        await EventAsync(project.Id, actor, "Cancelled", cancellationReason, ct);
         return project;
     }
 

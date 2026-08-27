@@ -1,10 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Keep failure injection and `down -v` scoped to disposable per-run state rather
+# than a developer's normal Compose project and volumes.
+export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-edgegateway-failure-smoke-$$}"
+edge_port_slot=$(( $$ % 1000 ))
+edge_network_slot=$(( $$ % 50 + 100 ))
+edge_tunnel_network_slot=$(( edge_network_slot + 50 ))
+export EDGE_DEV_BIND="${EDGE_DEV_BIND:-127.0.0.1}"
+export EDGE_SMOKE_HOST="${EDGE_SMOKE_HOST:-127.0.0.1}"
+export EDGE_PUBLIC_PORT="${EDGE_PUBLIC_PORT:-$((18000 + edge_port_slot))}"
+export EDGE_PASSIVE_PORT="${EDGE_PASSIVE_PORT:-$((23000 + edge_port_slot))}"
+export MQTT_PUBLIC_PORT="${MQTT_PUBLIC_PORT:-$((19000 + edge_port_slot))}"
+export MQTT_WS_PUBLIC_PORT="${MQTT_WS_PUBLIC_PORT:-$((20000 + edge_port_slot))}"
+export OPCUA_PUBLIC_PORT="${OPCUA_PUBLIC_PORT:-$((21000 + edge_port_slot))}"
+export MODBUS_PUBLIC_PORT="${MODBUS_PUBLIC_PORT:-$((22000 + edge_port_slot))}"
+export EDGE_PROXY_SUBNET="${EDGE_PROXY_SUBNET:-172.31.${edge_network_slot}.0/24}"
+export EDGE_PROXY_ROUTER_IP="${EDGE_PROXY_ROUTER_IP:-172.31.${edge_network_slot}.10}"
+export EDGE_TUNNEL_SUBNET="${EDGE_TUNNEL_SUBNET:-172.31.${edge_tunnel_network_slot}.0/24}"
+export EDGE_TUNNEL_ROUTER_IP="${EDGE_TUNNEL_ROUTER_IP:-172.31.${edge_tunnel_network_slot}.10}"
+export EDGE_TUNNEL_CONNECTOR_IP="${EDGE_TUNNEL_CONNECTOR_IP:-172.31.${edge_tunnel_network_slot}.11}"
+export EDGE_BASE="${EDGE_BASE:-http://${EDGE_SMOKE_HOST}:${EDGE_PUBLIC_PORT}}"
 export HA_ENABLED=false
 export JWT_SECRET="ci-only-secret-please-change-0123456789-abcdefghijklmnopqrstuvwxyz"
 export JWT_USERNAME="ci-admin"
 export JWT_PASSWORD="ci-password-not-for-production"
+export DEEPSEEK_API_KEY=""
 export ASPNETCORE_ENVIRONMENT="Development"
 
 cleanup() {
@@ -14,6 +35,7 @@ trap cleanup EXIT
 cleanup
 
 echo "Starting failure-engineering stack..."
+echo "Gateway URL: $EDGE_BASE (disposable Compose project: $COMPOSE_PROJECT_NAME)"
 docker compose up -d --build plant-simulator edge-gateway edge-ha-router
 
 wait_http() {
@@ -43,7 +65,7 @@ login_token() {
   for _ in $(seq 1 30); do
     raw="$(curl --silent --show-error -H 'Content-Type: application/json' \
       -d "{\"username\":\"${JWT_USERNAME}\",\"password\":\"${JWT_PASSWORD}\"}" \
-      http://127.0.0.1:8080/api/auth/login 2>/dev/null || true)"
+      "$EDGE_BASE/api/auth/login" 2>/dev/null || true)"
     token="$(RAW="$raw" python3 -c 'import json,os; p=json.loads(os.environ.get("RAW", "")); print(p.get("token", ""))' 2>/dev/null || true)"
     if [[ -n "$token" ]]; then
       printf '%s\n' "$token"
@@ -59,7 +81,7 @@ login_token() {
 
 snapshot_hash() {
   curl --fail --silent -H "Authorization: Bearer ${EDGE_CI_TOKEN}" \
-    http://127.0.0.1:8080/api/monitoring/snapshots \
+    "$EDGE_BASE/api/monitoring/snapshots" \
     | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
 }
 
@@ -77,9 +99,9 @@ wait_for_telemetry_change() {
   return 1
 }
 
-wait_tcp 127.0.0.1 50000
-wait_tcp 127.0.0.1 5020
-wait_http http://127.0.0.1:8080/health/ready || wait_http http://127.0.0.1:8080/ready
+wait_tcp "$EDGE_SMOKE_HOST" "$OPCUA_PUBLIC_PORT"
+wait_tcp "$EDGE_SMOKE_HOST" "$MODBUS_PUBLIC_PORT"
+wait_http "$EDGE_BASE/health/ready" || wait_http "$EDGE_BASE/ready"
 
 # Authenticate once; the JWT remains valid across equipment restarts.
 export EDGE_CI_TOKEN="$(login_token)"
@@ -92,8 +114,8 @@ wait_for_telemetry_change "$baseline"
 baseline="$(snapshot_hash)"
 echo "Injecting plant simulator restart..."
 docker compose restart plant-simulator
-wait_tcp 127.0.0.1 50000
-wait_tcp 127.0.0.1 5020
+wait_tcp "$EDGE_SMOKE_HOST" "$OPCUA_PUBLIC_PORT"
+wait_tcp "$EDGE_SMOKE_HOST" "$MODBUS_PUBLIC_PORT"
 wait_for_telemetry_change "$baseline"
 
 # Broker loss/recovery: MQTT publisher/subscriber must recover without gateway restart.
@@ -107,21 +129,21 @@ done
 wait_for_telemetry_change "$baseline"
 
 # Abrupt gateway process death: SIGKILL deliberately bypasses graceful StopAsync so
-# the durable field-runtime marker remains. `docker kill` intentionally marks the
-# container stopped, so explicitly start it again to model an external supervisor/host
+# the durable field-runtime marker remains. Compose targets the project-local service
+# container, then explicitly starts it again to model an external supervisor/host
 # recovering the crashed process. The restart must preserve data/config and telemetry.
 baseline="$(snapshot_hash)"
 echo "Injecting abrupt gateway SIGKILL..."
-docker kill --signal=KILL edge-gateway >/dev/null
+docker compose kill --signal SIGKILL edge-gateway >/dev/null
 docker compose start edge-gateway >/dev/null
-wait_http http://127.0.0.1:8080/health/ready 120 || wait_http http://127.0.0.1:8080/ready 120
+wait_http "$EDGE_BASE/health/ready" 120 || wait_http "$EDGE_BASE/ready" 120
 wait_for_telemetry_change "$baseline"
 
 # Re-authenticate with a bounded retry because liveness/readiness can turn green just
 # before the routed management plane accepts the first login after a process restart.
 export EDGE_CI_TOKEN="$(login_token)"
 readiness="$(curl --fail --silent -H "Authorization: Bearer ${EDGE_CI_TOKEN}" \
-  http://127.0.0.1:8080/api/system/field-readiness)"
+  "$EDGE_BASE/api/system/field-readiness")"
 READINESS="$readiness" python3 - <<'PY'
 import json, os
 payload=json.loads(os.environ["READINESS"])

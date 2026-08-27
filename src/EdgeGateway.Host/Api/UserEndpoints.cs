@@ -93,9 +93,12 @@ public static class UserEndpoints
         {
             return Results.BadRequest(new ErrorResponse { Error = "Kullanıcı adı zorunludur." });
         }
-        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 4)
+        if (!PasswordPolicy.IsValidNewPassword(request.Password))
         {
-            return Results.BadRequest(new ErrorResponse { Error = "Parola en az 4 karakter olmalıdır." });
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = $"Parola {PasswordPolicy.MinimumLength} ile {PasswordPolicy.MaximumLength} karakter arasında olmalıdır.",
+            });
         }
 
         var role = NormalizeRole(request.Role);
@@ -124,7 +127,7 @@ public static class UserEndpoints
         var user = new UserAccount
         {
             Username = username,
-            PasswordHash = PasswordHasher.Hash(request.Password),
+            PasswordHash = PasswordHasher.Hash(request.Password!),
             FullName = (request.FullName ?? string.Empty).Trim(),
             Role = role,
             Enabled = true,
@@ -171,24 +174,17 @@ public static class UserEndpoints
             return Results.BadRequest(new ErrorResponse { Error = "Seçilen yönetici bulunamadı." });
         }
 
-        // Son etkin admin'i devre dışı bırakma / rütbesini düşürme kilitlenmeyi
-        // önlemek için engellenir.
-        var wouldBeAdmin = role == RbacRoles.Admin && request.Enabled;
-        if (!wouldBeAdmin && existing.Role == RbacRoles.Admin && existing.Enabled)
-        {
-            if (await CountOtherEnabledAdmins(repo, id, ct) == 0)
-            {
-                return Results.BadRequest(new ErrorResponse
-                {
-                    Error = "Son etkin yönetici devre dışı bırakılamaz veya rütbesi düşürülemez.",
-                });
-            }
-        }
-
-        await repo.UpdateAsync(
+        var changed = await repo.UpdateWithAdminInvariantAsync(
             id, (request.FullName ?? string.Empty).Trim(), role, request.Enabled,
             email, string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
             request.ManagerId, request.ReceiveAlarmEmails, ct);
+        if (!changed)
+        {
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = "Son etkin yönetici devre dışı bırakılamaz veya rütbesi düşürülemez.",
+            });
+        }
         var updated = await repo.GetByIdAsync(id, ct);
         return updated is null ? Results.NotFound() : Results.Ok(ToDto(updated));
     }
@@ -196,14 +192,17 @@ public static class UserEndpoints
     private static async Task<IResult> ResetPassword(
         IUserRepository repo, long id, ResetPasswordRequest request, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 4)
+        if (!PasswordPolicy.IsValidNewPassword(request.Password))
         {
-            return Results.BadRequest(new ErrorResponse { Error = "Parola en az 4 karakter olmalıdır." });
+            return Results.BadRequest(new ErrorResponse
+            {
+                Error = $"Parola {PasswordPolicy.MinimumLength} ile {PasswordPolicy.MaximumLength} karakter arasında olmalıdır.",
+            });
         }
         var existing = await repo.GetByIdAsync(id, ct);
         if (existing is null) return Results.NotFound();
 
-        await repo.SetPasswordHashAsync(id, PasswordHasher.Hash(request.Password), ct);
+        await repo.SetPasswordHashAsync(id, PasswordHasher.Hash(request.Password!), ct);
         return Results.Ok(new MessageResponse { Message = "Parola güncellendi." });
     }
 
@@ -212,24 +211,9 @@ public static class UserEndpoints
         var existing = await repo.GetByIdAsync(id, ct);
         if (existing is null) return Results.NotFound();
 
-        if (existing.Role == RbacRoles.Admin && existing.Enabled &&
-            await CountOtherEnabledAdmins(repo, id, ct) == 0)
-        {
-            return Results.BadRequest(new ErrorResponse
-            {
-                Error = "Son etkin yönetici silinemez.",
-            });
-        }
-
-        await repo.DeleteAsync(id, ct);
+        if (!await repo.DeleteWithAdminInvariantAsync(id, ct))
+            return Results.BadRequest(new ErrorResponse { Error = "Son etkin yönetici silinemez." });
         return Results.NoContent();
-    }
-
-    private static async Task<int> CountOtherEnabledAdmins(
-        IUserRepository repo, long excludeId, CancellationToken ct)
-    {
-        var all = await repo.GetAllAsync(ct);
-        return all.Count(u => u.Id != excludeId && u.Enabled && u.Role == RbacRoles.Admin);
     }
 
     private static string? NormalizeRole(string? role)

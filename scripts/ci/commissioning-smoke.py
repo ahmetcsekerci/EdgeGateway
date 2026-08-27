@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 
-BASE = "http://127.0.0.1:8080/api"
+BASE = os.environ.get("EDGE_BASE", "http://127.0.0.1:8080").rstrip("/") + "/api"
 
 
 def login():

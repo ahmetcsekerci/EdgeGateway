@@ -11,9 +11,10 @@ dotnet publish "$ROOT/src/EdgeGateway.Host/EdgeGateway.Host.csproj" \
   --disable-build-servers \
   --output "$TEMP_ROOT/publish"
 ( until curl --silent --fail "http://127.0.0.1:${E2E_PORT}/health/live" >/dev/null; do sleep 0.02; done
-  date +%s%3N > "/tmp/edgegateway-e2e-${E2E_PORT}.live-at" ) &
+  node -e 'process.stdout.write(String(Date.now()))' > "/tmp/edgegateway-e2e-${E2E_PORT}.live-at" ) &
 export ASPNETCORE_ENVIRONMENT=Testing
 export ASPNETCORE_URLS="http://127.0.0.1:${E2E_PORT}"
+export EDGE_DATA_PATH="$TEMP_ROOT/data"
 export Sqlite__ConnectionString="Data Source=$TEMP_ROOT/stability.db"
 export DataProtection__KeysPath="$TEMP_ROOT/keys"
 export Reporting__ReportsDirectory="$TEMP_ROOT/reports"

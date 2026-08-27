@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using EdgeGateway.Host.Api;
+using EdgeGateway.Infrastructure.Sqlite;
 using Microsoft.Extensions.Configuration;
 
 namespace EdgeGateway.Host.Config;
@@ -23,14 +24,34 @@ public static class RuntimeConfigStore
     /// <summary>Yapılandırmayı dosyadan okur; dosya yoksa veya bozuksa varsayılana döner.</summary>
     public static RuntimeConfig Load()
     {
-        var path = ResolvePath();
+        return LoadFromPath(ResolvePath());
+    }
+
+    internal static RuntimeConfig LoadFromPath(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         try
         {
             if (File.Exists(path))
             {
                 var json = File.ReadAllText(path);
                 var config = JsonSerializer.Deserialize(json, EdgeJsonContext.Default.RuntimeConfig);
-                if (config is not null) return config;
+                if (config is not null)
+                {
+                    if (!string.IsNullOrEmpty(config.MqttPassword))
+                    {
+                        if (!SecretProtector.TryUnprotect(config.MqttPassword, out var password))
+                            throw new InvalidDataException("Persisted MQTT password could not be decrypted.");
+                        config.MqttPassword = password;
+                    }
+                    if (!string.IsNullOrEmpty(config.MqttClientCertificatePassword))
+                    {
+                        if (!SecretProtector.TryUnprotect(config.MqttClientCertificatePassword, out var certificatePassword))
+                            throw new InvalidDataException("Persisted MQTT client certificate password could not be decrypted.");
+                        config.MqttClientCertificatePassword = certificatePassword;
+                    }
+                    return config;
+                }
             }
         }
         catch (Exception)
@@ -71,6 +92,12 @@ public static class RuntimeConfigStore
 
         var mqttTopic = configuration["MQTT:Topic"];
         if (!string.IsNullOrWhiteSpace(mqttTopic)) config.MqttTopic = mqttTopic;
+        if (bool.TryParse(configuration["MQTT:UseTls"], out var mqttUseTls)) config.MqttUseTls = mqttUseTls;
+        config.MqttCaCertificatePath = configuration["MQTT:CaCertificatePath"] ?? config.MqttCaCertificatePath;
+        config.MqttClientCertificatePath = configuration["MQTT:ClientCertificatePath"] ?? config.MqttClientCertificatePath;
+        config.MqttTlsTargetHost = configuration["MQTT:TlsTargetHost"] ?? config.MqttTlsTargetHost;
+        if (bool.TryParse(configuration["MQTT:CheckCertificateRevocation"], out var mqttCheckRevocation))
+            config.MqttCheckCertificateRevocation = mqttCheckRevocation;
 
         var modbusHost = configuration["Modbus:Host"];
         if (!string.IsNullOrWhiteSpace(modbusHost)) config.ModbusHost = modbusHost;
@@ -108,7 +135,12 @@ public static class RuntimeConfigStore
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-        var json = JsonSerializer.Serialize(config, EdgeJsonContext.Default.RuntimeConfig);
+        // Serialize a detached copy so the live singleton always retains the plain
+        // credential required by the MQTT adapter while only ciphertext reaches disk.
+        var persisted = Clone(config);
+        persisted.MqttPassword = SecretProtector.Protect(config.MqttPassword);
+        persisted.MqttClientCertificatePassword = SecretProtector.Protect(config.MqttClientCertificatePassword);
+        var json = JsonSerializer.Serialize(persisted, EdgeJsonContext.Default.RuntimeConfig);
         var temp = path + ".tmp";
         try
         {
@@ -152,6 +184,12 @@ public static class RuntimeConfigStore
         destination.MqttClientId = source.MqttClientId;
         destination.MqttUsername = source.MqttUsername;
         destination.MqttPassword = source.MqttPassword;
+        destination.MqttUseTls = source.MqttUseTls;
+        destination.MqttCaCertificatePath = source.MqttCaCertificatePath;
+        destination.MqttClientCertificatePath = source.MqttClientCertificatePath;
+        destination.MqttClientCertificatePassword = source.MqttClientCertificatePassword;
+        destination.MqttTlsTargetHost = source.MqttTlsTargetHost;
+        destination.MqttCheckCertificateRevocation = source.MqttCheckCertificateRevocation;
         destination.PurgeCheckInterval = source.PurgeCheckInterval;
         destination.PurgeDiskPath = source.PurgeDiskPath;
         destination.PurgeMaxAgeDays = source.PurgeMaxAgeDays;
