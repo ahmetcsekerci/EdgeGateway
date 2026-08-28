@@ -378,8 +378,11 @@ export default function LivePage() {
     const a = document.createElement("a");
     a.href = url;
     a.download = `trend_${fileStamp()}.csv`;
+    a.style.display = "none";
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
   };
 
   const exportExcel = () => {

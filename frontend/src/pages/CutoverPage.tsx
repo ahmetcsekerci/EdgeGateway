@@ -35,9 +35,11 @@ import {
 } from "@/api/cutover";
 import {
   isShadowState,
+  getMigrationParity,
   listMigrationProjects,
   migrationStateName,
   type MigrationProject,
+  type ShadowParityReport,
 } from "@/api/migrations";
 
 function localDateTimeValue(date: Date): string {
@@ -71,6 +73,7 @@ export default function CutoverPage() {
   const [projects, setProjects] = useState<MigrationProject[]>([]);
   const [projectId, setProjectId] = useState("");
   const [plan, setPlan] = useState<CutoverPlan | null>(null);
+  const [liveParity, setLiveParity] = useState<ShadowParityReport | null>(null);
   const [events, setEvents] = useState<CutoverEvent[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -95,8 +98,9 @@ export default function CutoverPage() {
   const isAdmin = hasRole("admin");
 
   const loadPlan = useCallback(async (id: string) => {
-    const current = await getCutoverPlan(id);
+    const [current, currentParity] = await Promise.all([getCutoverPlan(id), getMigrationParity(id)]);
     setPlan(current);
+    setLiveParity(currentParity);
     setEvents(current ? await getCutoverEvents(id) : []);
   }, []);
 
@@ -136,6 +140,14 @@ export default function CutoverPage() {
     })();
   }, [projectId, loadPlan]);
 
+  useEffect(() => {
+    if (!projectId || !selectedProject || !isShadowState(selectedProject.state)) return;
+    const timer = window.setInterval(() => {
+      getMigrationParity(projectId).then(setLiveParity).catch((err) => setError(errorText(err)));
+    }, 4_000);
+    return () => window.clearInterval(timer);
+  }, [projectId, selectedProject]);
+
   async function run(action: () => Promise<CutoverPlan>, success: string) {
     try {
       setBusy(true);
@@ -143,6 +155,7 @@ export default function CutoverPage() {
       setNotice("");
       const updated = await action();
       setPlan(updated);
+      setLiveParity(await getMigrationParity(updated.migrationProjectId));
       setEvents(await getCutoverEvents(updated.migrationProjectId));
       setNotice(success);
     } catch (err) {
@@ -247,11 +260,12 @@ export default function CutoverPage() {
         </section>
 
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Evidence label="Latest coverage" value={plan.latestEvidence ? `${plan.latestEvidence.coveragePercent.toFixed(2)}%` : "—"} pass={plan.latestEvidence?.meetsCutoverGate ?? false} />
-          <Evidence label="Latest parity" value={plan.latestEvidence ? `${plan.latestEvidence.parityPercent.toFixed(2)}%` : "—"} pass={plan.latestEvidence?.meetsCutoverGate ?? false} />
+          <Evidence label="Live coverage" value={liveParity ? `${liveParity.coveragePercent.toFixed(2)}%` : "—"} pass={liveParity?.meetsCutoverGate ?? false} />
+          <Evidence label="Live parity" value={liveParity ? `${liveParity.parityPercent.toFixed(2)}%` : "—"} pass={liveParity?.meetsCutoverGate ?? false} />
           <Evidence label="Approval evidence" value={plan.approvalEvidence ? `${plan.approvalEvidence.parityPercent.toFixed(2)}%` : "Not frozen"} pass={plan.approvalEvidence?.meetsCutoverGate ?? false} />
-          <Evidence label="Comparable points" value={plan.latestEvidence ? `${plan.latestEvidence.passingCount}/${plan.latestEvidence.comparableCount}` : "—"} pass={!!plan.latestEvidence && plan.latestEvidence.comparableCount > 0 && plan.latestEvidence.passingCount === plan.latestEvidence.comparableCount} />
+          <Evidence label="Live comparable points" value={liveParity ? `${liveParity.passingCount}/${liveParity.comparableCount}` : "—"} pass={!!liveParity && liveParity.comparableCount > 0 && liveParity.passingCount === liveParity.comparableCount} />
         </section>
+        {plan.latestEvidence && <div className="-mt-2 text-right text-[10px] text-gray-600">Last captured cutover evidence: {plan.latestEvidence.parityPercent.toFixed(2)}% parity at {new Date(plan.latestEvidence.capturedAtUtc).toLocaleString()}</div>}
 
         <Checklist title="Pre-cutover checklist" items={preItems} disabled={!canEditPre(plan.state) || busy} onChange={setChecklist} />
         <Checklist title="Post-cutover validation" items={postItems} disabled={!cutoverStateIs(plan.state, CutoverState.PostCutoverValidation, "PostCutoverValidation") || busy} onChange={setChecklist} />

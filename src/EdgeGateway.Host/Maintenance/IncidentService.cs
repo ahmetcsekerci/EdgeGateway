@@ -19,6 +19,7 @@ public sealed class IncidentService
     private readonly IIncidentRepository _incidents;
     private readonly IScadaAlarmRepository _alarms;
     private readonly IWorkOrderRepository _workOrderRepository;
+    private readonly ITagRepository _tags;
     private readonly WorkOrderService _workOrders;
     private readonly ILogger<IncidentService> _logger;
     private readonly SemaphoreSlim _correlationGate = new(1, 1);
@@ -27,12 +28,14 @@ public sealed class IncidentService
         IIncidentRepository incidents,
         IScadaAlarmRepository alarms,
         IWorkOrderRepository workOrderRepository,
+        ITagRepository tags,
         WorkOrderService workOrders,
         ILogger<IncidentService> logger)
     {
         _incidents = incidents;
         _alarms = alarms;
         _workOrderRepository = workOrderRepository;
+        _tags = tags;
         _workOrders = workOrders;
         _logger = logger;
     }
@@ -108,11 +111,16 @@ public sealed class IncidentService
             }
 
             var createdAt = DateTimeOffset.UtcNow;
+            var assetId = Normalize(alarm.AssetIdSnapshot);
+            if (assetId is null && !string.IsNullOrWhiteSpace(alarm.TagId))
+            {
+                assetId = Normalize((await _tags.GetByTagIdAsync(alarm.TagId, ct))?.AssetId);
+            }
             var incident = new Incident
             {
                 Title = string.IsNullOrWhiteSpace(alarm.RuleName) ? $"Alarm {alarm.Id}" : alarm.RuleName,
                 Description = BuildAlarmDescription(alarm),
-                AssetId = Normalize(alarm.AssetIdSnapshot),
+                AssetId = assetId,
                 CreatedAt = createdAt,
                 UpdatedAt = createdAt,
                 AlarmIds = [alarm.Id],

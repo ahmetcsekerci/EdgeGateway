@@ -216,6 +216,7 @@ function ScheduleDialog({
   );
   const [recipientsText, setRecipientsText] = useState(schedule?.recipients.join(", ") ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const toggleFormat = (format: ReportFormat) => {
@@ -241,6 +242,7 @@ function ScheduleDialog({
     const invalid = invalidRecipients(recipients);
     if (invalid.length > 0) nextErrors.recipients = `Invalid email: ${invalid.join(", ")}`;
     setErrors(nextErrors);
+    setSubmitError("");
     if (Object.keys(nextErrors).length > 0) return;
 
     const payload: ReportScheduleInput = {
@@ -262,10 +264,12 @@ function ScheduleDialog({
       await onSaved();
       onClose();
     } catch (err) {
+      const message = err instanceof Error ? err.message : "Unexpected error";
+      setSubmitError(message);
       addToast(
         "error",
         "Unable to save schedule",
-        err instanceof Error ? err.message : "Unexpected error",
+        message,
       );
     } finally {
       setSaving(false);
@@ -274,16 +278,17 @@ function ScheduleDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="presentation">
-      <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="schedule-dialog-title">
+      <form className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="schedule-dialog-title" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <div className="sticky top-0 z-10 flex items-start justify-between border-b border-slate-800 bg-slate-900 px-5 py-4">
           <div>
             <h2 id="schedule-dialog-title" className="font-semibold text-white">{schedule ? "Edit report schedule" : "Create report schedule"}</h2>
             <p className="mt-1 text-xs text-slate-500">Configure timing, output, window, and email delivery.</p>
           </div>
-          <button onClick={onClose} disabled={saving} className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200" aria-label="Close dialog"><X size={18} /></button>
+          <button type="button" onClick={onClose} disabled={saving} className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200" aria-label="Close dialog"><X size={18} /></button>
         </div>
 
         <div className="space-y-5 p-5">
+          {submitError && <div role="alert" className="rounded-lg border border-red-800 bg-red-950/40 px-3 py-2 text-xs text-red-300">{submitError}</div>}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <label className="text-xs text-slate-400">
               Schedule name
@@ -387,12 +392,12 @@ function ScheduleDialog({
         </div>
 
         <div className="sticky bottom-0 flex justify-end gap-2 border-t border-slate-800 bg-slate-900 px-5 py-4">
-          <button onClick={onClose} disabled={saving} className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-50">Cancel</button>
-          <button onClick={() => void submit()} disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50">
+          <button type="button" onClick={onClose} disabled={saving} className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-50">Cancel</button>
+          <button type="submit" disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50">
             {saving && <Loader2 size={14} className="animate-spin" />} {schedule ? "Save changes" : "Create schedule"}
           </button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }

@@ -47,7 +47,7 @@ const emptyTag: TagDefinition = {
   address: "",
   dataType: "float",
   protocol: "opcua",
-  adapterInstance: "opcua-primary",
+  adapterInstance: "",
   scanRateMs: 0,
   deadband: 0,
   isCalculated: false,
@@ -261,11 +261,18 @@ export default function TagsPage() {
 
   // --------- CRUD ---------
   const openCreate = () => {
-    setEditingTag({ ...emptyTag });
+    const adapter = adapters[0];
+    setError(null);
+    setEditingTag({
+      ...emptyTag,
+      adapterInstance: adapter?.id ?? "",
+      protocol: adapter ? protocolFromAdapter(adapter.protocol) : "",
+    });
     setModalOpen(true);
   };
 
   const openEdit = (t: TagDefinition) => {
+    setError(null);
     setEditingTag({ ...t });
     setModalOpen(true);
   };
@@ -751,6 +758,11 @@ export default function TagsPage() {
               </button>
             </div>
             <div className="p-4 space-y-3">
+              {error && (
+                <div role="alert" className="rounded border border-red-800 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+                  {error}
+                </div>
+              )}
               <Field
                 label="Tag ID"
                 value={editingTag.tagId}
@@ -892,12 +904,14 @@ export default function TagsPage() {
             </div>
             <div className="px-4 py-3 border-t border-gray-800 flex justify-end gap-2">
               <button
+                type="button"
                 onClick={() => setModalOpen(false)}
                 className="px-4 py-1.5 rounded text-xs bg-gray-800 text-gray-300 hover:bg-gray-700"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleSave}
                 disabled={saving}
                 className="px-4 py-1.5 rounded text-xs bg-industrial-600 text-white hover:bg-industrial-500 disabled:opacity-50 flex items-center gap-1.5"

@@ -75,6 +75,14 @@ public static class WorkOrderEndpoints
             return Results.BadRequest(new ErrorResponse { Error = "Başlık zorunludur." });
         }
 
+        DateTimeOffset? dueDate = null;
+        if (!string.IsNullOrWhiteSpace(request.DueDate))
+        {
+            if (!DateTimeOffset.TryParse(request.DueDate, out var parsedDueDate))
+                return Results.BadRequest(new ErrorResponse { Error = "Geçersiz termin tarihi." });
+            dueDate = parsedDueDate;
+        }
+
         var order = new WorkOrder
         {
             Title = request.Title.Trim(),
@@ -84,7 +92,7 @@ public static class WorkOrderEndpoints
                 : WorkOrderPriorities.Medium,
             AssignedToUserId = string.IsNullOrWhiteSpace(request.AssignedToUserId)
                 ? null : request.AssignedToUserId.Trim(),
-            DueDate = request.DueDate,
+            DueDate = dueDate,
         };
 
         var created = await svc.CreateAsync(order, Actor(http), ct);
@@ -171,7 +179,7 @@ public sealed class CreateWorkOrderRequest
     public string? Description { get; set; }
     public string? Priority { get; set; }
     public string? AssignedToUserId { get; set; }
-    public DateTimeOffset? DueDate { get; set; }
+    public string? DueDate { get; set; }
 }
 
 public sealed class UpdateWorkOrderRequest

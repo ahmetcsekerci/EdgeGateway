@@ -18,19 +18,18 @@ import {
 } from "lucide-react";
 import {
   getGatewayStatus,
-  getAlarmSummary,
-  getActiveAlarms,
-  getOeeSnapshot,
-  getEnergySnapshot,
+  getPrivateActiveAlarms,
+  getPrivateOeeSnapshot,
+  getPrivateEnergySnapshot,
+  getPrivateAlarmSummary,
 } from "@/api/client";
 import type {
   GatewayStatus,
   AlarmSummary,
-  AlarmInstance,
   OeeSnapshot,
   EnergySnapshot,
 } from "@/api/types";
-import { severityLabel } from "@/api/types";
+import type { ScadaAlarmEvent } from "@/api/scada";
 
 /** OEE hedefi (%). Uretimde tesis bazli yapilandirmadan gelmelidir. */
 const OEE_TARGET_PERCENT = 85;
@@ -183,7 +182,7 @@ function OeeRing({ value, target }: { value: number; target: number }) {
 export default function ExecutiveDashboard() {
   const [status, setStatus] = useState<GatewayStatus | null>(null);
   const [alarms, setAlarms] = useState<AlarmSummary | null>(null);
-  const [recentAlarms, setRecentAlarms] = useState<AlarmInstance[]>([]);
+  const [recentAlarms, setRecentAlarms] = useState<ScadaAlarmEvent[]>([]);
   const [oee, setOee] = useState<OeeSnapshot | null>(null);
   const [energy, setEnergy] = useState<EnergySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -202,10 +201,10 @@ export default function ExecutiveDashboard() {
       const [statusRes, alarmRes, activeRes, oeeRes, energyRes] =
         await Promise.all([
           getGatewayStatus(),
-          getAlarmSummary(),
-          getActiveAlarms(),
-          getOeeSnapshot(),
-          getEnergySnapshot(),
+          getPrivateAlarmSummary(),
+          getPrivateActiveAlarms(),
+          getPrivateOeeSnapshot(),
+          getPrivateEnergySnapshot(),
         ]);
       setStatus(statusRes);
       setAlarms(alarmRes);
@@ -232,7 +231,7 @@ export default function ExecutiveDashboard() {
   // When a new TagValue arrives via SignalR, refresh alarm summary
   useEffect(() => {
     if (lastReceived) {
-      getAlarmSummary().then(setAlarms).catch(console.error);
+      getPrivateAlarmSummary().then(setAlarms).catch(console.error);
     }
   }, [lastReceived]);
 
@@ -432,7 +431,7 @@ export default function ExecutiveDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {recentAlarms.slice(0, 10).map((alarm: AlarmInstance) => (
+                {recentAlarms.slice(0, 10).map((alarm) => (
                   <tr
                     key={alarm.id}
                     className="border-b border-slate-800/40 last:border-0"
@@ -443,24 +442,26 @@ export default function ExecutiveDashboard() {
                     <td className="py-2.5 pr-4">
                       <span
                         className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          severityLabel(alarm.severity) === "Critical"
+                          alarm.severity === "Critical"
                             ? "bg-red-500/10 text-red-400"
-                            : severityLabel(alarm.severity) === "Warning"
+                            : alarm.severity === "Warning"
                               ? "bg-amber-500/10 text-amber-400"
                               : "bg-blue-500/10 text-blue-400"
                         }`}
                       >
-                        {severityLabel(alarm.severity)}
+                        {alarm.severity}
                       </span>
                     </td>
                     <td className="py-2.5 pr-4 text-slate-300">
-                      {Number.isFinite(alarm.triggerValue) ? alarm.triggerValue.toFixed(2) : "—"}
+                      {Number.isFinite(alarm.valueAtTrigger)
+                        ? alarm.valueAtTrigger.toFixed(2)
+                        : "—"}
                     </td>
                     <td className="py-2.5 pr-4 text-slate-400 max-w-xs truncate">
                       {alarm.ruleName}
                     </td>
                     <td className="py-2.5 text-slate-500 whitespace-nowrap">
-                      {new Date(alarm.occurredAt).toLocaleTimeString()}
+                      {new Date(alarm.triggeredAt).toLocaleTimeString()}
                     </td>
                   </tr>
                 ))}

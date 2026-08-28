@@ -27,7 +27,7 @@ const WORKSPACES: Workspace[] = [
     { label: "Devices & Connectivity", to: "/app/engineering/connectivity", minimum: "supervisor" },
     { label: "Tag Engineering", to: "/app/engineering/tags", minimum: "supervisor" },
     { label: "Visualization", to: "/app/engineering/visualization", minimum: "admin" },
-    { label: "Commissioning", to: "/app/engineering/connectivity", minimum: "supervisor" },
+    { label: "Commissioning", to: "/app/engineering/commissioning", minimum: "supervisor" },
   ]},
   { name: "Management", purpose: "Review production performance, downtime context, dashboards, and reports.", minimum: "viewer", links: [
     { label: "OEE & Downtime", to: "/app/analytics/oee", minimum: "viewer" },

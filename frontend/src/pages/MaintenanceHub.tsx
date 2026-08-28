@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Wrench,
   Plus,
@@ -16,6 +16,7 @@ import {
   getWorkOrders,
   getAssignees,
   createWorkOrder,
+  dueDateToIso,
   updateWorkOrder,
   deleteWorkOrder,
   getWorkOrderHistory,
@@ -559,6 +560,7 @@ function CreateModal({
   const [priority, setPriority] = useState<WorkOrderPriority>("Medium");
   const [assignedTo, setAssignedTo] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const dueDateInput = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -571,7 +573,7 @@ function CreateModal({
         description: description.trim(),
         priority,
         assignedToUserId: assignedTo || null,
-        dueDate: dueDate ? new Date(dueDate).toISOString() : null,
+        dueDate: dueDateToIso(dueDateInput.current?.value ?? dueDate),
       });
       onCreated(created);
     } catch (e) {
@@ -615,6 +617,7 @@ function CreateModal({
         </Field>
         <Field label="Due Date">
           <input
+            ref={dueDateInput}
             type="date"
             className={inputCls}
             value={dueDate}

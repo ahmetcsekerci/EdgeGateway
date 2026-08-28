@@ -33,6 +33,7 @@ import type {
   ReportSchedule,
   ReportScheduleInput,
 } from "./types";
+import type { ScadaAlarmEvent } from "./scada";
 
 const BASE = "/api";
 const TOKEN_KEY = "edgegateway_token";
@@ -359,8 +360,8 @@ export async function getPrivateEnergySnapshot(): Promise<EnergySnapshot> {
   return request<EnergySnapshot>("/private/dashboard/kpi/energy");
 }
 
-export async function getPrivateActiveAlarms(): Promise<AlarmInstance[]> {
-  return request<AlarmInstance[]>("/private/dashboard/alarms/active");
+export async function getPrivateActiveAlarms(): Promise<ScadaAlarmEvent[]> {
+  return request<ScadaAlarmEvent[]>("/private/dashboard/alarms/active");
 }
 
 export async function getPrivateAlarmSummary(): Promise<AlarmSummary> {
