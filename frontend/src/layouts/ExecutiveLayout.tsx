@@ -32,9 +32,7 @@ export default function ExecutiveLayout() {
           <div className="flex items-center gap-8">
             {/* Brand */}
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg shadow-emerald-500/20">
-                <Factory size={18} className="text-white" />
-              </div>
+              <img src="/edgegateway-logo.png" alt="EdgeGateway logo" width={36} height={36} className="h-9 w-9 shrink-0 object-contain" />
               <div>
                 <span className="text-base font-semibold tracking-tight text-white">
                   EdgeGateway

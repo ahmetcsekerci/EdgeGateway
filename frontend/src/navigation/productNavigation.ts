@@ -104,10 +104,8 @@ export function routeMetadata(pathname: string): ProductRouteMetadata | undefine
     (route.path.endsWith(":id") && pathname.startsWith(route.path.slice(0, -3))));
 }
 
-export function browserTitle(pathname: string): string {
-  if (pathname === "/login") return "Sign in | EdgeGateway";
-  const route = routeMetadata(pathname);
-  return `${route?.title ?? "Workspace"} | EdgeGateway`;
+export function browserTitle(_pathname: string): string {
+  return "EdgeGateway";
 }
 
 export const LEGACY_ROUTE_ALIASES: ReadonlyArray<readonly [string, string]> = [

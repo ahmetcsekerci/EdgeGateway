@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useLocation, Navigate } from "react-router-dom";
-import { Activity, Lock, User, Loader2, AlertTriangle, Copy, Check } from "lucide-react";
+import { Lock, User, Loader2, AlertTriangle, Copy, Check } from "lucide-react";
 import { useAuth } from "@/auth/AuthContext";
 import { getDemoCredentials, type DemoCredentials } from "@/api/client";
 
@@ -77,9 +77,7 @@ export default function LoginPage() {
       <div className="w-full max-w-sm">
         {/* Brand */}
         <div className="flex flex-col items-center mb-8">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-industrial-600/15 border border-industrial-600/30 mb-3">
-            <Activity size={26} className="text-industrial-500" />
-          </div>
+          <img src="/edgegateway-logo.png" alt="EdgeGateway logo" width={64} height={64} className="mb-3 h-16 w-16 object-contain" />
           <h1 className="text-xl font-semibold text-white tracking-tight">
             EdgeGateway
           </h1>

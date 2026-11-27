@@ -13,13 +13,14 @@ describe("product route metadata", () => {
     ]);
   });
 
-  it("resolves parameterized details and gives every canonical route a browser title", () => {
+  it("resolves parameterized details and keeps the browser title consistent across routes", () => {
     expect(routeMetadata("/app/tags/42")?.title).toBe("Tag Details");
     for (const route of PRODUCT_ROUTES) {
       const concrete = route.path.replace(":id", "42");
-      expect(browserTitle(concrete)).toBe(`${route.title} | EdgeGateway`);
+      expect(browserTitle(concrete)).toBe("EdgeGateway");
     }
-    expect(browserTitle("/login")).toBe("Sign in | EdgeGateway");
+    expect(browserTitle("/login")).toBe("EdgeGateway");
+    expect(browserTitle("/dashboard")).toBe("EdgeGateway");
   });
 
   it("uses the declared role hierarchy for menu visibility", () => {

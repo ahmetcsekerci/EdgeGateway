@@ -36,8 +36,11 @@ export default function AppLayout() {
   return (
     <div className="flex h-screen overflow-hidden bg-background">
       <aside className={`flex shrink-0 flex-col bg-gray-950 text-gray-200 transition-[width] duration-150 ${collapsed ? "w-16" : "w-64"}`}>
-        <div className="flex h-14 items-center justify-between border-b border-gray-800 px-4">
-          {!collapsed && <span className="text-sm font-semibold tracking-tight text-white">EdgeGateway</span>}
+        <div className={`flex shrink-0 items-center border-b border-gray-800 ${collapsed ? "h-16 flex-col justify-center gap-1 px-2" : "h-14 justify-between px-4"}`}>
+          <div className="flex min-w-0 items-center gap-2.5" title="EdgeGateway">
+            <img src="/edgegateway-logo.png" alt="EdgeGateway logo" width={32} height={32} className="h-8 w-8 shrink-0 object-contain" />
+            {!collapsed && <span className="text-sm font-semibold tracking-tight text-white">EdgeGateway</span>}
+          </div>
           <button onClick={() => setCollapsed((value) => !value)} className="rounded p-1 text-gray-400 hover:bg-gray-800" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
             {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
           </button>
