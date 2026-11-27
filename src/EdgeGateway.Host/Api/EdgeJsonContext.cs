@@ -150,6 +150,7 @@ namespace EdgeGateway.Host.Api;
 // --- Kimlik doğrulama ---
 [JsonSerializable(typeof(LoginRequest))]
 [JsonSerializable(typeof(LoginResponse))]
+[JsonSerializable(typeof(DemoCredentialsResponse))]
 
 // --- Kullanıcı yönetimi ---
 [JsonSerializable(typeof(UserDto))]

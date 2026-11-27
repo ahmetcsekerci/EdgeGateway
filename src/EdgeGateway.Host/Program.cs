@@ -484,6 +484,13 @@ try
         }
     }
 
+    using (var scope = app.Services.CreateScope())
+    {
+        await DemoAccess.EnsureAccountAsync(
+            scope.ServiceProvider.GetRequiredService<IUserRepository>(),
+            builder.Configuration, app.Environment);
+    }
+
     Log.Information("EdgeGateway başarıyla başlatıldı.");
     if (stabilityTestingEnabled)
     {

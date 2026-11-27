@@ -12,6 +12,7 @@ services:
       dockerfile: src/EdgeGateway.Host/Dockerfile.dev
     environment:
       ASPNETCORE_ENVIRONMENT: Development
+      Demo__Enabled: ${DEMO_ENABLED:-true}
 
   edge-ha-router:
     ports:

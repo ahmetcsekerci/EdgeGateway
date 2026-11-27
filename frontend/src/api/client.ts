@@ -336,6 +336,18 @@ export async function getEnergySnapshot(): Promise<EnergySnapshot> {
 // =====================================================
 // Auth (login)
 // =====================================================
+export interface DemoCredentials {
+  username: string;
+  password: string;
+}
+
+export async function getDemoCredentials(signal?: AbortSignal): Promise<DemoCredentials | undefined> {
+  return request<DemoCredentials | undefined>("/auth/demo-credentials", {
+    signal,
+    cache: "no-store",
+  });
+}
+
 export async function login(body: LoginRequest): Promise<LoginResponse> {
   const response = await request<LoginResponse>("/auth/login", {
     method: "POST",

@@ -72,6 +72,7 @@ public static class ApiEndpoints
         // Auth endpoint — JWT token generation
         var auth = app.MapGroup("/api/auth");
         auth.MapPost("/login", Login);
+        auth.MapGet("/demo-credentials", DemoAccess.Credentials).AllowAnonymous();
 
         // Private dashboard endpoints (protected by ASP.NET Core authorization policies)
         var privateDashboard = app.MapGroup("/api/private/dashboard");

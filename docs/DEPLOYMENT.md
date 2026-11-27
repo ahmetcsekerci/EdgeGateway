@@ -31,6 +31,14 @@ network mistake cannot silently downgrade production access. See the
 
 ## State and ownership
 
+The default development Compose override enables public demo access. On startup,
+it creates or repairs the separate `demo-admin` account, including when other users
+already exist. The login page displays its credentials with copy and autofill
+buttons. Set `DEMO_ENABLED=false` in `.env` to hide the card and stop provisioning
+the account. This does not delete an existing demo account; disable or delete it
+through user management when retiring a demo installation. Demo provisioning and
+credential disclosure are unavailable outside the Development environment.
+
 The application runs as non-root UID/GID 1654. `edge-storage-init` normalizes named-volume roots before a gateway member starts. For bind mounts, provision equivalent ownership and permissions yourself. Never mount the Docker socket into the application.
 
 Named volumes are durable across `up`, `restart`, container recreation and `down`. `down -v` is destructive. Backups stored only inside `edge-data` do not protect against loss of the host; export the verified database and its metadata sidecar to independent storage.
