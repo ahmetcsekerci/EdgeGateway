@@ -112,6 +112,66 @@ public sealed class DemoAccessTests : IAsyncLifetime
         Assert.Equal("no-store", context.Response.Headers.CacheControl);
     }
 
+
+    [Theory]
+    [InlineData("Production", true)]
+    [InlineData("Staging", true)]
+    [InlineData("Testing", true)]
+    [InlineData("Development", false)]
+    public async Task Disabled_demo_revokes_an_existing_account_and_preserves_the_private_admin(string name, bool enabled)
+    {
+        var privateHash = PasswordHasher.Hash("private-administrator-password");
+        var privateId = await _users.CreateAsync(new UserAccount
+        {
+            Username = "private-admin", PasswordHash = privateHash, Role = "admin", Enabled = true,
+        });
+        await DemoAccess.EnsureAccountAsync(_users, Configuration(true), Environment(Environments.Development));
+        var before = (await _users.GetByUsernameAsync(DemoAccess.Username))!;
+
+        await DemoAccess.EnsureAccountAsync(_users, Configuration(enabled), Environment(name));
+
+        var after = (await _users.GetByUsernameAsync(DemoAccess.Username))!;
+        Assert.False(after.Enabled);
+        Assert.True(after.SecurityVersion > before.SecurityVersion);
+        var privateAdmin = (await _users.GetByIdAsync(privateId))!;
+        Assert.True(privateAdmin.Enabled);
+        Assert.Equal(privateHash, privateAdmin.PasswordHash);
+
+        // Restarting with demo access still off must not repeatedly revoke state.
+        await DemoAccess.EnsureAccountAsync(_users, Configuration(enabled), Environment(name));
+        Assert.Equal(after.SecurityVersion, (await _users.GetByIdAsync(after.Id))!.SecurityVersion);
+    }
+
+    [Fact]
+    public async Task Retiring_the_only_demo_administrator_blocks_startup()
+    {
+        await DemoAccess.EnsureAccountAsync(_users, Configuration(true), Environment(Environments.Development));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DemoAccess.EnsureAccountAsync(_users, Configuration(false), Environment(Environments.Production)));
+
+        Assert.Contains("Provision a private administrator", error.Message);
+    }
+
+    [Fact]
+    public async Task Reenabling_development_demo_restores_the_reserved_account()
+    {
+        await _users.CreateAsync(new UserAccount
+        {
+            Username = "private-admin", PasswordHash = PasswordHasher.Hash("private-administrator-password"),
+            Role = "admin", Enabled = true,
+        });
+        await DemoAccess.EnsureAccountAsync(_users, Configuration(true), Environment(Environments.Development));
+        await DemoAccess.EnsureAccountAsync(_users, Configuration(false), Environment(Environments.Development));
+        Assert.False((await _users.GetByUsernameAsync(DemoAccess.Username))!.Enabled);
+
+        await DemoAccess.EnsureAccountAsync(_users, Configuration(true), Environment(Environments.Development));
+
+        var demo = (await _users.GetByUsernameAsync(DemoAccess.Username))!;
+        Assert.True(demo.Enabled);
+        Assert.True(PasswordHasher.Verify(DemoAccess.Password, demo.PasswordHash));
+    }
+
     private static IConfiguration Configuration(bool enabled) => new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string?>
         {

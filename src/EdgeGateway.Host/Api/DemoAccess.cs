@@ -25,11 +25,26 @@ public static class DemoAccess
     public static async Task EnsureAccountAsync(IUserRepository users, IConfiguration configuration,
         IHostEnvironment environment, CancellationToken ct = default)
     {
-        if (!IsEnabled(configuration, environment)) return;
+        var account = await users.GetByUsernameAsync(Username, ct);
+        if (!IsEnabled(configuration, environment))
+        {
+            // Hiding the login card must also revoke the publicly known account.
+            // Updating the security version invalidates already issued sessions.
+            if (account is { Enabled: true })
+            {
+                var disabled = await users.UpdateWithAdminInvariantAsync(
+                    account.Id, account.FullName, account.Role, false,
+                    account.Email, account.Phone, account.ManagerId, account.ReceiveAlarmEmails, ct);
+                if (!disabled)
+                    throw new InvalidOperationException(
+                        "Demo access is disabled, but demo-admin is the only active administrator. " +
+                        "Provision a private administrator before retiring the demo account.");
+            }
+            return;
+        }
 
         // A separate managed account also works with an existing database whose
         // original administrator password is unknown. Never replace that account.
-        var account = await users.GetByUsernameAsync(Username, ct);
         if (account is null)
         {
             await users.CreateAsync(new UserAccount
