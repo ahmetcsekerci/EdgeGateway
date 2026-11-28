@@ -66,7 +66,7 @@ public static class ApiEndpoints
         config.MapPut("/demo-mode", UpdateDemoMode);
 
 
-        // KPI endpoints for executive dashboard (public, no auth required)
+        // Executive dashboard KPI endpoints use the authenticated API fallback policy.
         var kpi = app.MapGroup("/api/kpi");
         kpi.MapGet("/oee", GetOeeSnapshot);
         kpi.MapGet("/energy", GetEnergySnapshot);

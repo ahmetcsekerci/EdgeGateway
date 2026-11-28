@@ -1,7 +1,17 @@
-# Release and Support Policy
+# Release and support status
 
-EdgeGateway now has explicit operational baselines for [supported platforms](PLATFORM_SUPPORT.md), [release lifecycle and end of life](LIFECYCLE_POLICY.md), [production support](SUPPORT_POLICY.md), [vulnerability response](../SECURITY.md), [third-party notices](THIRD_PARTY_NOTICES_POLICY.md), and [commercial release approval](COMMERCIAL_RELEASE_CHECKLIST.md).
+## Current status
 
-A field release must be an immutable, tested image digest with release notes, schema compatibility, SBOM/vulnerability evidence, upgrade/rollback instructions, support channel, and a defined support lifetime. The release record must remain reproducible for the full support window.
+EdgeGateway is a portfolio and development project with a live simulated demo. The repository includes release, recovery, qualification and signing tools, but does not establish a commercially supported product, industrial certification or an approved field release.
 
-These repository policies do not grant a commercial licence, create a warranty, activate an SLA, or authorize redistribution. Commercial sale and redistribution remain blocked until the product owner and qualified legal counsel approve the licence/EULA and the applicable signed customer order is in force. Contract-specific commitments override these baselines only when stated explicitly in that agreement.
+See [platform status](PLATFORM_SUPPORT.md), [release lifecycle](LIFECYCLE_POLICY.md), [support status](SUPPORT_POLICY.md), [security reporting](../SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES_POLICY.md).
+
+## No service commitment
+
+No uptime, maintenance period, response time, warranty or staffed support service is promised by these documents. Any future commercial offering needs explicit terms and evidence for its actual deployment.
+
+There is currently no first-party license file in the repository. These documents do not grant a commercial licence or define redistribution terms. The [commercial release checklist](COMMERCIAL_RELEASE_CHECKLIST.md) is a planning checklist, not an approval.
+
+## Before a field release
+
+Record an immutable image digest, source revision, dependency inventory, test results, schema compatibility, known issues, backup/restore evidence and deployment ownership. Run the checks against the same candidate and the intended hardware/network.

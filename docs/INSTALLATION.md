@@ -1,19 +1,34 @@
 # Installation
 
-## Development/demo installation
+## Docker demo
 
-Requirements are Docker Engine with the Compose plugin and free local ports. The defaults bind only to loopback: web 8080, MQTT 1883/9001, OPC UA 50000 and Modbus TCP 5020.
+Use Docker Engine with the Compose plugin. Compose 2.32 or newer is the documented baseline for the supplied overlays.
+
+From a fresh clone:
 
 ```bash
+cp .env.example .env
 docker compose up -d --build --wait
 docker compose ps
 curl --fail http://127.0.0.1:8080/health/live
 curl --fail http://127.0.0.1:8080/health/ready
 ```
 
-Open `http://127.0.0.1:8080`. For a known development login, set `JWT_USERNAME`, `JWT_PASSWORD` and a 32-or-more-character `JWT_SECRET` before the first start. If no development password is supplied, the gateway creates a random one-time bootstrap password and writes it to the gateway log; production never permits that fallback.
+Open `http://127.0.0.1:8080`. The development override enables the public `demo-admin` account with password `EdgeGatewayDemo!2026`.
 
-To avoid colliding with another checkout or running stack, give the project and published ports unique values:
+The stack publishes only loopback ports: web 8080, MQTT 1883/9001, OPC UA 50000 and Modbus 5020. Keep these demo services separate from a real plant network.
+
+An AI key is optional. If you add one to `.env`, keep it out of commits and shared logs. Public demo users can invoke enabled provider-backed features, so use a provider budget and appropriate egress restrictions.
+
+### Private development login
+
+For a private environment, set `DEMO_ENABLED=false` and supply `JWT_USERNAME`, a 12–128 character `JWT_PASSWORD`, and a random `JWT_SECRET` of at least 32 characters before first startup.
+
+Without supplied development credentials, an empty database gets a random bootstrap password that is printed once in the gateway log. The public demo account is separate from that bootstrap administrator.
+
+Turning off demo access disables the reserved demo account on the next startup. If it is the only active administrator, startup stops until a private administrator has been provisioned. The 48-hour history toggle in Settings is a separate feature.
+
+### Run another stack on different ports
 
 ```bash
 COMPOSE_PROJECT_NAME=edgegateway-demo-2 \
@@ -22,28 +37,46 @@ OPCUA_PUBLIC_PORT=15000 MODBUS_PUBLIC_PORT=15020 \
 docker compose up -d --build --wait
 ```
 
-Stop without deleting state with `docker compose down`. Delete volumes only for an explicitly disposable project with `docker compose down -v`; that permanently removes its database, backup and broker volumes.
+Stop with `docker compose down` to keep data. Use `docker compose down -v` only when you intend to delete that stack's persistent volumes.
 
-## Production installation
+## Develop from source
 
-Read [DEPLOYMENT.md](DEPLOYMENT.md), [SECURITY_HARDENING.md](SECURITY_HARDENING.md), [BACKUP_RESTORE.md](BACKUP_RESTORE.md) and the [FAT/SAT checklist](operations/fat-sat-commissioning-checklist.md) before connecting to an OT network.
+Use the .NET 8 SDK selected by `global.json` and Node.js 22.12 or newer in the Node 22 line. Docker builds use Node 22.
 
-The production overlay intentionally fails Compose interpolation unless the bootstrap credentials and real site protocol endpoints are supplied. It excludes the demo broker and simulator and starts standalone by default:
+```bash
+dotnet restore EdgeGateway.sln
+npm --prefix frontend ci
+npm --prefix frontend run build
+dotnet build EdgeGateway.sln --configuration Release --no-restore
+```
+
+The frontend build creates `src/EdgeGateway.Host/wwwroot`. Run it before publishing or serving the full application outside Docker. Generated browser files are not tracked in Git.
+
+For separate backend/UI development, create a writable local data directory and start the backend:
+
+```bash
+mkdir -p .local-data
+ASPNETCORE_ENVIRONMENT=Development \
+ASPNETCORE_URLS=http://localhost:5000 \
+EDGE_DATA_PATH="$PWD/.local-data" \
+Sqlite__ConnectionString="Data Source=$PWD/.local-data/edgegateway.db" \
+DataProtection__KeysPath="$PWD/.local-data/keys" \
+Reporting__ReportsDirectory="$PWD/.local-data/reports" \
+Purge__DiskPath="$PWD/.local-data" \
+dotnet run --project src/EdgeGateway.Host
+```
+
+In another terminal, run `npm --prefix frontend run dev` and open the address Vite prints. Its API and SignalR proxies point to port 5000. A source-only run does not start the simulator or MQTT broker; use the Compose demo when you need the full simulated plant.
+
+## Production-oriented evaluation
+
+Read [Deployment](DEPLOYMENT.md), [Security hardening](SECURITY_HARDENING.md), [Backup and restore](BACKUP_RESTORE.md) and [Commissioning](COMMISSIONING.md) before connecting real equipment.
+
+The explicit production overlay requires credentials and real protocol endpoints. It omits the development override and does not publish a host port:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.production.yml \
   up -d --build --wait
 ```
 
-This command publishes no host port. Select one documented ingress mode in [DEPLOYMENT.md]. Do not use the development override or demo profile for a field installation.
-
-## Acceptance checks
-
-After every install or container recreation, verify:
-
-1. `edge-storage-init` exited successfully and the gateway is healthy.
-2. `/health/live` returns 200 and `/health/ready` returns 200 through the chosen ingress.
-3. `/app/system/diagnostics` reports the expected database path, storage and leadership state.
-4. Each commissioned adapter reconnects and its successful-read counter advances.
-5. A known work order or configuration value survives a gateway restart.
-6. A verified backup can be created and exported off the edge computer.
+Choose an ingress mode from the deployment guide. The overlay supplies stricter settings; it does not certify an installation or establish a production support commitment.

@@ -44,10 +44,11 @@ automatically. Reclaiming its old high-water size requires separate maintenance.
 The default development Compose override enables public demo access. On startup,
 it creates or repairs the separate `demo-admin` account, including when other users
 already exist. The login page displays its credentials with copy and autofill
-buttons. Set `DEMO_ENABLED=false` in `.env` to hide the card and stop provisioning
-the account. This does not delete an existing demo account; disable or delete it
-through user management when retiring a demo installation. Demo provisioning and
-credential disclosure are unavailable outside the Development environment.
+buttons. Set `DEMO_ENABLED=false` in `.env` and restart to hide the card and disable the
+reserved demo account. Issued sessions are invalidated by the account's security
+version change. Startup stops if that account is the only active administrator;
+create a private administrator before retiring demo access. The same check applies
+outside Development. The 48-hour history toggle does not control demo login.
 
 The application runs as non-root UID/GID 1654. `edge-storage-init` normalizes named-volume roots before a gateway member starts. For bind mounts, provision equivalent ownership and permissions yourself. Never mount the Docker socket into the application.
 
@@ -57,7 +58,7 @@ Named volumes are durable across `up`, `restart`, container recreation and `down
 
 - HAProxy overwrites both `X-Forwarded-For` and `X-Forwarded-Proto`; caller-supplied values are never propagated.
 - ASP.NET accepts one forwarded hop only from the exact fixed HAProxy address.
-- The direct TLS listener marks requests HTTPS. The authenticated tunnel path is marked HTTPS only when the transport peer is the fixed tunnel connector address.
+- The direct TLS listener marks requests HTTPS. The tunnel path is marked HTTPS only when the transport peer is the fixed tunnel connector address.
 - `edge-proxy-net` is an internal Docker network shared only by gateway members and HAProxy; broker/simulator workloads cannot impersonate the trusted proxy.
 
 ## Health and restart behavior
@@ -69,4 +70,4 @@ Named volumes are durable across `up`, `restart`, container recreation and `down
 
 ## Upgrade and rollback
 
-Follow [UPGRADE_ROLLBACK.md](UPGRADE_ROLLBACK.md). Deploy the digest-only reference emitted by the signed release workflow and keep the previous approved digest. Infrastructure sidecars still require a commissioned digest manifest before field rollout.
+Follow [UPGRADE_ROLLBACK.md](UPGRADE_ROLLBACK.md). For a separately qualified release, deploy its immutable image digest and keep the previous approved digest. The workflow definition alone is not evidence that such a release exists. Infrastructure sidecars still require a commissioned digest manifest before field rollout.

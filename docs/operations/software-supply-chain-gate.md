@@ -1,6 +1,6 @@
 # Software Supply-Chain Release Gate
 
-Every field release must pass the CI `Dependency, SBOM and container security gate` before it is considered deployable.
+The repository defines a `Dependency, SBOM and container security gate`. Run it against the exact candidate before a field evaluation. The workflow's presence is not evidence that Actions is enabled or the current commit has passed.
 
 ## Automated controls
 

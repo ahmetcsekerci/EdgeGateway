@@ -6,4 +6,4 @@ At minimum, commissioning must capture the installed image identity, actual ingr
 
 The bundled Mosquitto and plant simulator are development fixtures. They are suitable for proving OPC UA, Modbus TCP and MQTT acquisition paths before real equipment is available, but passing against them does not qualify a PLC, broker, certificate policy, serial interface or plant network.
 
-Do not close FAT/SAT until restart persistence, broker/device interruption recovery, verified backup/restore, alarm behavior, work-order persistence and the site's security controls have evidence. Active/passive deployments require additional split-brain, failover, failback and restored-replica tests; the repository currently claims standalone Level 0 only.
+Do not close FAT/SAT until restart persistence, broker/device interruption recovery, verified backup/restore, alarm behavior, work-order persistence and the site's security controls have evidence. Active/passive deployments require additional split-brain, failover, failback and restored-replica tests. The repository does not establish a qualified HA deployment.

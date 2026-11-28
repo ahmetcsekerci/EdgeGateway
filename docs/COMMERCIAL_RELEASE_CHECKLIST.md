@@ -1,16 +1,19 @@
-# Commercial Release Approval Checklist
+# Future commercial release checklist
 
-Repository automation can prove technical evidence, but it cannot grant distribution rights or approve contractual risk. Complete this checklist for each commercially distributed release.
+## Not a commercial release
 
-- [ ] Owner and qualified legal counsel approved the licence/EULA, warranty, liability, indemnity, and permitted-use terms.
-- [ ] Privacy, data-processing, data-location, retention, and subprocessor terms were assessed for the intended deployment.
-- [ ] Export-control and sanctions requirements were assessed where applicable.
-- [ ] Pricing, entitlement, renewal, and licence-enforcement rules were approved.
-- [ ] The customer order identifies the support tier and contains the applicable SLA, coverage, contacts, exclusions, and remedies.
-- [ ] Exact-release `THIRD-PARTY-NOTICES.txt` was generated, reviewed, and archived.
-- [ ] The lifecycle channel and support-end date were assigned.
-- [ ] Platform, capacity, FAT, SAT, backup, restore, and failover evidence matches the sold topology.
-- [ ] Staffed private security-reporting and customer-escalation channels are operational.
-- [ ] Release digest, source commit, SBOM, provenance, signatures, release notes, known issues, and rollback evidence were archived.
+This is a planning checklist for a possible future offering. It does not describe a completed approval process, an existing customer contract or a supported production release.
 
-The policies in this repository are product baselines and do not themselves form a customer contract. A release is not commercially approved until the responsible owner records all required approvals and the signed customer terms are in force.
+## Release checklist
+
+- [ ] Define first-party licensing, contribution and redistribution terms.
+- [ ] Review third-party licenses and generate notices for the exact release.
+- [ ] Identify the target platform, workload and supported device/protocol combinations.
+- [ ] Complete security, dependency, container, hardware and endurance checks.
+- [ ] Demonstrate backup, restore and upgrade/rollback on the intended system.
+- [ ] State known limitations and any HA recovery-time/data-loss targets.
+- [ ] Establish the actual release owner, private reporting channel and support process.
+- [ ] Publish the source revision, immutable image digest, SBOM, qualification results and release notes.
+- [ ] Agree any applicable customer terms separately.
+
+The existing commercial-manifest validator checks evidence fields and files. Passing it cannot establish contractual approval, production readiness or legal rights.

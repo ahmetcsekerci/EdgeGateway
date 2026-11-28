@@ -1,48 +1,48 @@
-# React + TypeScript + Vite
+# EdgeGateway frontend
 
-## Integrated browser stability gate
+The operator interface uses React, TypeScript and Vite. It talks to the ASP.NET API through typed clients in `src/api` and receives live updates through SignalR.
 
-STAB-1 is run from the repository root with one command:
+## Development
 
-```bash
-npm --prefix frontend run test:e2e
-```
-
-The command allocates an unused loopback port, builds the Release host and production frontend, creates a temporary SQLite database, provisions linked domain data and viewer/operator/supervisor/admin accounts, runs Chromium, and removes the database when the host exits. It requires the repository-pinned .NET 8 SDK and Node 24. Install the pinned browser (and Linux system libraries) once with:
+Use Node.js 22.12 or newer in the Node 22 line. From the repository root:
 
 ```bash
-npx --prefix frontend playwright install --with-deps chromium
+npm --prefix frontend ci
+npm --prefix frontend run dev
 ```
 
-Failures retain screenshots, video, Playwright traces, console/page/network diagnostics, and route timing/request artifacts under `frontend/test-results/`. CI caches `~/.cache/ms-playwright` using the lockfile hash and always publishes that diagnostics directory. The reset endpoint is unavailable unless both `ASPNETCORE_ENVIRONMENT=Testing` and `StabilityTesting:Enabled=true` are set; startup rejects any attempt to enable it in another environment, and every reset requires the process-scoped secret header.
+Vite's development server proxies `/api` and `/hubs` to `http://localhost:5000`. Start the backend separately as described in [Installation](../docs/INSTALLATION.md).
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+## Structure
 
-Currently, two official plugins are available:
+| Path | Purpose |
+| --- | --- |
+| `src/pages` | Application screens |
+| `src/components` | Shared components, designer and SCADA widgets |
+| `src/api` | API clients and transport types |
+| `src/auth` | Authentication state |
+| `src/layouts` | Application shells |
+| `e2e` | Playwright setup and browser tests |
+| `public` | Icons, branding and other static source assets |
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Checks and build
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm --prefix frontend run lint
+npm --prefix frontend run test
+npm --prefix frontend run build
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The build writes to `../src/EdgeGateway.Host/wwwroot`. Docker runs this step automatically; source publishing requires it first. Generated output is excluded from Git.
+
+## Browser tests
+
+Install Chromium once:
+
+```bash
+npm --prefix frontend exec playwright install chromium
+```
+
+Then run `npm --prefix frontend run test:e2e`. The harness builds the UI and backend, chooses a loopback port and provisions an isolated test database with role-specific accounts. Failures retain traces, screenshots and other diagnostics under `frontend/test-results/`.
+
+Test reset endpoints require the Testing environment, an explicit fixture flag and a process-scoped secret. They must never be enabled in a deployed demo or field installation.

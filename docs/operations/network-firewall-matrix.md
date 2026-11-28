@@ -22,12 +22,12 @@ All ports below are examples/defaults from the development stack unless marked a
 | Web UI / REST / SignalR | Operator / management client | Published EdgeGateway endpoint | TCP 443 recommended in Production; development stack publishes 8080 | Inbound to edge | Yes | Restrict to approved management/operator subnets. Do not expose container port 8080 directly to untrusted networks. |
 | OPC UA | EdgeGateway | Configured OPC UA server / PLC | TCP, commonly 4840; simulator uses 50000 | Edge → OT | If used | Permit only configured server IPs and ports. Production should use trusted certificates/security policy appropriate to the PLC. |
 | Modbus TCP | EdgeGateway | Configured Modbus device | TCP 502 standard; simulator uses 5020 | Edge → OT | If used | Permit only commissioned device IPs. Never expose Modbus to enterprise/Internet zones. |
-| MQTT | EdgeGateway | Configured broker | TCP 1883 plaintext or 8883 TLS commonly | Edge → broker | If used | Prefer TLS/authenticated broker in Production. Restrict broker destination explicitly. |
+| MQTT | EdgeGateway | Configured broker | TCP 1883 plaintext or 8883 TLS commonly | Edge → broker | If used | Production startup requires TLS and revocation checks; configure broker authentication. Restrict broker destination explicitly. |
 | SMTP | EdgeGateway | Approved mail relay | TCP 587 STARTTLS commonly; 25 only for approved internal relay | Edge → enterprise | Optional | Do not permit arbitrary SMTP egress. |
 | DNS | Edge host/container runtime | Approved DNS resolver | UDP/TCP 53 | Edge → infrastructure | Environment-dependent | Restrict to site resolvers. |
 | NTP | Edge host | Approved time source | UDP 123 | Edge → infrastructure | Strongly recommended | Accurate time is required for alarms, historian, audit and certificates. |
 | Northbound route/API | EdgeGateway | Explicitly configured enterprise/cloud target | Endpoint-specific | Edge → enterprise | Optional | Create one rule per configured route; route failure must not stop local acquisition. |
-| HA router → gateway member | Edge HA router | Active/passive gateway | TCP 8080 inside edge network | Internal edge only | HA only | Do not route this network externally. |
+| HA router → gateway member | Edge HA router | Active/passive gateway | TCP 8080 inside edge network | Internal edge only | All Compose deployments | Do not route this network externally. |
 | HA coordination / replication | Gateway members | Shared HA volume/path | File/shared-volume access, not a public TCP service | Internal edge only | HA only | Shared path must be accessible only to gateway members and storage-init/runtime identities. |
 
 ## Production firewall acceptance criteria

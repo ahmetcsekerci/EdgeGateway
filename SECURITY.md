@@ -1,28 +1,32 @@
-# Security Policy
+# Security policy
 
 ## Supported releases
 
-Security fixes are provided for the current Stable release and for LTS releases that remain inside the support window defined in `docs/LIFECYCLE_POLICY.md`. Preview builds and end-of-life releases are not supported for production operation.
+EdgeGateway is a portfolio and development project. No production-supported Stable or LTS release or security-response SLA is established by this repository. Fixes are developed on the default branch; deployment-specific qualification remains necessary.
 
 ## Reporting a vulnerability
 
-Report suspected vulnerabilities privately through GitHub Private Vulnerability Reporting for this repository. Do not open a public issue or include credentials, customer data, exploit details, or production endpoints in a public channel.
+If GitHub offers **Security → Report a vulnerability** for this repository, use that private reporting channel. Otherwise contact the maintainer through the contact information on their GitHub profile. If a private channel is unavailable, a public issue may request contact without describing the vulnerability.
 
-Include the affected version or image digest, deployment context, reproduction steps, observed impact, and any safe supporting evidence. The response team will coordinate a secure evidence-transfer method when larger or sensitive artefacts are required.
+Do not include tokens, passwords, private keys, personal data, sensitive plant details or exploit steps in a public issue. A private report should identify the affected revision, relevant configuration, reproduction steps and observed impact. There is no guaranteed response time.
 
-## Response objectives
+## Credentials and the public demo
 
-These are operational objectives, not contractual guarantees. Contractual commitments exist only in a signed support agreement.
+The `demo-admin` account is intentionally public and restricted to an explicitly enabled Development deployment. It is not an appropriate account for real equipment or private data.
 
-| Severity | Acknowledgement | Initial triage | Remediation target |
-| --- | ---: | ---: | ---: |
-| Critical | 1 business day | 2 business days | 7 calendar days |
-| High | 2 business days | 5 business days | 30 calendar days |
-| Medium | 5 business days | 10 business days | Next appropriate maintenance release |
-| Low | 10 business days | 20 business days | Planned backlog or release notes |
+Keep the demo on an isolated host/network. A shared administrator can change application settings and call enabled integrations. Do not give that environment access to private services, unbounded paid API usage or real industrial control.
 
-Targets may change after impact, exploitability, exposure, and available mitigations are verified. Customers receive mitigation guidance when a safe permanent fix cannot be released immediately.
+Supply real secrets through deployment configuration. Ignore rules reduce accidental commits; they do not remove data already committed or prevent manual overrides.
 
-## Release integrity
+## If a secret is exposed
 
-Security releases must pass the normal build, test, audit, SBOM, image-signature, and provenance gates. Exceptions require a written owner, compensating controls, an expiry date, and explicit release approval. Credentials and private keys must never be committed to the repository or embedded in release images.
+1. Revoke or rotate it at its issuer first. Removing text from Git does not invalidate a credential.
+2. Remove it from active files and reachable repository history.
+3. Check pull requests, logs, artifacts and other copies. GitHub can retain historical objects after a branch rewrite.
+4. Review affected service access and billing, then add a regression or scanning rule.
+
+The repository's local scanner is `python3 scripts/security/check-secrets.py`. Use `--history` to include Git history. It detects common credential formats and suspicious literal assignments; it is a focused check, not proof that every vulnerability has been excluded.
+
+## Deployment controls
+
+See [Security hardening](docs/SECURITY_HARDENING.md) for production startup checks, TLS, roles, secret persistence and network restrictions. Dependency/image scans, physical-device tests and recovery exercises must be run against the exact candidate being evaluated.

@@ -1,66 +1,80 @@
 # EdgeGateway
 
-**[Open the live demo →](http://edgegateway.duckdns.org/)**
-
-Explore a running industrial plant simulation, including live telemetry, dashboards, alarms and SCADA screens.
+**[Open the live demo ↗](http://edgegateway.duckdns.org/)** · Use Cmd/Ctrl-click to keep GitHub open in another tab.
 
 | Demo username | Demo password |
 | --- | --- |
 | `demo-admin` | `EdgeGatewayDemo!2026` |
 
-This is a shared portfolio demo with simulated equipment and data. The demo credentials are intentionally public.
+The demo runs a simulated industrial plant. It is a shared portfolio environment; its administrator credentials are intentionally public.
 
-EdgeGateway is a self-hosted industrial edge platform and lightweight SCADA/operations application. It connects OPC UA, Modbus TCP/RTU, MQTT and Sparkplug B equipment to local ingestion, historian, alarms, HMI, maintenance, OEE, reporting and advisory analytics workflows.
+## What it does
 
-The modular monolith is designed to keep collecting locally when upstream services or optional intelligence providers are unavailable. Control actions are authenticated, authorized, audited and fail closed; AI is advisory-only and cannot write to devices.
+EdgeGateway collects data from industrial equipment, stores it locally, and gives operators one place to monitor the process, investigate alarms and manage maintenance.
 
-## Quick start
+It is a self-hosted application built with **ASP.NET Core 8, React, TypeScript and SQLite**. The included plant simulator lets you explore it without a PLC or other physical equipment.
 
-Requirements: Docker Engine with Compose, or .NET 8 and Node.js 22 for source builds.
+| Area | Examples |
+| --- | --- |
+| Connectivity | OPC UA, Modbus TCP/RTU, MQTT and Sparkplug B adapters; discovery and connection diagnostics |
+| Monitoring | Live values, historical trends, alarms and process dashboards |
+| SCADA | Visual screen designer, reusable widgets and operator controls |
+| Operations | Work orders, incidents, OEE, energy monitoring and scheduled reports |
+| Administration | User roles, audit records, backups and configuration import/export |
+| Optional AI | Layout assistance and operational advice through DeepSeek; advice cannot issue device commands |
 
-```bash
-docker compose up --build
-```
+Local collection is designed to continue when optional upstream services are unavailable. Device writes require authorization and pass through the application's control checks and audit trail.
 
-Open `http://127.0.0.1:8080`. Before production use, supply a unique `Jwt__Secret` (at least 32 random characters), configure users/certificates, commission each adapter, and validate backup/recovery procedures. See the [installation guide](docs/INSTALLATION.md) and [security guide](docs/SECURITY_HARDENING.md).
+## Run the local demo
 
-## Capabilities
-
-- Multi-instance industrial protocol adapters with diagnostics and commissioning evidence.
-- Quality/provenance-aware local historian, alarms and bounded trends.
-- Process visualization, kiosk runtime and audited select-before-operate controls.
-- Work-order, incident, OEE, energy, reliability-analysis and reporting workflows.
-- Evidence-cited Operations Advisor with advisory-only provider fallback and mandatory human review boundaries.
-- Verified hot backups plus Admin-only preflight → stage → execute recovery, restart-bound restore and verified rollback artifacts.
-- Tamper-evident local recovery audit ledger with actor, plan, SHA-256, reason and outcome evidence.
-- Signed portable configuration export, target/schema/secret preflight, staging, semantic change planning and restart-bound DB-backed activation.
-- HA fencing and durable store-and-forward synchronization.
-- Fleet-heartbeat foundations (not a fleet-management runtime).
-- Optional layout/anomaly assistance; intelligence providers are not part of the process-control authority chain.
-
-## Documentation
-
-- [Architecture](docs/ARCHITECTURE.md) · [deployment](docs/DEPLOYMENT.md) · [installation](docs/INSTALLATION.md)
-- [Commissioning](docs/COMMISSIONING.md) · [backup and restore](docs/BACKUP_RESTORE.md) · [upgrade and rollback](docs/UPGRADE_ROLLBACK.md)
-- [Security hardening](docs/SECURITY_HARDENING.md) · [vulnerability reporting](SECURITY.md) · [troubleshooting/support](docs/SUPPORT.md) · [release/support policy](docs/RELEASE_SUPPORT_POLICY.md)
-
-## Honest operational limits
-
-This is not a safety PLC, safety instrumented system, or deterministic real-time controller. Recovery and signed-configuration deployment are implemented as restart-bound workflows so the running process is never left on a partially applied database configuration; they still require site-specific commissioning and recovery-time evidence before a production claim.
-
-Signed configuration activation supports coordinated DB-backed changes, runtime `config.json` settings, and Published SCADA engineering revisions. Removed active identities are deactivated and recorded as auditable retirements rather than physically deleted; SCADA content passes through the target's local Draft → Validated → Published lifecycle. A crash-recoverable journal and verified pre-activation database/runtime artefacts restore both persistence layers after an interrupted or failed commit. Target-side passwords are never packaged; required credentials must already exist on the destination and are preserved during activation.
-
-HA fencing is implemented, but only standalone Level 0 operation is currently claimed; higher availability levels still require field failure evidence. Fleet foundations and AI do not provide remote PLC control. Validate device behavior, retention sizing, certificate policy, rollback behavior and recovery time against the plant's risk assessment before production use.
-
-## Local development gates
+Install Docker with the Compose plugin, then run:
 
 ```bash
-dotnet restore EdgeGateway.sln
-dotnet build EdgeGateway.sln --configuration Release --no-restore
-dotnet test tests/EdgeGateway.Core.Tests/EdgeGateway.Core.Tests.csproj --configuration Release
-npm --prefix frontend ci && npm --prefix frontend run lint && npm --prefix frontend run build
-./scripts/ci/integration-smoke.sh
-./scripts/ci/failure-smoke.sh
+git clone https://github.com/ahmetcsekerci/EdgeGateway.git
+cd EdgeGateway
+cp .env.example .env
+docker compose up -d --build --wait
 ```
 
-Operational release, platform, lifecycle, vulnerability-response, and support baselines are defined in the [release/support policy](docs/RELEASE_SUPPORT_POLICY.md). Commercial licensing and contract approval remain explicit product-owner and legal decisions before redistribution or field sale.
+Open **http://127.0.0.1:8080** and use the demo account above. The stack includes the gateway, HAProxy, an MQTT broker and a plant simulator. Published ports bind to loopback by default.
+
+No AI key is required. Leave `DEEPSEEK_API_KEY` blank to use the layout generator's built-in fallback. Other provider-dependent features require a configured provider.
+
+`docker compose down` stops the stack and keeps its data. **`docker compose down -v` deletes the stack's persistent volumes.**
+
+For source development, installation options and production-oriented configuration, see [Installation](docs/INSTALLATION.md).
+
+## How the repository is organized
+
+| Path | Responsibility |
+| --- | --- |
+| `src/EdgeGateway.Core` | Domain models, interfaces and rules |
+| `src/EdgeGateway.Host` | ASP.NET API, protocol adapters and application services |
+| `src/EdgeGateway.Infrastructure.Sqlite` | SQLite persistence and migrations |
+| `src/EdgeGateway.Infrastructure.Retention` | History retention and cleanup |
+| `frontend` | React UI, API clients and browser tests |
+| `simulator/plant` | Correlated OPC UA, Modbus and MQTT test data |
+| `tests` | Backend and qualification tests |
+| `scripts` | Validation, operational checks and release tooling |
+
+The frontend build generates `src/EdgeGateway.Host/wwwroot`. Generated bundles are excluded from version control; the Docker build generates and includes them automatically.
+
+## Project status and limits
+
+This is a portfolio and development project. Its live demo uses simulated equipment. It is **not a safety controller**, and the repository does not establish production certification, a supported commercial release or a service-level agreement.
+
+Active/passive replication and recovery workflows are implemented, but their presence is not evidence of successful operation on a particular plant or device. Real equipment, certificate policies, capacity, endurance and recovery procedures still need deployment-specific validation.
+
+The current .NET 8 target is out of upstream support; a supported-runtime migration remains an explicit [evaluation requirement](docs/PLATFORM_SUPPORT.md#runtime-lifecycle).
+
+The shared public demo must stay isolated from real industrial equipment, private services and sensitive data. Use private administrator credentials and the explicit production overlay for any separate field evaluation.
+
+## Documentation and contributing
+
+Start with the [documentation index](docs/README.md), [architecture](docs/ARCHITECTURE.md) or [contributor guide](CONTRIBUTING.md).
+
+- [Security controls](docs/SECURITY_HARDENING.md) · [reporting a vulnerability](SECURITY.md)
+- [Deployment](docs/DEPLOYMENT.md) · [backup and restore](docs/BACKUP_RESTORE.md)
+- [Release and support status](docs/RELEASE_SUPPORT_POLICY.md) · [historical development records](docs/archive/README.md)
+
+This repository currently has no first-party license file. Public visibility is provided for review; see the release and support status before proposing redistribution or commercial use.

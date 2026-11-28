@@ -12,12 +12,12 @@ from pathlib import Path
 
 REQUIRED_DOCUMENTS = {
     "SECURITY.md": ("Supported releases", "Reporting a vulnerability"),
-    "docs/PLATFORM_SUPPORT.md": ("Supported baseline", "Not currently claimed"),
-    "docs/LIFECYCLE_POLICY.md": ("Channels and maintenance windows", "End of life"),
-    "docs/SUPPORT_POLICY.md": ("Eligibility", "Baseline service levels"),
+    "docs/PLATFORM_SUPPORT.md": ("Development baseline", "Unverified environments"),
+    "docs/LIFECYCLE_POLICY.md": ("Current status", "Future release channels", "End of life"),
+    "docs/SUPPORT_POLICY.md": ("Current support", "Reporting a problem"),
     "docs/THIRD_PARTY_NOTICES_POLICY.md": ("Release process", "Automated metadata is evidence"),
-    "docs/COMMERCIAL_RELEASE_CHECKLIST.md": ("qualified legal counsel", "signed customer terms"),
-    "docs/RELEASE_SUPPORT_POLICY.md": ("do not grant a commercial licence", "Commercial sale and redistribution remain blocked"),
+    "docs/COMMERCIAL_RELEASE_CHECKLIST.md": ("Not a commercial release", "Release checklist"),
+    "docs/RELEASE_SUPPORT_POLICY.md": ("Current status", "No service commitment", "do not grant a commercial licence"),
 }
 
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -95,8 +95,8 @@ def main() -> int:
         for error in errors:
             print(f"ERROR: {error}", file=sys.stderr)
         return 1
-    mode = "commercial approval" if args.commercial_manifest else "policy baseline"
-    print(f"Commercial release gate passed: {mode}")
+    mode = "manifest evidence" if args.commercial_manifest else "documentation baseline"
+    print(f"Release documentation check passed: {mode}. This is not production or commercial approval.")
     return 0
 
 

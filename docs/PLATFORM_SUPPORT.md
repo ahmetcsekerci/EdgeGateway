@@ -1,25 +1,27 @@
-# Supported Platform Matrix
+# Platform status
 
-This matrix defines the software platforms eligible for production support. It does not replace site-specific hardware sizing, environmental qualification, protocol interoperability testing, FAT, or SAT.
+This page describes the development target and evaluation requirements. It is not a vendor-certified platform matrix.
 
-## Supported baseline
+## Development baseline
 
-| Area | Supported baseline |
+| Area | Repository target |
 | --- | --- |
-| Host operating system | Maintained 64-bit Linux distribution capable of running the supported Docker baseline |
-| Container architecture | `linux/amd64` and `linux/arm64` release images |
-| Container runtime | Docker Engine 27 or newer; Docker Compose v2.32 or newer |
-| Persistent storage | Durable local filesystem with working rename, file locking, and `fsync` semantics |
-| Operator browsers | Latest two stable Chrome and Edge releases; current Firefox ESR |
-| Time | Monitored NTP synchronization on every node |
-| TLS ingress | Supplied HAProxy topology or an equivalent qualified reverse proxy; TLS 1.2 or newer |
-| MQTT | MQTT 3.1.1 or 5 with TLS or mTLS, subject to broker interoperability qualification |
-| OPC UA and Modbus | Supported by the product; device/server interoperability must be proven in the site FAT |
+| Backend | .NET 8 SDK selected by `global.json` |
+| Frontend | Node.js 22.12+ in the Node 22 line; npm lockfile committed |
+| Containers | Linux `amd64` and `arm64` build paths in the Dockerfiles |
+| Compose | Docker Engine with Compose 2.32+ for the documented overlays |
+| Storage | Local filesystem with SQLite-compatible locking, rename and durability behavior |
+| Browser | Modern browser with ES modules and WebSocket support |
+| Ingress | HAProxy, with explicit TLS termination for production-oriented evaluation |
 
-Live SQLite databases on NFS, SMB, or other network filesystems are unsupported unless that exact storage implementation has completed durability and failover qualification. Backup copies may be transferred to remote storage after they are created and verified locally.
+macOS can run the development stack through Docker Desktop. A host that can build or run the demo is not automatically a validated industrial deployment target.
 
-## Not currently claimed
+## Unverified environments
 
-Production support is not currently claimed for Windows containers, macOS hosts, 32-bit architectures, Kubernetes/OpenShift deployment, non-Docker container runtimes, or platform combinations outside this matrix. A contract or proof of concept does not silently expand the supported matrix; a new combination requires an explicit qualification record.
+Windows containers, 32-bit systems, Kubernetes, alternative container runtimes, network-hosted live SQLite databases and specific PLC/broker combinations need separate validation. No capacity, scan-rate, latency or uptime guarantee follows from this list.
 
-Capacity and latency commitments require workload sizing against the customer's device count, message rate, retention period, rules, northbound integrations, and availability topology.
+Evaluate the actual hardware, device count, polling rates, retention, report workload and network before selecting an installation.
+
+## Runtime lifecycle
+
+The source currently targets .NET 8. Microsoft ended .NET 8 support on 10 November 2026. See the [Microsoft lifecycle record](https://learn.microsoft.com/en-us/lifecycle/products/microsoft-net-and-net-core). A supported runtime upgrade, dependency review and full regression/container validation are required before treating a new deployment as security-maintained. The documentation review does not claim that migration has been completed.
