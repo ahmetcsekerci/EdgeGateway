@@ -59,3 +59,8 @@ frontend/playwright-report/
 *.md
 *.log
 .tmp/
+
+# Always build the browser application from frontend sources.
+src/EdgeGateway.Host/wwwroot/
+.local-data/
+.clinerules
