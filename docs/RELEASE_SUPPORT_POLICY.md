@@ -10,7 +10,7 @@ See [platform status](PLATFORM_SUPPORT.md), [release lifecycle](LIFECYCLE_POLICY
 
 No uptime, maintenance period, response time, warranty or staffed support service is promised by these documents. Any future commercial offering needs explicit terms and evidence for its actual deployment.
 
-There is currently no first-party license file in the repository. These documents do not grant a commercial licence or define redistribution terms. The [commercial release checklist](COMMERCIAL_RELEASE_CHECKLIST.md) is a planning checklist, not an approval.
+The [Portfolio Evaluation License](../LICENSE) defines the current first-party evaluation terms. Product reuse, production deployment, redistribution and other uses outside those terms require prior written permission. The [commercial release checklist](COMMERCIAL_RELEASE_CHECKLIST.md) is a planning checklist, not an approval.
 
 ## Before a field release
 

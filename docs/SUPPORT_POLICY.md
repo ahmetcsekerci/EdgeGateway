@@ -8,9 +8,9 @@ Operational troubleshooting guidance is available in [SUPPORT.md](SUPPORT.md). H
 
 ## Reporting a problem
 
-For a non-sensitive defect, open an issue with the source commit, environment, reproduction steps, expected behavior and sanitized logs. Include whether the problem occurs with the bundled simulator or real equipment.
+Public issues are disabled because this repository is maintained as a personal portfolio. For non-sensitive feedback, contact the [maintainer](https://github.com/ahmetcsekerci) through the contact information on their profile. Include the source commit, environment, reproduction steps, expected behavior and sanitized logs from your permitted evaluation.
 
-Use [SECURITY.md](../SECURITY.md) for vulnerabilities. Do not attach databases, passwords, tokens, certificates, plant inventories or personal data to a public issue.
+Use [SECURITY.md](../SECURITY.md) for vulnerabilities. Do not attach databases, passwords, tokens, certificates, plant inventories or personal data in public.
 
 ## Field evaluation
 

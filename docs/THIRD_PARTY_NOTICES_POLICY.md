@@ -2,7 +2,7 @@
 
 ## Current status
 
-The project uses NuGet, npm, operating-system and container dependencies with their own licenses. Repository visibility does not replace those terms or supply a first-party license.
+The project uses NuGet, npm, operating-system and container dependencies with their own licenses. The [Portfolio Evaluation License](../LICENSE) covers eligible first-party material only. It does not replace third-party terms or restrict rights granted by third-party licenses.
 
 The notices generator is release tooling. Its presence does not mean that a complete, reviewed notices file has been published for the current branch.
 

@@ -1,0 +1,42 @@
+EdgeGateway — Portfolio Evaluation License
+
+Copyright (c) 2026 Ahmet Sekerci. All rights reserved except as stated below.
+
+1. Purpose and limited permission
+This repository is published to demonstrate the author's engineering work to
+recruiters, hiring teams and technical reviewers. You may read the source and
+documentation, and make a private local copy, build and run the project solely
+to assess that work. Keep this notice with any permitted copy. Local evaluation
+must use simulated equipment or an isolated environment you are authorized to
+use.
+
+2. Other uses
+No permission is granted to use this project in a product, service, production
+installation, training dataset or other project; to distribute or sublicense it;
+or to sell or commercially exploit it. Those uses, and any other use beyond
+the evaluation permission above, require the copyright holder's prior written
+permission. Do not present the author's work as your own.
+
+3. GitHub and statutory rights
+Nothing in this notice limits the rights granted under GitHub's applicable
+Terms of Service, including viewing and forking public repositories through
+GitHub's functionality, or rights that cannot be restricted under applicable
+law. GitHub visibility and forking do not grant additional product, deployment
+or redistribution rights under this license.
+
+4. Third-party materials
+This license applies only to original project material for which the author
+holds the relevant rights. Third-party software, dependencies and assets remain
+subject to their respective licenses and notices; this license does not replace
+or restrict those licenses.
+
+5. No warranty or support commitment
+The project and demo are provided "AS IS", without warranties, to the extent
+permitted by applicable law. No uptime, support, security-response or fitness
+commitment is made. To the extent permitted by applicable law, the copyright
+holder is not liable for claims or damages arising from their use.
+
+For permission outside portfolio evaluation, contact the maintainer through
+https://github.com/ahmetcsekerci.
+
+This is a limited evaluation license, not an open-source license.

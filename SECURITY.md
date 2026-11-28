@@ -6,9 +6,11 @@ EdgeGateway is a portfolio and development project. No production-supported Stab
 
 ## Reporting a vulnerability
 
-If GitHub offers **Security → Report a vulnerability** for this repository, use that private reporting channel. Otherwise contact the maintainer through the contact information on their GitHub profile. If a private channel is unavailable, a public issue may request contact without describing the vulnerability.
+Use GitHub's [private vulnerability reporting channel](https://github.com/ahmetcsekerci/EdgeGateway/security/advisories/new). If it is unavailable, contact the [maintainer](https://github.com/ahmetcsekerci) through the contact information on their profile. Public issues are disabled.
 
 Do not include tokens, passwords, private keys, personal data, sensitive plant details or exploit steps in a public issue. A private report should identify the affected revision, relevant configuration, reproduction steps and observed impact. There is no guaranteed response time.
+
+This reporting policy is not permission to scan, exploit, load-test or disrupt the shared live demo or any other system. Reproduce suspected issues only in a private, isolated environment you are authorized to use, within the [evaluation terms](LICENSE), and keep reports private.
 
 ## Credentials and the public demo
 

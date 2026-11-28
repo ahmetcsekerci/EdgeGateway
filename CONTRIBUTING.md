@@ -1,6 +1,10 @@
-# Contributing
+# Review and development guide
 
-Start with the [overview](README.md) and [installation guide](docs/INSTALLATION.md). Keep changes focused and explain the behavior they improve.
+This is a personal portfolio published for recruitment and technical review under the [Portfolio Evaluation License](LICENSE). Start with the [overview](README.md), [architecture](docs/ARCHITECTURE.md) and [installation guide](docs/INSTALLATION.md).
+
+External pull requests are not accepted. For feedback or permission to use the project beyond evaluation, contact the [maintainer](https://github.com/ahmetcsekerci) through the contact information on their profile. Report vulnerabilities privately through [SECURITY.md](SECURITY.md).
+
+The development instructions below are for the maintainer, invited collaborators and permitted private evaluation. Keep changes focused and explain the behavior they improve.
 
 ## Before changing code
 
@@ -31,7 +35,7 @@ For browser changes, install Chromium once with `npm --prefix frontend exec play
 
 The repository includes CI/release workflow definitions. Their presence does not mean Actions is enabled or that the current commit has passed them. Report the checks you actually ran.
 
-## Pull requests
+## Changes by invited collaborators
 
 Describe the problem, the resulting behavior and your validation. Include screenshots for visible UI changes and migration/recovery notes for persistence changes. Add a regression test when fixing a security or data-integrity defect.
 
@@ -39,4 +43,4 @@ Build output under `src/EdgeGateway.Host/wwwroot` is generated from `frontend`; 
 
 ## Security and licensing
 
-Report sensitive issues through the process in [SECURITY.md](SECURITY.md). Do not put credentials or exploit details in public issues. This repository has no first-party license file at present; discuss contribution and redistribution terms with the maintainer before substantial work.
+Report sensitive issues through the process in [SECURITY.md](SECURITY.md). Do not put credentials or exploit details in public issues. The [evaluation license](LICENSE) does not grant general reuse or redistribution rights. Agree any contribution or broader-use terms with the maintainer before substantial work.

@@ -6,7 +6,7 @@ This is a planning checklist for a possible future offering. It does not describ
 
 ## Release checklist
 
-- [ ] Define first-party licensing, contribution and redistribution terms.
+- [ ] Agree separate commercial licensing, contribution and redistribution terms; the current [evaluation license](../LICENSE) does not permit a commercial release.
 - [ ] Review third-party licenses and generate notices for the exact release.
 - [ ] Identify the target platform, workload and supported device/protocol combinations.
 - [ ] Complete security, dependency, container, hardware and endurance checks.
