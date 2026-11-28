@@ -148,6 +148,7 @@ export interface DataPoint {
 
 /** Çalışma zamanı yapılandırması — C# RuntimeConfig. */
 export interface RuntimeConfig {
+  demoMode?: boolean;
   deadband: number;
   mqttHost: string;
   mqttPort: number;

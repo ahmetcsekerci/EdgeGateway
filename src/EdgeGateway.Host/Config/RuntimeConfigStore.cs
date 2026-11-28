@@ -178,6 +178,7 @@ public static class RuntimeConfigStore
         ArgumentNullException.ThrowIfNull(source);
 
         destination.Deadband = source.Deadband;
+        destination.DemoMode = source.DemoMode;
         destination.MqttHost = source.MqttHost;
         destination.MqttPort = source.MqttPort;
         destination.MqttTopic = source.MqttTopic;

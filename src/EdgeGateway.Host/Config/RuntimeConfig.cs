@@ -7,8 +7,13 @@ namespace EdgeGateway.Host.Config;
 /// Deadband canlı uygulanır; MQTT ve Purge ayarları /data/config.json dosyasına
 /// kalıcı yazılır ve yeniden başlatma sonrasında uygulanır.
 /// </summary>
-public sealed class RuntimeConfig
+public sealed class RuntimeConfig : EdgeGateway.Core.Abstractions.IDemoModeSettings
 {
+    private volatile bool _demoMode;
+
+    /// <summary>Local preference: delete telemetry older than 48 hours without a sync ACK.</summary>
+    public bool DemoMode { get => _demoMode; set => _demoMode = value; }
+
     public double Deadband { get; set; } = 0.5;
     public string MqttHost { get; set; } = "mosquitto";
     public int MqttPort { get; set; } = 1883;

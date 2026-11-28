@@ -31,6 +31,16 @@ network mistake cannot silently downgrade production access. See the
 
 ## State and ownership
 
+Settings → General → **Demo mode** enables a persisted 48-hour telemetry history
+window. It is off by default. Enabling it requests an immediate cleanup, followed
+by checks every five minutes, without requiring a store-and-forward acknowledgement.
+Cleanup uses small committed batches; disabling the toggle stops the active demo
+cleanup and requires no restart. Normal retention and audit policies still apply.
+Accounts, configuration, backups and active alarms are not removed by this feature.
+This local preference is preserved across portable configuration activation.
+SQLite reuses pages freed by deletion; the existing database file does not shrink
+automatically. Reclaiming its old high-water size requires separate maintenance.
+
 The default development Compose override enables public demo access. On startup,
 it creates or repairs the separate `demo-admin` account, including when other users
 already exist. The login page displays its credentials with copy and autofill

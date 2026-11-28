@@ -1,5 +1,15 @@
 # EdgeGateway
 
+**[Open the live demo →](http://edgegateway.duckdns.org/)**
+
+Explore a running industrial plant simulation, including live telemetry, dashboards, alarms and SCADA screens.
+
+| Demo username | Demo password |
+| --- | --- |
+| `demo-admin` | `EdgeGatewayDemo!2026` |
+
+This is a shared portfolio demo with simulated equipment and data. The demo credentials are intentionally public.
+
 EdgeGateway is a self-hosted industrial edge platform and lightweight SCADA/operations application. It connects OPC UA, Modbus TCP/RTU, MQTT and Sparkplug B equipment to local ingestion, historian, alarms, HMI, maintenance, OEE, reporting and advisory analytics workflows.
 
 The modular monolith is designed to keep collecting locally when upstream services or optional intelligence providers are unavailable. Control actions are authenticated, authorized, audited and fail closed; AI is advisory-only and cannot write to devices.

@@ -124,6 +124,7 @@ namespace EdgeGateway.Host.Api;
 // --- Yapılandırma ---
 [JsonSerializable(typeof(RuntimeConfig))]
 [JsonSerializable(typeof(PurgeConfigDto))]
+[JsonSerializable(typeof(DemoModeDto))]
 [JsonSerializable(typeof(DeadbandDto))]
 [JsonSerializable(typeof(RetentionDto))]
 

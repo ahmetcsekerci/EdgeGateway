@@ -80,6 +80,7 @@ internal sealed class PlatformModule() : EdgeModuleBase(EdgeGatewayModules.Platf
         s.AddSingleton<ISqliteConnectionFactory, SqliteConnectionFactory>(); s.AddSingleton<ISqliteBatchWriter, SqliteBatchWriter>();
         s.AddSingleton<ISyncStatusRepository, SqliteSyncStatusRepository>(); s.AddSingleton<SqliteMigrator>();
         s.AddSingleton<IDiskMonitor, DiskMonitor>();
+        s.AddSingleton<IDemoModeSettings>(p => p.GetRequiredService<RuntimeConfig>());
         s.AddSingleton<PurgeBackgroundService>(); s.AddSingleton<IRetentionEngine>(p => p.GetRequiredService<PurgeBackgroundService>());
         s.AddPostManagementWorker<PurgeBackgroundService>();
     }

@@ -61,11 +61,28 @@ data/
 # ==========================================
 # 4. Secrets & Configuration
 # ==========================================
-.env
-.env.*
+.env*
 !.env.example
 cloudflared/config.yml
 cloudflared/credentials.json
+cloudflared/credentials*.json
+# Private keys and certificate containers (public examples may be explicitly included).
+*.key
+*.pem
+*.pfx
+*.p12
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+# Local exports and generated source snapshots can copy credentials from settings.
+repomix-output*
+edgegateway-transfer/
+*.log
+*.bundle
+*.bak
+frontend/test-results/
+frontend/playwright-report/
 
 # ==========================================
 # 5. OS Generated Files

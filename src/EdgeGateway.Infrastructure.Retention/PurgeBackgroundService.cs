@@ -23,6 +23,11 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
     private readonly PurgeOptions _options;
     private readonly ILogger<PurgeBackgroundService> _logger;
     private readonly IGatewayLeadership? _leadership;
+    private readonly IDemoModeSettings? _demoSettings;
+    private readonly SemaphoreSlim _runGate = new(1, 1);
+    private readonly SemaphoreSlim _wake = new(0, 1);
+    private static readonly TimeSpan DemoCheckInterval = TimeSpan.FromMinutes(5);
+    private const int DemoBatchSize = 5000;
 
     /// <summary>Son purge çalışmasının zamanı (izleme için).</summary>
     public DateTimeOffset? LastRunAt { get; private set; }
@@ -39,7 +44,8 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
         ISqliteConnectionFactory connectionFactory,
         IOptions<PurgeOptions> options,
         ILogger<PurgeBackgroundService> logger,
-        IGatewayLeadership? leadership = null)
+        IGatewayLeadership? leadership = null,
+        IDemoModeSettings? demoSettings = null)
     {
         _diskMonitor = diskMonitor;
         _syncStatusRepository = syncStatusRepository;
@@ -47,6 +53,22 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
         _options = options.Value;
         _logger = logger;
         _leadership = leadership;
+        _demoSettings = demoSettings;
+    }
+
+    /// <summary>Wake on enable; on disable, wait until the current demo batch has stopped.</summary>
+    public async Task NotifyDemoModeChangedAsync(CancellationToken ct = default)
+    {
+        if (_demoSettings?.DemoMode == true)
+        {
+            try { _wake.Release(); }
+            catch (SemaphoreFullException) { /* A check is already pending. */ }
+        }
+        else
+        {
+            await _runGate.WaitAsync(ct);
+            _runGate.Release();
+        }
     }
 
     /// <inheritdoc />
@@ -56,8 +78,6 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
         _logger.LogInformation(
             "PurgeBackgroundService başlatıldı. CheckInterval: {Interval}, DiskPath: {Path}, MaxAgeDays: {MaxAge}",
             _options.CheckInterval, _options.DiskPath, _options.MaxAgeDays);
-
-        using var timer = new PeriodicTimer(_options.CheckInterval);
 
         // İlk çalıştırma hemen yapılır; sonraki çalıştırmalar CheckInterval ile.
         do
@@ -75,13 +95,30 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
                 _logger.LogError(ex, "Purge döngüsünde beklenmeyen hata oluştu.");
             }
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken));
+        while (await WaitForNextCheckAsync(stoppingToken));
 
         _logger.LogInformation("PurgeBackgroundService durduruldu.");
     }
 
     /// <inheritdoc />
     public async Task RunAsync(CancellationToken cancellationToken = default)
+    {
+        await _runGate.WaitAsync(cancellationToken);
+        try { await RunCoreAsync(cancellationToken); }
+        finally { _runGate.Release(); }
+    }
+
+    private async Task<bool> WaitForNextCheckAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _wake.WaitAsync(_demoSettings?.DemoMode == true ? DemoCheckInterval : _options.CheckInterval, ct);
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+    }
+
+    private async Task RunCoreAsync(CancellationToken cancellationToken)
     {
         if (_leadership is { IsReady: false } or { IsLeader: false })
         {
@@ -94,7 +131,12 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
         long deleted;
         string rule;
 
-        if (usage < 70)
+        if (_demoSettings?.DemoMode == true)
+        {
+            rule = "Demo: telemetry older than 48 hours (sync acknowledgement not required)";
+            deleted = await PurgeDemoHistoryAsync(cancellationToken);
+        }
+        else if (usage < 70)
         {
             rule = $"Normal (<%70): onaylı ve {_options.MaxAgeDays} günden eski kayıtlar";
             deleted = await PurgeBelow70Async(cancellationToken);
@@ -128,6 +170,40 @@ public sealed class PurgeBackgroundService : BackgroundService, IRetentionEngine
         _logger.LogInformation(
             "Purge tamamlandı. Disk doluluk: %{Usage} | Kural: {Rule} | Silinen satır: {Deleted} (denetim/alarm: {Audit})",
             usage, rule, deleted + auditDeleted, auditDeleted);
+    }
+
+    private async Task<long> PurgeDemoHistoryAsync(CancellationToken ct)
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddHours(-48).ToString("O");
+        long total = 0;
+        while (_demoSettings?.DemoMode == true)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_leadership is { IsReady: false } or { IsLeader: false }) break;
+
+            int deleted;
+            using (var connection = _connectionFactory.CreateConnection())
+            using (var command = connection.CreateCommand())
+            {
+                // Small committed batches let ingestion continue and allow the
+                // toggle to stop a large historical backlog between batches.
+                // julianday compares actual instants, including legacy offsets.
+                command.CommandText = """
+                    DELETE FROM SensorData WHERE Id IN (
+                        SELECT Id FROM SensorData
+                        WHERE julianday(Timestamp) < julianday($cutoff)
+                        ORDER BY Id LIMIT $batchSize
+                    );
+                    """;
+                command.Parameters.AddWithValue("$cutoff", cutoff);
+                command.Parameters.AddWithValue("$batchSize", DemoBatchSize);
+                deleted = await command.ExecuteNonQueryAsync(ct);
+            }
+            total += deleted;
+            if (deleted < DemoBatchSize) break;
+            await Task.Delay(10, ct);
+        }
+        return total;
     }
 
     /// <summary>

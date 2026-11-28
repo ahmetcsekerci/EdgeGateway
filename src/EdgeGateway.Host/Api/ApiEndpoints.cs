@@ -62,6 +62,8 @@ public static class ApiEndpoints
         config.MapPut("/purge", UpdatePurgeConfig);
         config.MapPut("/deadband", UpdateDeadband);
         config.MapPut("/retention", UpdateRetention);
+        config.MapGet("/demo-mode", (RuntimeConfig settings) => Results.Ok(new DemoModeDto { Enabled = settings.DemoMode }));
+        config.MapPut("/demo-mode", UpdateDemoMode);
 
 
         // KPI endpoints for executive dashboard (public, no auth required)
@@ -871,6 +873,7 @@ public static class ApiEndpoints
     /// </summary>
     internal static RuntimeConfig ToSafeConfig(RuntimeConfig source) => new()
     {
+        DemoMode = source.DemoMode,
         Deadband = source.Deadband,
         MqttHost = source.MqttHost,
         MqttPort = source.MqttPort,
@@ -899,6 +902,18 @@ public static class ApiEndpoints
         ApprovalStructure = source.ApprovalStructure,
         ApprovalRoles = source.ApprovalRoles,
     };
+
+    internal static async Task<IResult> UpdateDemoMode(
+        RuntimeConfig config, PurgeBackgroundService purge, DemoModeDto incoming, CancellationToken ct)
+    {
+        var candidate = RuntimeConfigStore.Clone(config);
+        candidate.DemoMode = incoming.Enabled;
+        // A failed write must not enable deletion or change the displayed state.
+        RuntimeConfigStore.Save(candidate);
+        config.DemoMode = candidate.DemoMode;
+        await purge.NotifyDemoModeChangedAsync(ct);
+        return Results.Ok(new DemoModeDto { Enabled = config.DemoMode });
+    }
 
     /// <summary>Veri saklama (purge) ayarlarını döndürür.</summary>
     private static IResult GetPurgeConfig(RuntimeConfig config) => Results.Ok(new PurgeConfigDto
@@ -1274,6 +1289,12 @@ public sealed class BulkAcknowledgeRequest
 {
     public List<long> AlarmIds { get; set; } = new();
     public string? AcknowledgedBy { get; set; }
+}
+
+/// <summary>Persisted 48-hour demo history preference.</summary>
+public sealed class DemoModeDto
+{
+    public bool Enabled { get; set; }
 }
 
 /// <summary>Veri saklama (purge) ayarları kablo formatı.</summary>

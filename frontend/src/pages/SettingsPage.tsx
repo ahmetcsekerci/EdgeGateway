@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import SmtpSettingsCard from "@/components/SmtpSettingsCard";
 import ApprovalSettingsCard from "@/components/ApprovalSettingsCard";
+import DemoModeSettingsCard from "@/components/DemoModeSettingsCard";
 import UserManagement from "./UserManagement";
 import { useAuth } from "@/auth/AuthContext";
 import { Link } from "react-router-dom";
@@ -190,6 +191,8 @@ export default function SettingsPage() {
               <CheckCircle2 size={16} /> {actionFeedback}
             </div>
           )}
+
+          <DemoModeSettingsCard />
 
           <div className="rounded-lg border border-gray-800 bg-gray-950/60 backdrop-blur">
             <div className="flex flex-col gap-3 px-5 py-4 border-b border-gray-800 sm:flex-row sm:items-center sm:justify-between">

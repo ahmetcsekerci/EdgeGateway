@@ -24,8 +24,31 @@ docker-compose*.override.yml
 
 # Local secrets and tunnel credentials must never enter a build context
 .env*
+**/.env*
 cloudflared/config.yml
 cloudflared/credentials*.json
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.p12
+**/*.jks
+**/*.keystore
+**/id_rsa*
+**/id_ed25519*
+**/data/
+**/logs/
+**/certificates/
+**/backups/
+edgegateway-transfer/
+repomix-output*
+graphify-out/
+reports/
+frontend/test-results/
+frontend/playwright-report/
+.claude/
+.codex/
+*.bundle
+*.bak
 
 # Git
 .git/

@@ -8,6 +8,31 @@ public sealed class RuntimeConfigStoreSecurityTests : IDisposable
         Path.GetTempPath(), "edge-runtime-config-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public void DemoMode_RoundTripsAcrossRestart_AndIsPreservedByConfigCopies()
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "demo.json");
+        var config = new RuntimeConfig { DemoMode = true };
+        RuntimeConfigStore.SaveToPath(config, path);
+        var loaded = RuntimeConfigStore.LoadFromPath(path);
+        Assert.True(loaded.DemoMode);
+        Assert.True(EdgeGateway.Host.Api.ApiEndpoints.ToSafeConfig(loaded).DemoMode);
+        var copy = new RuntimeConfig();
+        RuntimeConfigStore.CopyFrom(copy, loaded);
+        Assert.True(copy.DemoMode);
+
+        // Other settings screens and older clients cannot reset the local toggle
+        // through a full config update that does not include this preference.
+        Assert.True(EdgeGateway.Host.Api.ApiEndpoints.TryCreateRuntimeConfigUpdate(
+            copy, new RuntimeConfig(), out var candidate, out _));
+        Assert.True(candidate.DemoMode);
+
+        loaded.DemoMode = false;
+        RuntimeConfigStore.SaveToPath(loaded, path);
+        Assert.False(RuntimeConfigStore.LoadFromPath(path).DemoMode);
+    }
+
+    [Fact]
     public void Save_EncryptsMqttPasswordAtRest_AndLoadRestoresIt()
     {
         Directory.CreateDirectory(_directory);

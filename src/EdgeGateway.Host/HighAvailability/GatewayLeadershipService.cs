@@ -853,6 +853,7 @@ public sealed class GatewayLeadershipService : BackgroundService, IGatewayLeader
     private static void ApplyRuntimeConfig(RuntimeConfig target, RuntimeConfig source)
     {
         target.Deadband = source.Deadband;
+        target.DemoMode = source.DemoMode;
         target.MqttHost = source.MqttHost;
         target.MqttPort = source.MqttPort;
         target.MqttTopic = source.MqttTopic;

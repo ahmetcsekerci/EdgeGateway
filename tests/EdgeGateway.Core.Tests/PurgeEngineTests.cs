@@ -2,6 +2,7 @@ using EdgeGateway.Core.Abstractions;
 using EdgeGateway.Core.Models;
 using EdgeGateway.Infrastructure.Retention;
 using EdgeGateway.Infrastructure.Sqlite;
+using EdgeGateway.Host.Config;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -41,6 +42,15 @@ public sealed class PurgeEngineTests : IDisposable
         using var conn = _factory.CreateConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS SensorData (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                TagId TEXT NOT NULL,
+                Timestamp TEXT NOT NULL,
+                Value REAL NOT NULL,
+                Quality INTEGER NOT NULL,
+                CreatedAt TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS tag_write_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 tag_id TEXT NOT NULL,
@@ -111,7 +121,8 @@ public sealed class PurgeEngineTests : IDisposable
         return (long)(cmd.ExecuteScalar() ?? 0L);
     }
 
-    private PurgeBackgroundService BuildService(int auditMaxAgeDays = 90)
+    private PurgeBackgroundService BuildService(int auditMaxAgeDays = 90,
+        RuntimeConfig? demoSettings = null, IGatewayLeadership? leadership = null)
     {
         // Disk %10 dolu → normal kural (SensorData). SensorData onay damgası yok →
         // SensorData purge 0 satır. Yalnızca denetim/alarm temizliği test edilir.
@@ -133,10 +144,118 @@ public sealed class PurgeEngineTests : IDisposable
         });
 
         return new PurgeBackgroundService(
-            diskMonitor, syncRepo, _factory, options, NullLogger<PurgeBackgroundService>.Instance);
+            diskMonitor, syncRepo, _factory, options, NullLogger<PurgeBackgroundService>.Instance,
+            leadership, demoSettings);
     }
 
     // ---- Testler --------------------------------------------------------
+
+    private void InsertHistory(string tag, DateTimeOffset timestamp, int count = 1)
+    {
+        using var connection = _factory.CreateConnection();
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "INSERT INTO SensorData(TagId,Timestamp,Value,Quality,CreatedAt) VALUES($tag,$time,1.25,0,$created)";
+        command.Parameters.AddWithValue("$tag", tag);
+        command.Parameters.AddWithValue("$time", timestamp.ToString("O"));
+        command.Parameters.AddWithValue("$created", DateTimeOffset.UtcNow.ToString("O"));
+        for (var i = 0; i < count; i++) command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    [Fact]
+    public async Task DemoMode_DeletesOldUnacknowledgedHistory_AndKeepsTheLast48Hours()
+    {
+        InsertHistory("old", DateTimeOffset.UtcNow.AddHours(-49));
+        InsertHistory("old-offset", DateTimeOffset.UtcNow.AddHours(-49).ToOffset(TimeSpan.FromHours(14)));
+        InsertHistory("recent", DateTimeOffset.UtcNow.AddHours(-47).ToOffset(TimeSpan.FromHours(-12)));
+        InsertHistory("fresh", DateTimeOffset.UtcNow);
+        InsertAlarmEvent("active", "ActiveUnack", DateTimeOffset.UtcNow.AddDays(-100));
+
+        using var service = BuildService(demoSettings: new RuntimeConfig { DemoMode = true });
+        await service.RunAsync();
+
+        Assert.Equal(2, Count("SensorData"));
+        Assert.Equal(0, CountWhere("SELECT COUNT(*) FROM SensorData WHERE TagId LIKE 'old%';"));
+        Assert.Equal(1, Count("alarm_events"));
+        Assert.Equal(2, service.LastDeletedRows);
+        Assert.Contains("48 hours", service.LastRule);
+    }
+
+    [Fact]
+    public async Task DemoMode_TogglesLiveWithoutRestart_AndOffPreservesUnacknowledgedHistory()
+    {
+        var settings = new RuntimeConfig();
+        using var service = BuildService(demoSettings: settings);
+        InsertHistory("old", DateTimeOffset.UtcNow.AddDays(-3));
+        await service.RunAsync();
+        Assert.Equal(1, Count("SensorData"));
+
+        settings.DemoMode = true;
+        await service.NotifyDemoModeChangedAsync();
+        await service.RunAsync();
+        Assert.Equal(0, Count("SensorData"));
+
+        settings.DemoMode = false;
+        await service.NotifyDemoModeChangedAsync();
+        InsertHistory("keep", DateTimeOffset.UtcNow.AddDays(-3));
+        await service.RunAsync();
+        Assert.Equal(1, Count("SensorData"));
+    }
+
+    [Fact]
+    public async Task DisablingDemoMode_StopsAnActiveBacklogCleanupBetweenBatches()
+    {
+        var settings = new RuntimeConfig { DemoMode = true };
+        InsertHistory("backlog", DateTimeOffset.UtcNow.AddDays(-3), 13000);
+        using var service = BuildService(demoSettings: settings);
+        var cleanup = service.RunAsync();
+        settings.DemoMode = false;
+        await service.NotifyDemoModeChangedAsync();
+        await cleanup;
+
+        var remaining = Count("SensorData");
+        Assert.InRange(remaining, 1, 12999);
+        await service.RunAsync();
+        Assert.Equal(remaining, Count("SensorData"));
+    }
+
+    [Fact]
+    public async Task EnablingDemoMode_WakesTheRunningServiceWithoutWaitingForItsNormalInterval()
+    {
+        var settings = new RuntimeConfig();
+        using var service = BuildService(demoSettings: settings);
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (service.LastRunAt is null && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
+            Assert.NotNull(service.LastRunAt);
+
+            InsertHistory("old", DateTimeOffset.UtcNow.AddDays(-3));
+            settings.DemoMode = true;
+            await service.NotifyDemoModeChangedAsync();
+            deadline = DateTime.UtcNow.AddSeconds(10);
+            while (Count("SensorData") > 0 && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
+            Assert.Equal(0, Count("SensorData"));
+        }
+        finally { await service.StopAsync(CancellationToken.None); }
+    }
+
+    [Fact]
+    public async Task PassiveGateway_DoesNotRunDemoCleanup()
+    {
+        var leadership = Substitute.For<IGatewayLeadership>();
+        leadership.IsReady.Returns(true);
+        leadership.IsLeader.Returns(false);
+        InsertHistory("old", DateTimeOffset.UtcNow.AddDays(-3));
+        using var service = BuildService(demoSettings: new RuntimeConfig { DemoMode = true }, leadership: leadership);
+        await service.RunAsync();
+        Assert.Equal(1, Count("SensorData"));
+    }
 
     [Fact]
     public async Task Purge_DeletesAuditLogs_OlderThanRetention()
